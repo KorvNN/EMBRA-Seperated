@@ -1,0 +1,10 @@
+# Go derleme çıktıları
+bin/
+
+# TypeScript incremental build bilgisi
+*.tsbuildinfo
+
+# Editör / OS
+.DS_Store
+.idea/
+.vscode/

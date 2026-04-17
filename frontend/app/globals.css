@@ -1,0 +1,195 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-geist-sans), 'Geist Fallback';
+  --font-mono: var(--font-geist-mono), 'Geist Mono Fallback';
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Brand palette */
+  --color-blueberry-deep: var(--blueberry-deep);
+  --color-blueberry-skin: var(--blueberry-skin);
+  --color-frosty: var(--frosty);
+  --color-mango: var(--mango);
+  --color-gold: var(--gold);
+  --color-danger: var(--danger);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  color-scheme: light;
+
+  /* Brand — açık tema: vurgu renkleri beyaz zeminde okunacak koyulukta
+     (severity rozetleri metin olarak bu renkleri giyer, WCAG ≥ 4.5:1) */
+  --blueberry-deep: #1c2d5a;
+  --blueberry-skin: #3c5a96;
+  --frosty: #eef3fb;
+  --mango: #c2410c;
+  --gold: #a16207;
+  --danger: #dc2626;
+
+  --background: #e9eef8;
+  --foreground: #1c2d5a;
+
+  --card: #ffffff;
+  --card-foreground: #1c2d5a;
+
+  --popover: #ffffff;
+  --popover-foreground: #1c2d5a;
+
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
+
+  --secondary: #d9e4f5;
+  --secondary-foreground: #1c2d5a;
+
+  --muted: #e4ebf7;
+  --muted-foreground: #52649a;
+
+  --accent: #d9e4f5;
+  --accent-foreground: #1c2d5a;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #c9d7ec;
+  --input: #c9d7ec;
+  --ring: #c2410c;
+
+  /* Kenar çubuğu koyu lacivert kalır — beyaz içerik alanına mavi kimlik verir */
+  --sidebar: #1c2d5a;
+  --sidebar-foreground: #c3cfe8;
+  --sidebar-primary: #ffae34;
+  --sidebar-primary-foreground: #1c2d5a;
+  --sidebar-accent: #2c437e;
+  --sidebar-accent-foreground: #e1e8f5;
+  --sidebar-border: #2c437e;
+  --sidebar-ring: #ffae34;
+
+  --chart-1: #c2410c;
+  --chart-2: #3c5a96;
+  --chart-3: #a16207;
+  --chart-4: #dc2626;
+  --chart-5: #5b7fc7;
+
+  --radius: 0.75rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+@layer utilities {
+  .glass {
+    background: color-mix(in oklab, var(--card) 78%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .glass-deep {
+    background: color-mix(in oklab, var(--blueberry-deep) 82%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  /* Animated dashed flow line for attack chain */
+  @keyframes dash-flow {
+    to {
+      stroke-dashoffset: -24;
+    }
+  }
+  .animate-dash {
+    stroke-dasharray: 8 6;
+    animation: dash-flow 0.8s linear infinite;
+  }
+
+  @keyframes pulse-glow {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  .animate-pulse-glow {
+    animation: pulse-glow 2s ease-in-out infinite;
+  }
+
+  @keyframes telemetry-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .animate-telemetry {
+    animation: telemetry-in 0.35s ease-out;
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+}

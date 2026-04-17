@@ -1,0 +1,187 @@
+// internal/api/handlers.go
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"sysward/internal/collector"
+	"sysward/internal/ebpf"
+	"sysward/internal/hardening"
+	"sysward/internal/netmon"
+	"sysward/internal/rules"
+)
+
+func TreeHandler(objs *ebpf.SyscallCounterObjects) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tree := collector.GetTree(objs)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(tree)
+	}
+}
+
+// ConnectionsHandler, netmon'un aktif bağlantı tablosunu (tehdit durumu
+// dahil) JSON olarak sunar.
+func ConnectionsHandler(nm *netmon.Monitor) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conns := nm.Snapshot()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(conns)
+	}
+}
+
+// AlertsHandler, rules engine'in en son ürettiği anomali alarmlarını JSON
+// olarak sunar.
+func AlertsHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		alerts := eng.Alerts()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(alerts)
+	}
+}
+
+// HardeningHandler, hardening scanner'ın en son raporunu sunar.
+// ?refresh=1 ile taramayı senkron olarak yeniden tetikler (yavaş olabilir).
+func HardeningHandler(sc *hardening.Scanner) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var rep hardening.Report
+		if r.URL.Query().Get("refresh") == "1" {
+			rep = sc.Refresh()
+		} else {
+			rep = sc.Report()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(rep)
+	}
+}
+
+// ---------- Aksiyon (Kısıtla) katmanı: kill / suspend ----------
+
+type actionRequest struct {
+	PID int `json:"pid"`
+}
+
+type actionResponse struct {
+	Success bool   `json:"success"`
+	PID     int    `json:"pid"`
+	Action  string `json:"action"`
+	Message string `json:"message"`
+}
+
+// protectedNames, isim bazlı kill/suspend'e karşı korunan kritik süreçler.
+// İhtiyaca göre genişletilebilir.
+var protectedNames = map[string]struct{}{
+	"systemd": {}, "init": {}, "kthreadd": {},
+	"systemd-journald": {}, "systemd-logind": {}, "systemd-udevd": {},
+	"systemd-resolve": {}, "systemd-resolved": {}, "dbus-daemon": {},
+	"sshd": {}, "NetworkManager": {}, "polkitd": {},
+}
+
+// RequireToken, aksiyon uçlarını (kill/suspend) korur. İstek
+//
+//	Authorization: Bearer <token>   veya   X-SysWard-Token: <token>
+//
+// başlığı taşımıyorsa 401 döner. Karşılaştırma sabit zamanlıdır.
+func RequireToken(token string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if got == "" {
+				got = r.Header.Get("X-SysWard-Token")
+			}
+			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+				writeAction(w, http.StatusUnauthorized, actionResponse{
+					Action:  "auth",
+					Message: "geçersiz veya eksik token (Authorization: Bearer <token>)",
+				})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// KillHandler, bir PID'e SIGKILL gönderir (POST {"pid": N}).
+func KillHandler() http.HandlerFunc { return processAction("kill", syscall.SIGKILL) }
+
+// SuspendHandler, bir PID'e SIGSTOP gönderir (POST {"pid": N}).
+func SuspendHandler() http.HandlerFunc { return processAction("suspend", syscall.SIGSTOP) }
+
+func processAction(action string, sig syscall.Signal) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req actionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PID == 0 {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				PID: req.PID, Action: action, Message: "geçersiz istek: gövde {\"pid\": N} olmalı",
+			})
+			return
+		}
+		if err := validatePID(req.PID); err != nil {
+			writeAction(w, http.StatusForbidden, actionResponse{
+				PID: req.PID, Action: action, Message: err.Error(),
+			})
+			return
+		}
+		if err := syscall.Kill(req.PID, sig); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				PID: req.PID, Action: action, Message: "sinyal gönderilemedi: " + err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, PID: req.PID, Action: action,
+			Message: fmt.Sprintf("PID %d için '%s' uygulandı", req.PID, action),
+		})
+	}
+}
+
+// validatePID, bir aksiyonun güvenli olup olmadığını denetler. Korunanlar:
+// init/PID<=1, SysWard'ın kendisi, kernel thread'ler (PID 2 ve çocukları) ve
+// isim bazlı kritik sistem süreçleri (systemd vb.).
+func validatePID(pid int) error {
+	switch {
+	case pid <= 1:
+		return fmt.Errorf("PID %d korumalı (init/kernel, asla durdurulamaz)", pid)
+	case pid == os.Getpid():
+		return fmt.Errorf("SysWard kendi sürecini (PID %d) hedef alamaz", pid)
+	}
+	if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err != nil {
+		return fmt.Errorf("PID %d bulunamadı (süreç mevcut değil)", pid)
+	}
+	name, ppid := procNamePPID(pid)
+	if pid == 2 || ppid == 2 {
+		return fmt.Errorf("PID %d bir kernel thread, korumalı", pid)
+	}
+	if _, prot := protectedNames[name]; prot {
+		return fmt.Errorf("PID %d korumalı sistem süreci (%s)", pid, name)
+	}
+	return nil
+}
+
+// procNamePPID, /proc/<pid>/status'tan süreç adını ve PPID'sini okur.
+func procNamePPID(pid int) (name string, ppid int) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return "", 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "Name:\t") {
+			name = strings.TrimSpace(strings.TrimPrefix(line, "Name:\t"))
+		} else if strings.HasPrefix(line, "PPid:\t") {
+			ppid, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "PPid:\t")))
+		}
+	}
+	return name, ppid
+}
+
+func writeAction(w http.ResponseWriter, code int, resp actionResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(resp)
+}

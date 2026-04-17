@@ -1,0 +1,290 @@
+// internal/rules/engine.go
+//
+// Rules engine: iki katmanlı anomali tespiti.
+//
+//	Katman 1 — Statik (YAML): process profilleri (forbidden syscall) ve
+//	           LOLBin syscall kombinasyonları. Her zaman çalışır.
+//	Katman 2 — Dinamik (Baseline): sistem belirli bir süre çalıştıktan
+//	           sonra her process için "normal" syscall kümesini öğrenir,
+//	           sapmaları raporlar. Poisoned baseline'a karşı korumalıdır.
+package rules
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Engine, kuralları ve dinamik baseline durumunu tutar.
+type Engine struct {
+	cfg       *Config
+	startTime time.Time
+
+	mu            sync.RWMutex
+	candidate     map[string]map[string]struct{} // öğrenme sırasında biriken syscall kümeleri (process adı -> set)
+	baseline      map[string]map[string]struct{} // finalize edilmiş normal profil
+	baselineReady bool
+	latest        []Alert // en son değerlendirmenin sonucu (HTTP handler bunu okur)
+}
+
+// New, verilen config ile bir Engine oluşturur. cfg nil ise yalnızca
+// dinamik baseline mantığı çalışır (statik kural yoktur).
+func New(cfg *Config) *Engine {
+	if cfg == nil {
+		cfg = &Config{}
+	}
+	return &Engine{
+		cfg:       cfg,
+		startTime: time.Now(),
+		candidate: make(map[string]map[string]struct{}),
+		baseline:  make(map[string]map[string]struct{}),
+	}
+}
+
+// Start, motoru periyodik olarak çalıştıran bir goroutine başlatır.
+// source her tetiklemede güncel süreç görüntüsünü döndürmelidir.
+// stop kapatıldığında döngü sonlanır (nil verilirse süresiz çalışır).
+func (e *Engine) Start(interval time.Duration, source func() []ProcessProfile, stop <-chan struct{}) {
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		e.Evaluate(source()) // ilk değerlendirmeyi hemen yap
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				e.Evaluate(source())
+			}
+		}
+	}()
+}
+
+// Alerts, son değerlendirmede üretilen alarmları döndürür (thread-safe).
+func (e *Engine) Alerts() []Alert {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]Alert, len(e.latest))
+	copy(out, e.latest)
+	return out
+}
+
+// uptime, motor başladığından bu yana geçen süreyi döndürür.
+func (e *Engine) uptime() time.Duration { return time.Since(e.startTime) }
+
+// Evaluate, verilen süreç görüntüsünü değerlendirir, alarmları üretir,
+// dinamik baseline durumunu günceller ve sonucu saklar.
+func (e *Engine) Evaluate(procs []ProcessProfile) []Alert {
+	var alerts []Alert
+
+	// --- Katman 1: Statik kurallar (her zaman) ---
+	lolbinActive := false
+	for _, p := range procs {
+		alerts = append(alerts, e.checkProfile(p)...)
+		la := e.checkLolbins(p)
+		if len(la) > 0 {
+			lolbinActive = true
+		}
+		alerts = append(alerts, la...)
+	}
+
+	// --- Katman 2: Dinamik baseline ---
+	alerts = append(alerts, e.updateBaseline(procs, lolbinActive)...)
+
+	sortAlerts(alerts)
+
+	e.mu.Lock()
+	e.latest = alerts
+	e.mu.Unlock()
+	return alerts
+}
+
+// checkProfile, profillenmiş bir süreç yasaklı bir syscall kullandıysa alarm üretir.
+func (e *Engine) checkProfile(p ProcessProfile) []Alert {
+	prof, ok := e.cfg.Profiles[p.Name]
+	if !ok {
+		return nil
+	}
+	var hit []string
+	for _, f := range prof.Forbidden {
+		if _, used := p.Syscalls[f]; used {
+			hit = append(hit, f)
+		}
+	}
+	if len(hit) == 0 {
+		return nil
+	}
+	return []Alert{{
+		PID:      p.PID,
+		Process:  p.Name,
+		User:     p.User,
+		Reason:   fmt.Sprintf("Yasaklı syscall kullanımı: %s", strings.Join(hit, ", ")),
+		Severity: prof.Severity,
+		Source:   SourceProfile,
+		Syscalls: hit,
+	}}
+}
+
+// checkLolbins, sürecin adı bir LOLBin ile eşleşiyor ve tanımlı bir
+// kombinasyonun tüm syscall'ları görülmüşse alarm üretir.
+func (e *Engine) checkLolbins(p ProcessProfile) []Alert {
+	var alerts []Alert
+	for _, lb := range e.cfg.Lolbins {
+		if lb.Name != p.Name {
+			continue
+		}
+		for _, combo := range lb.Combinations {
+			if hasAll(p.Syscalls, combo.Syscalls) {
+				alerts = append(alerts, Alert{
+					PID:      p.PID,
+					Process:  p.Name,
+					User:     p.User,
+					Reason:   combo.Description,
+					Severity: combo.Severity,
+					Source:   SourceLolbin,
+					Syscalls: append([]string(nil), combo.Syscalls...),
+				})
+			}
+		}
+	}
+	return alerts
+}
+
+// updateBaseline, dinamik baseline öğrenmesini ve sapma tespitini yönetir.
+//
+// Poisoned baseline koruması:
+//  1. Statik kurallar öğrenme sırasında da çalışır (Evaluate'te yapılır).
+//  2. Öğrenilen profil finalize edilmeden önce statik forbidden listesinden
+//     geçirilir; yasaklı syscall içeren adaylar baseline'a alınmaz.
+//  3. Sistem açılışından itibaren min_uptime beklenir.
+//  4. reject_if_lolbin_active açıksa ve o an aktif bir LOLBin alarmı varsa
+//     finalize ertelenir (baseline zehirlenmiş olabilir).
+func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Alert {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.baselineReady {
+		return e.detectDeviationsLocked(procs)
+	}
+
+	// Hâlâ öğreniyoruz: gözlemlenen syscall'ları biriktir.
+	for _, p := range procs {
+		set := e.candidate[p.Name]
+		if set == nil {
+			set = make(map[string]struct{})
+			e.candidate[p.Name] = set
+		}
+		for s := range p.Syscalls {
+			set[s] = struct{}{}
+		}
+	}
+
+	// Henüz finalize zamanı gelmedi mi?
+	minUptime := time.Duration(e.cfg.Learning.MinUptimeMinutes) * time.Minute
+	if e.uptime() < minUptime {
+		return nil
+	}
+	// LOLBin aktifken baseline finalize etme (4).
+	if e.cfg.Learning.RejectIfLolbinActive && lolbinActive {
+		return nil
+	}
+
+	// Finalize: adayları statik forbidden listesinden geçir (2).
+	for name, set := range e.candidate {
+		if e.candidateIsPoisoned(name, set) {
+			continue // zehirli profili baseline'a alma
+		}
+		e.baseline[name] = set
+	}
+	e.baselineReady = true
+	return e.detectDeviationsLocked(procs)
+}
+
+// candidateIsPoisoned, aday bir profilin statik kurallara göre zararlı
+// syscall içerip içermediğini söyler. Çağıran e.mu kilidini tutmalıdır.
+func (e *Engine) candidateIsPoisoned(name string, set map[string]struct{}) bool {
+	if prof, ok := e.cfg.Profiles[name]; ok {
+		for _, f := range prof.Forbidden {
+			if _, bad := set[f]; bad {
+				return true
+			}
+		}
+	}
+	for _, lb := range e.cfg.Lolbins {
+		if lb.Name != name {
+			continue
+		}
+		for _, combo := range lb.Combinations {
+			if hasAllSet(set, combo.Syscalls) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// detectDeviationsLocked, baseline finalize edildikten sonra her sürecin
+// baseline dışı syscall'larını raporlar. Çağıran e.mu kilidini tutmalıdır.
+func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
+	var alerts []Alert
+	for _, p := range procs {
+		base, ok := e.baseline[p.Name]
+		if !ok {
+			continue // bu process için öğrenilmiş normal profil yok
+		}
+		var dev []string
+		for s := range p.Syscalls {
+			if _, normal := base[s]; !normal {
+				dev = append(dev, s)
+			}
+		}
+		if len(dev) == 0 {
+			continue
+		}
+		sort.Strings(dev)
+		alerts = append(alerts, Alert{
+			PID:      p.PID,
+			Process:  p.Name,
+			User:     p.User,
+			Reason:   fmt.Sprintf("Baseline dışı syscall: %s", strings.Join(dev, ", ")),
+			Severity: "medium",
+			Source:   SourceBaseline,
+			Syscalls: dev,
+		})
+	}
+	return alerts
+}
+
+// hasAll, syscalls kümesinin (count map) need içindeki tüm öğeleri içerip içermediğini söyler.
+func hasAll(have map[string]uint64, need []string) bool {
+	for _, n := range need {
+		if _, ok := have[n]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func hasAllSet(have map[string]struct{}, need []string) bool {
+	for _, n := range need {
+		if _, ok := have[n]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// sortAlerts, alarmları önem sırasına (critical > high > medium > low) ve
+// ardından PID'ye göre sıralar.
+func sortAlerts(a []Alert) {
+	rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
+	sort.Slice(a, func(i, j int) bool {
+		ri, rj := rank[a[i].Severity], rank[a[j].Severity]
+		if ri != rj {
+			return ri < rj
+		}
+		return a[i].PID < a[j].PID
+	})
+}
