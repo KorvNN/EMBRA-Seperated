@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"sysward/internal/ebpf"
+	"embra/internal/ebpf"
 )
 
 // ProcessNode, tek bir süreci ve alt süreçlerini temsil eder.

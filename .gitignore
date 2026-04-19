@@ -1,6 +1,11 @@
 # Go derleme çıktıları
 bin/
 
+# Yerel event veritabanı
+*.db
+*.db-wal
+*.db-shm
+
 # TypeScript incremental build bilgisi
 *.tsbuildinfo
 
@@ -8,3 +13,6 @@ bin/
 .DS_Store
 .idea/
 .vscode/
+
+# Lokal yan proje kopyası (kendi reposu var)
+harun-main/

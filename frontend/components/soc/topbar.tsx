@@ -72,7 +72,7 @@ export function Topbar({
 
       <div
         className="hidden items-center gap-2 rounded-lg border border-[#2c437e] bg-[#16244a] px-3 py-2 sm:flex"
-        title="Aksiyon (kill/suspend) token'ı — sunucu açılışında SYSWARD_TOKEN olarak loglanır"
+        title="Aksiyon (kill/suspend) token'ı — sunucu açılışında EMBRA_TOKEN olarak loglanır"
       >
         <KeyRound className="size-4 text-[#8fa3cf]" aria-hidden />
         <input

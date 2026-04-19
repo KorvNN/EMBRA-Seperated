@@ -1,0 +1,195 @@
+// cmd/embra/main.go
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"embra/internal/api"
+	"embra/internal/bus"
+	"embra/internal/clog"
+	"embra/internal/collector"
+	"embra/internal/ebpf"
+	"embra/internal/hardening"
+	"embra/internal/netmon"
+	"embra/internal/rules"
+	"embra/internal/store"
+	"embra/internal/threat"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/cors"
+)
+
+// findBase, proje kökünü bulur: önce çalışma dizini, sonra binary'nin
+// dizini ve bir üstü denenir (bin/ içinden çalıştırmayı destekler).
+// EMBRA_HOME ayarlıysa doğrudan o kullanılır.
+func findBase() string {
+	if h := os.Getenv("EMBRA_HOME"); h != "" {
+		return h
+	}
+	candidates := []string{"."}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates, dir, filepath.Dir(dir))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(filepath.Join(c, "configs", "rules.yaml")); err == nil {
+			return c
+		}
+	}
+	return "."
+}
+
+func main() {
+	clog.Banner("runtime observability + hardening")
+	base := findBase()
+
+	// 1. eBPF programını yükle
+	objs, links, err := ebpf.LoadAndAttach()
+	if err != nil {
+		clog.Fatal("eBPF", err)
+	}
+	defer objs.Close()
+	for _, l := range links {
+		defer l.Close()
+	}
+	clog.OK("eBPF", "tracepoint'ler kernel'a bağlandı")
+
+	// 2. Tehdit istihbaratı listesini yükle
+	threats := threat.New()
+	clog.OK("Threat", "%d zararlı IP yüklendi", threats.Count())
+
+	// 2.5. Event bus + kalıcı timeline store'u başlat.
+	// Tüm kaynaklar (netmon, rules engine, ileride tetragon/falco) bus'a
+	// yazar; store aboneliği event'leri SQLite'a kalıcılar.
+	b := bus.New()
+	dbPath := os.Getenv("EMBRA_DB")
+	if dbPath == "" {
+		dbPath = filepath.Join(base, "embra.db")
+	}
+	st, err := store.OpenSQLite(dbPath)
+	if err != nil {
+		clog.Fatal("Timeline", err)
+	}
+	defer st.Close()
+	go func() {
+		for ev := range b.Subscribe(1024) {
+			if err := st.Append(ev); err != nil {
+				clog.Errorf("Timeline", "event yazılamadı: %v", err)
+			}
+		}
+	}()
+	// Retention: 7 günden ya da 500 bin satırdan eskisini periyodik temizle.
+	go func() {
+		t := time.NewTicker(10 * time.Minute)
+		defer t.Stop()
+		for range t.C {
+			if err := st.Prune(7*24*time.Hour, 500_000); err != nil {
+				clog.Errorf("Timeline", "retention hatası: %v", err)
+			}
+		}
+	}()
+	clog.OK("Timeline", "%s %s", dbPath, "(SQLite/WAL, retention 7 gün / 500K satır)")
+
+	// 3. Network monitor'ü başlat (ring buffer okuyucusu)
+	nm, err := netmon.New(objs.ConnEvents, threats, b.Publish)
+	if err != nil {
+		clog.Fatal("Netmon", err)
+	}
+	defer nm.Close()
+	go nm.Run()
+	clog.OK("Netmon", "connect olayları izleniyor")
+
+	// 4. Rules engine'i başlat (statik kurallar + dinamik baseline)
+	cfg, err := rules.Load(filepath.Join(base, "configs", "rules.yaml"))
+	if err != nil {
+		clog.Warn("Rules", "kural dosyası yüklenemedi, statik kurallar devre dışı: %v", err)
+		cfg = nil
+	}
+	engine := rules.New(cfg)
+	engine.SetPublisher(b.Publish)
+	engine.Start(10*time.Second, func() []rules.ProcessProfile {
+		nodes := collector.FlatList(objs)
+		profiles := make([]rules.ProcessProfile, 0, len(nodes))
+		for _, n := range nodes {
+			profiles = append(profiles, rules.ProcessProfile{
+				PID:      n.PID,
+				Name:     n.Name,
+				User:     n.User,
+				Syscalls: n.Syscalls,
+			})
+		}
+		return profiles
+	}, nil)
+	if cfg != nil {
+		clog.OK("Rules", "%d profil, %d LOLBin — anomali tespiti çalışıyor", len(cfg.Profiles), len(cfg.Lolbins))
+	} else {
+		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
+	}
+
+	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)
+	scanner := hardening.New()
+	scanner.Start(5*time.Minute, nil)
+	clog.OK("Hardening", "ilk tarama arka planda (5 dakikada bir yenilenir)")
+
+	// 6. Aksiyon uçları için kimlik doğrulama token'ı
+	token := os.Getenv("EMBRA_TOKEN")
+	if token == "" {
+		buf := make([]byte, 16)
+		if _, err := rand.Read(buf); err != nil {
+			clog.Fatal("Token", err)
+		}
+		token = hex.EncodeToString(buf)
+		clog.Warn("Token", "EMBRA_TOKEN ayarlı değil — oturumluk token üretildi (arayüzdeki token alanına yapıştırın):")
+		clog.TokenBox(token)
+	} else {
+		clog.OK("Token", "aksiyon uçları için ortamdaki EMBRA_TOKEN kullanılıyor")
+	}
+
+	// 7. HTTP Sunucusunu başlat
+	r := chi.NewRouter()
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins: []string{"*"},
+		AllowedMethods: []string{"GET", "POST", "OPTIONS"},
+		AllowedHeaders: []string{"Content-Type", "Authorization", "X-EMBRA-Token"},
+	}))
+
+	// Salt-okunur API rotaları (token gerektirmez)
+	r.Get("/api/tree", api.TreeHandler(objs))
+	r.Get("/api/connections", api.ConnectionsHandler(nm))
+	r.Get("/api/alerts", api.AlertsHandler(engine))
+	r.Get("/api/events", api.EventsHandler(st))
+	r.Get("/api/hardening", api.HardeningHandler(scanner))
+
+	// Aksiyon (Kısıtla) katmanı — POST, token korumalı
+	r.Group(func(pr chi.Router) {
+		pr.Use(api.RequireToken(token))
+		pr.Post("/api/kill", api.KillHandler())
+		pr.Post("/api/suspend", api.SuspendHandler())
+	})
+
+	// Frontend statik dosyalarını (Next.js export çıktısı) kökte (/) yayınla.
+	// Çıktıyı üretmek için: cd frontend && npm install && npm run build
+	fs := http.FileServer(http.Dir(filepath.Join(base, "frontend", "out")))
+	r.Handle("/*", fs)
+
+	// Dinleme adresi (varsayılan tüm arayüzler; yalnız yerel için
+	// EMBRA_ADDR=127.0.0.1:8080 verilebilir).
+	addr := os.Getenv("EMBRA_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	display := addr
+	if strings.HasPrefix(display, ":") {
+		display = "localhost" + display
+	}
+	clog.Ready("http://" + display)
+	if err := http.ListenAndServe(addr, r); err != nil {
+		clog.Fatal("HTTP", err)
+	}
+}

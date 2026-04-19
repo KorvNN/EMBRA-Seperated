@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
-	"sysward/internal/collector"
-	"sysward/internal/ebpf"
-	"sysward/internal/hardening"
-	"sysward/internal/netmon"
-	"sysward/internal/rules"
+	"embra/internal/collector"
+	"embra/internal/ebpf"
+	"embra/internal/hardening"
+	"embra/internal/netmon"
+	"embra/internal/rules"
+	"embra/internal/store"
 )
 
 func TreeHandler(objs *ebpf.SyscallCounterObjects) http.HandlerFunc {
@@ -61,6 +63,47 @@ func HardeningHandler(sc *hardening.Scanner) http.HandlerFunc {
 	}
 }
 
+// EventsHandler, event timeline'ını sorgular.
+//
+//	GET /api/events?since=RFC3339&until=RFC3339&pid=N&source=S&type=T&severity=X&limit=N
+func EventsHandler(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var f store.Filter
+		if v := q.Get("since"); v != "" {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				f.Since = t
+			}
+		}
+		if v := q.Get("until"); v != "" {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				f.Until = t
+			}
+		}
+		if v := q.Get("pid"); v != "" {
+			if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+				f.PID = uint32(n)
+			}
+		}
+		if v := q.Get("limit"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				f.Limit = n
+			}
+		}
+		f.Source = q.Get("source")
+		f.Type = q.Get("type")
+		f.Severity = q.Get("severity")
+
+		events, err := st.Query(f)
+		if err != nil {
+			http.Error(w, `{"error":"event sorgusu başarısız"}`, http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(events)
+	}
+}
+
 // ---------- Aksiyon (Kısıtla) katmanı: kill / suspend ----------
 
 type actionRequest struct {
@@ -85,7 +128,7 @@ var protectedNames = map[string]struct{}{
 
 // RequireToken, aksiyon uçlarını (kill/suspend) korur. İstek
 //
-//	Authorization: Bearer <token>   veya   X-SysWard-Token: <token>
+//	Authorization: Bearer <token>   veya   X-EMBRA-Token: <token>
 //
 // başlığı taşımıyorsa 401 döner. Karşılaştırma sabit zamanlıdır.
 func RequireToken(token string) func(http.Handler) http.Handler {
@@ -93,7 +136,7 @@ func RequireToken(token string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if got == "" {
-				got = r.Header.Get("X-SysWard-Token")
+				got = r.Header.Get("X-EMBRA-Token")
 			}
 			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 				writeAction(w, http.StatusUnauthorized, actionResponse{
@@ -142,14 +185,14 @@ func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 }
 
 // validatePID, bir aksiyonun güvenli olup olmadığını denetler. Korunanlar:
-// init/PID<=1, SysWard'ın kendisi, kernel thread'ler (PID 2 ve çocukları) ve
+// init/PID<=1, EMBRA'ın kendisi, kernel thread'ler (PID 2 ve çocukları) ve
 // isim bazlı kritik sistem süreçleri (systemd vb.).
 func validatePID(pid int) error {
 	switch {
 	case pid <= 1:
 		return fmt.Errorf("PID %d korumalı (init/kernel, asla durdurulamaz)", pid)
 	case pid == os.Getpid():
-		return fmt.Errorf("SysWard kendi sürecini (PID %d) hedef alamaz", pid)
+		return fmt.Errorf("EMBRA kendi sürecini (PID %d) hedef alamaz", pid)
 	}
 	if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err != nil {
 		return fmt.Errorf("PID %d bulunamadı (süreç mevcut değil)", pid)

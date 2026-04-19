@@ -1,11 +1,11 @@
-// SysWard API istemcisi — backend tipleri ve fetch yardımcıları.
+// EMBRA API istemcisi — backend tipleri ve fetch yardımcıları.
 //
 // Arayüz normalde Go binary'si tarafından aynı origin'de servis edilir
 // (fetch "/api/..."). `next dev` (port 3000) ile geliştirme yaparken
 // backend'e http://localhost:8080 üzerinden gidilir.
 
 export const API_BASE =
-  process.env.NEXT_PUBLIC_SYSWARD_API ??
+  process.env.NEXT_PUBLIC_EMBRA_API ??
   (typeof window !== "undefined" && window.location.port === "3000"
     ? "http://localhost:8080"
     : "")

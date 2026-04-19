@@ -16,7 +16,8 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
 
-	"sysward/internal/threat"
+	"embra/internal/event"
+	"embra/internal/threat"
 )
 
 // connEvent, bpf/syscall_counter.c içindeki `struct conn_event` ile
@@ -43,13 +44,15 @@ type Connection struct {
 type Monitor struct {
 	rd      *ringbuf.Reader
 	threats *threat.DB
+	publish func(*event.Event) // timeline'a event basar (nil olabilir)
 
 	mu    sync.RWMutex
 	table map[string]*Connection
 }
 
 // New, verilen ring buffer map'i ve threat DB ile bir Monitor oluşturur.
-func New(connEvents *ebpf.Map, threats *threat.DB) (*Monitor, error) {
+// publish nil değilse her connect olayı event bus'a da basılır.
+func New(connEvents *ebpf.Map, threats *threat.DB, publish func(*event.Event)) (*Monitor, error) {
 	rd, err := ringbuf.NewReader(connEvents)
 	if err != nil {
 		return nil, fmt.Errorf("ring buffer okuyucu oluşturulamadı: %w", err)
@@ -57,6 +60,7 @@ func New(connEvents *ebpf.Map, threats *threat.DB) (*Monitor, error) {
 	return &Monitor{
 		rd:      rd,
 		threats: threats,
+		publish: publish,
 		table:   make(map[string]*Connection),
 	}, nil
 }
@@ -90,22 +94,48 @@ func (m *Monitor) handle(ev *connEvent) {
 	ip := ipString(ev.DstIP)
 	comm := string(bytes.TrimRight(ev.Comm[:], "\x00"))
 	key := fmt.Sprintf("%d|%s|%d", ev.PID, ip, ev.DstPort)
+	status := m.threats.Lookup(ip)
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if c, ok := m.table[key]; ok {
 		c.Count++
-		return
+	} else {
+		m.table[key] = &Connection{
+			PID:          ev.PID,
+			Comm:         comm,
+			DstIP:        ip,
+			DstPort:      ev.DstPort,
+			ThreatStatus: status,
+			Count:        1,
+		}
 	}
+	m.mu.Unlock()
 
-	m.table[key] = &Connection{
-		PID:          ev.PID,
-		Comm:         comm,
-		DstIP:        ip,
-		DstPort:      ev.DstPort,
-		ThreatStatus: m.threats.Lookup(ip),
-		Count:        1,
+	// Her connect denemesi timeline'a düşer (tablo tekilleştirir, geçmiş etmez).
+	if m.publish != nil {
+		e := event.New(event.SourceEmbra, event.TypeNetConnect)
+		e.PID = ev.PID
+		e.Comm = comm
+		e.Severity = threatSeverity(status)
+		e.Message = fmt.Sprintf("%s → %s:%d", comm, ip, ev.DstPort)
+		e.Fields = map[string]string{
+			"dst_ip":        ip,
+			"dst_port":      fmt.Sprintf("%d", ev.DstPort),
+			"threat_status": status,
+		}
+		m.publish(e)
+	}
+}
+
+// threatSeverity, threat durumunu event önem derecesine çevirir.
+func threatSeverity(status string) string {
+	switch status {
+	case threat.StatusMalicious:
+		return "critical"
+	case threat.StatusSuspicious:
+		return "medium"
+	default:
+		return "info"
 	}
 }
 

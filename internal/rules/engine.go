@@ -12,21 +12,26 @@ package rules
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"embra/internal/event"
 )
 
 // Engine, kuralları ve dinamik baseline durumunu tutar.
 type Engine struct {
 	cfg       *Config
 	startTime time.Time
+	publish   func(*event.Event) // yeni alarmları timeline'a basar (nil olabilir)
 
 	mu            sync.RWMutex
 	candidate     map[string]map[string]struct{} // öğrenme sırasında biriken syscall kümeleri (process adı -> set)
 	baseline      map[string]map[string]struct{} // finalize edilmiş normal profil
 	baselineReady bool
-	latest        []Alert // en son değerlendirmenin sonucu (HTTP handler bunu okur)
+	latest        []Alert             // en son değerlendirmenin sonucu (HTTP handler bunu okur)
+	prevKeys      map[string]struct{} // önceki turda görülen alarm anahtarları (tekrarları basmamak için)
 }
 
 // New, verilen config ile bir Engine oluşturur. cfg nil ise yalnızca
@@ -40,8 +45,13 @@ func New(cfg *Config) *Engine {
 		startTime: time.Now(),
 		candidate: make(map[string]map[string]struct{}),
 		baseline:  make(map[string]map[string]struct{}),
+		prevKeys:  make(map[string]struct{}),
 	}
 }
+
+// SetPublisher, yeni üretilen alarmların event olarak basılacağı fonksiyonu
+// ayarlar. Start çağrılmadan önce ayarlanmalıdır.
+func (e *Engine) SetPublisher(pub func(*event.Event)) { e.publish = pub }
 
 // Start, motoru periyodik olarak çalıştıran bir goroutine başlatır.
 // source her tetiklemede güncel süreç görüntüsünü döndürmelidir.
@@ -95,10 +105,43 @@ func (e *Engine) Evaluate(procs []ProcessProfile) []Alert {
 
 	sortAlerts(alerts)
 
+	// Yalnız bu turda İLK KEZ görülen alarmlar timeline'a basılır; alarm
+	// sürdükçe her 10 saniyede bir kopya üretilmez.
 	e.mu.Lock()
+	newKeys := make(map[string]struct{}, len(alerts))
+	var fresh []Alert
+	for _, a := range alerts {
+		k := a.Source + "|" + strconv.FormatUint(uint64(a.PID), 10) + "|" + a.Reason
+		newKeys[k] = struct{}{}
+		if _, seen := e.prevKeys[k]; !seen {
+			fresh = append(fresh, a)
+		}
+	}
+	e.prevKeys = newKeys
 	e.latest = alerts
 	e.mu.Unlock()
+
+	if e.publish != nil {
+		for _, a := range fresh {
+			e.publish(alertEvent(a))
+		}
+	}
 	return alerts
+}
+
+// alertEvent, bir Alert'i ortak event modeline çevirir.
+func alertEvent(a Alert) *event.Event {
+	ev := event.New(event.SourceEmbra, event.TypeAlert)
+	ev.PID = a.PID
+	ev.Comm = a.Process
+	ev.User = a.User
+	ev.Severity = a.Severity
+	ev.Message = a.Reason
+	ev.Fields = map[string]string{
+		"rule_source": a.Source,
+		"syscalls":    strings.Join(a.Syscalls, ","),
+	}
+	return ev
 }
 
 // checkProfile, profillenmiş bir süreç yasaklı bir syscall kullandıysa alarm üretir.

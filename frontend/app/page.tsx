@@ -53,11 +53,11 @@ export default function Page() {
 
   // Token'ı kalıcı sakla (localStorage) — hydration sonrası oku.
   useEffect(() => {
-    setToken(localStorage.getItem("sysward_token") ?? "")
+    setToken(localStorage.getItem("embra_token") ?? "")
   }, [])
   const saveToken = useCallback((t: string) => {
     setToken(t)
-    localStorage.setItem("sysward_token", t.trim())
+    localStorage.setItem("embra_token", t.trim())
   }, [])
 
   const refresh = useCallback(async () => {
@@ -116,7 +116,7 @@ export default function Page() {
       if (!t) {
         setActionMsg({
           ok: false,
-          text: "Önce üst çubuğa aksiyon token'ını girin (sunucu açılışında SYSWARD_TOKEN olarak loglanır).",
+          text: "Önce üst çubuğa aksiyon token'ını girin (sunucu açılışında EMBRA_TOKEN olarak loglanır).",
         })
         return
       }

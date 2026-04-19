@@ -29,7 +29,7 @@ export function Sidebar({
           <ShieldHalf className="size-5" aria-hidden />
         </div>
         <div className="hidden lg:block">
-          <p className="text-sm font-semibold leading-tight text-sidebar-foreground">SysWard</p>
+          <p className="text-sm font-semibold leading-tight text-sidebar-foreground">EMBRA</p>
           <p className="text-[11px] leading-tight text-[#8fa3cf]">SOC Console</p>
         </div>
       </div>

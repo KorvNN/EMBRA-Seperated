@@ -13,15 +13,6 @@ import (
 	"github.com/cilium/ebpf"
 )
 
-type SyscallCounterConnEvent struct {
-	_       structs.HostLayout
-	Pid     uint32
-	DstIp   uint32
-	DstPort uint16
-	Pad     uint16
-	Comm    [16]int8
-}
-
 type SyscallCounterEventKey struct {
 	_         structs.HostLayout
 	Pid       uint32

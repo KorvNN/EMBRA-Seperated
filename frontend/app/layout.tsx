@@ -9,9 +9,9 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'SysWard — SOC Console',
+  title: 'EMBRA — SOC Console',
   description:
-    'SysWard: eBPF tabanlı süreç/syscall izleme, anomali tespiti, ağ tehdit eşleştirme ve hardening denetimi.',
+    'EMBRA: eBPF tabanlı süreç/syscall izleme, anomali tespiti, ağ tehdit eşleştirme ve hardening denetimi.',
   icons: {
     icon: [
       {

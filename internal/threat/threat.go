@@ -23,7 +23,7 @@ const (
 
 // EnvOverride: bu ortam değişkeni bir dosya yolu içeriyorsa, o dosyadaki
 // IP'ler gömülü listenin üzerine eklenir.
-const EnvOverride = "SYSWARD_THREATLIST"
+const EnvOverride = "EMBRA_THREATLIST"
 
 //go:embed data/blocklist.txt
 var embeddedList string

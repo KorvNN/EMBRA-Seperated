@@ -1,5 +1,5 @@
 # configs/rules.yaml
-# SysWard statik kural listesi: process profilleri + LOLBin kombinasyonları.
+# EMBRA statik kural listesi: process profilleri + LOLBin kombinasyonları.
 # Bu dosya öğrenmeden bağımsızdır ve her zaman çalışır.
 
 learning:

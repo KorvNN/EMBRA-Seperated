@@ -1,4 +1,4 @@
-# SysWard gömülü IP tehdit listesi (örnek / başlangıç verisi)
+# EMBRA gömülü IP tehdit listesi (örnek / başlangıç verisi)
 #
 # Format: her satırda tek bir IPv4 adresi. '#' ile başlayan satırlar
 # ve boş satırlar yok sayılır. Satır içi yorumlara izin verilmez.

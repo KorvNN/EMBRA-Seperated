@@ -16,10 +16,10 @@ generate:
 	@echo "✓ Go wrapper kodu üretildi"
 
 build:
-	CGO_ENABLED=0 go build -o bin/sysward ./cmd/sysward/
-	@echo "✓ Binary hazır: bin/sysward"
+	CGO_ENABLED=0 go build -o bin/embra ./cmd/embra/
+	@echo "✓ Binary hazır: bin/embra"
 
 clean:
-	rm -f $(BPF_OBJ) bin/sysward
+	rm -f $(BPF_OBJ) bin/embra
 	rm -f internal/ebpf/syscall_counter_bpf*.go
 	rm -f internal/ebpf/syscall_counter_bpf*.o
