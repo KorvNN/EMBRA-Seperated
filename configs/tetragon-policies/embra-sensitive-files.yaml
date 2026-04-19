@@ -1,0 +1,36 @@
+# EMBRA başlangıç policy'si: hassas kimlik dosyalarına okuma erişimini izle.
+# Salt gözlem yapar (Post) — engelleme (Sigkill) bilinçli olarak kapalıdır;
+# enforcement policy'leri elle onayla etkinleştirilir (bkz. docs/ROADMAP.md).
+#
+# Kurulum: /etc/tetragon/policies/ altına kopyala ya da
+#   tetragon --tracing-policy-dir configs/tetragon-policies/
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: embra-sensitive-files
+spec:
+  kprobes:
+    - call: "security_file_permission"
+      syscall: false
+      return: true
+      args:
+        - index: 0
+          type: "file"
+        - index: 1
+          type: "int"
+      returnArg:
+        index: 0
+        type: "int"
+      returnArgAction: "Post"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Equal"
+              values:
+                - "/etc/shadow"
+                - "/etc/gshadow"
+                - "/etc/sudoers"
+            - index: 1
+              operator: "Equal"
+              values:
+                - "4" # MAY_READ

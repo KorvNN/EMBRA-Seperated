@@ -1,7 +1,9 @@
 "use client"
 
-import { Terminal, Fingerprint, MousePointerClick, TriangleAlert } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Terminal, Fingerprint, MousePointerClick, TriangleAlert, History } from "lucide-react"
 import {
+  getEvents,
   isZombie,
   maxSeverity,
   normalizeSeverity,
@@ -11,8 +13,81 @@ import {
   topSyscalls,
   totalSyscalls,
   type Alert,
+  type EmbraEvent,
   type ProcessNode,
 } from "@/lib/api"
+
+// Event tipi → kısa etiket + renk (timeline rozetleri).
+const eventMeta: Record<string, { label: string; color: string }> = {
+  process_exec: { label: "EXEC", color: "var(--blueberry-skin)" },
+  process_exit: { label: "EXIT", color: "var(--muted-foreground)" },
+  net_connect: { label: "NET", color: "var(--gold)" },
+  alert: { label: "ALARM", color: "var(--danger)" },
+}
+
+function eventLine(ev: EmbraEvent): string {
+  if (ev.type === "net_connect" && ev.fields?.dst_ip)
+    return `${ev.fields.dst_ip}:${ev.fields.dst_port ?? "?"} (${ev.fields.threat_status ?? "?"})`
+  return ev.message || ev.binary || ev.comm || "—"
+}
+
+function Timeline({ pid }: { pid: number }) {
+  const [events, setEvents] = useState<EmbraEvent[] | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setEvents(null)
+    const load = () =>
+      getEvents({ pid, limit: 30 })
+        .then((e) => alive && setEvents(e))
+        .catch(() => alive && setEvents([]))
+    load()
+    const t = setInterval(load, 5000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [pid])
+
+  return (
+    <div className="mt-4">
+      <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <History className="size-3.5" aria-hidden />
+        Zaman Çizelgesi
+      </h3>
+      {events === null ? (
+        <p className="text-[11px] text-muted-foreground">Yükleniyor…</p>
+      ) : events.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">
+          Bu PID için kayıtlı event yok (süreç EMBRA başlamadan önce açılmış olabilir).
+        </p>
+      ) : (
+        <ul className="space-y-1.5">
+          {events.map((ev) => {
+            const meta = eventMeta[ev.type] ?? { label: ev.type, color: "var(--muted-foreground)" }
+            return (
+              <li key={ev.id} className="flex items-start gap-2 text-[11px] leading-relaxed">
+                <span className="shrink-0 pt-px font-mono text-[10px] text-muted-foreground">
+                  {new Date(ev.time).toLocaleTimeString("tr-TR")}
+                </span>
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                  style={{
+                    backgroundColor: `color-mix(in oklab, ${meta.color} 16%, transparent)`,
+                    color: meta.color,
+                  }}
+                >
+                  {meta.label}
+                </span>
+                <span className="min-w-0 break-all font-mono text-foreground/90">{eventLine(ev)}</span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 function RiskGauge({ value }: { value: number }) {
   const radius = 62
@@ -156,6 +231,8 @@ export function EventContext({
               </div>
             )}
           </div>
+
+          <Timeline pid={node.pid} />
         </>
       )}
 

@@ -14,6 +14,8 @@ import (
 	"embra/internal/bus"
 	"embra/internal/clog"
 	"embra/internal/collector"
+	"embra/internal/collector/execmon"
+	"embra/internal/collector/tetragon"
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
@@ -104,6 +106,31 @@ func main() {
 	defer nm.Close()
 	go nm.Run()
 	clog.OK("Netmon", "connect olayları izleniyor")
+
+	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
+	em, err := execmon.New(objs.ProcEvents, b.Publish)
+	if err != nil {
+		clog.Fatal("Execmon", err)
+	}
+	defer em.Close()
+	go em.Run()
+	clog.OK("Execmon", "process exec/exit olayları izleniyor")
+
+	// 3.5. Tetragon adapter'ı (runtime bağımlılığı; kuruluysa bağlanır).
+	// Export dosyası henüz yoksa adapter arka planda bekler ve dosya
+	// oluştuğunda kendiliğinden bağlanır.
+	tetraLog := os.Getenv("EMBRA_TETRAGON_LOG")
+	if tetraLog == "" {
+		tetraLog = tetragon.DefaultExportPath
+	}
+	tg := tetragon.New(tetraLog, b.Publish)
+	tg.Start()
+	defer tg.Close()
+	if _, err := os.Stat(tetraLog); err == nil {
+		clog.OK("Tetragon", "export izleniyor: %s", tetraLog)
+	} else {
+		clog.Info("Tetragon", "export yok (%s) — Tetragon başlarsa otomatik bağlanır", tetraLog)
+	}
 
 	// 4. Rules engine'i başlat (statik kurallar + dinamik baseline)
 	cfg, err := rules.Load(filepath.Join(base, "configs", "rules.yaml"))

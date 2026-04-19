@@ -63,6 +63,8 @@ type SyscallCounterSpecs struct {
 type SyscallCounterProgramSpecs struct {
 	CountSyscalls *ebpf.ProgramSpec `ebpf:"count_syscalls"`
 	TpConnect     *ebpf.ProgramSpec `ebpf:"tp_connect"`
+	TpExec        *ebpf.ProgramSpec `ebpf:"tp_exec"`
+	TpExit        *ebpf.ProgramSpec `ebpf:"tp_exit"`
 }
 
 // SyscallCounterMapSpecs contains maps before they are loaded into the kernel.
@@ -70,6 +72,7 @@ type SyscallCounterProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type SyscallCounterMapSpecs struct {
 	ConnEvents      *ebpf.MapSpec `ebpf:"conn_events"`
+	ProcEvents      *ebpf.MapSpec `ebpf:"proc_events"`
 	SyscallCountMap *ebpf.MapSpec `ebpf:"syscall_count_map"`
 }
 
@@ -100,12 +103,14 @@ func (o *SyscallCounterObjects) Close() error {
 // It can be passed to LoadSyscallCounterObjects or ebpf.CollectionSpec.LoadAndAssign.
 type SyscallCounterMaps struct {
 	ConnEvents      *ebpf.Map `ebpf:"conn_events"`
+	ProcEvents      *ebpf.Map `ebpf:"proc_events"`
 	SyscallCountMap *ebpf.Map `ebpf:"syscall_count_map"`
 }
 
 func (m *SyscallCounterMaps) Close() error {
 	return _SyscallCounterClose(
 		m.ConnEvents,
+		m.ProcEvents,
 		m.SyscallCountMap,
 	)
 }
@@ -122,12 +127,16 @@ type SyscallCounterVariables struct {
 type SyscallCounterPrograms struct {
 	CountSyscalls *ebpf.Program `ebpf:"count_syscalls"`
 	TpConnect     *ebpf.Program `ebpf:"tp_connect"`
+	TpExec        *ebpf.Program `ebpf:"tp_exec"`
+	TpExit        *ebpf.Program `ebpf:"tp_exit"`
 }
 
 func (p *SyscallCounterPrograms) Close() error {
 	return _SyscallCounterClose(
 		p.CountSyscalls,
 		p.TpConnect,
+		p.TpExec,
+		p.TpExit,
 	)
 }
 

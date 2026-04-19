@@ -32,13 +32,32 @@ func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
 	// 2. connect() yakalayıcı (netmon için)
 	lConnect, err := link.Tracepoint("syscalls", "sys_enter_connect", objs.TpConnect, nil)
 	if err != nil {
-		for _, l := range links {
-			l.Close()
-		}
-		objs.Close()
+		closeAll(links, &objs)
 		return nil, nil, err
 	}
 	links = append(links, lConnect)
 
+	// 3. Process exec/exit yakalayıcılar (execmon için)
+	lExec, err := link.Tracepoint("sched", "sched_process_exec", objs.TpExec, nil)
+	if err != nil {
+		closeAll(links, &objs)
+		return nil, nil, err
+	}
+	links = append(links, lExec)
+
+	lExit, err := link.Tracepoint("sched", "sched_process_exit", objs.TpExit, nil)
+	if err != nil {
+		closeAll(links, &objs)
+		return nil, nil, err
+	}
+	links = append(links, lExit)
+
 	return &objs, links, nil
+}
+
+func closeAll(links []link.Link, objs *SyscallCounterObjects) {
+	for _, l := range links {
+		l.Close()
+	}
+	objs.Close()
 }

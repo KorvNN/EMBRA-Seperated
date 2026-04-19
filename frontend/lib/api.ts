@@ -88,6 +88,23 @@ export type ActionResult = {
   message: string
 }
 
+// Timeline event'i (backend internal/event.Event).
+export type EmbraEvent = {
+  id: number
+  time: string
+  source: string
+  type: string
+  pid?: number
+  ppid?: number
+  comm?: string
+  binary?: string
+  user?: string
+  container?: string
+  severity?: string
+  message?: string
+  fields?: Record<string, string>
+}
+
 /* ---------- Severity yardımcıları ---------- */
 
 export type Severity = "critical" | "high" | "medium" | "low"
@@ -150,6 +167,18 @@ export const getConnections = async () =>
   (await get<Connection[] | null>("/api/connections")) ?? []
 export const getHardening = (refresh = false) =>
   get<HardeningReport>("/api/hardening" + (refresh ? "?refresh=1" : ""))
+
+export const getEvents = async (
+  params: { pid?: number; type?: string; source?: string; limit?: number } = {},
+) => {
+  const q = new URLSearchParams()
+  if (params.pid != null) q.set("pid", String(params.pid))
+  if (params.type) q.set("type", params.type)
+  if (params.source) q.set("source", params.source)
+  if (params.limit) q.set("limit", String(params.limit))
+  const qs = q.toString()
+  return (await get<EmbraEvent[] | null>("/api/events" + (qs ? `?${qs}` : ""))) ?? []
+}
 
 export async function postAction(
   action: "kill" | "suspend",
