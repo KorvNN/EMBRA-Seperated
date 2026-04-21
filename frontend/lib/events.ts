@@ -1,0 +1,89 @@
+// Timeline event'leri için ortak görsel yardımcılar — hem sağ paneldeki
+// kısa zaman çizelgesi hem detay modal'ı bunları kullanır.
+
+import type { EmbraEvent } from "@/lib/api"
+
+export const eventMeta: Record<string, { label: string; color: string; desc: string }> = {
+  process_exec: {
+    label: "EXEC",
+    color: "var(--blueberry-skin)",
+    desc: "Yeni program çalıştırıldı",
+  },
+  process_exit: {
+    label: "EXIT",
+    color: "var(--muted-foreground)",
+    desc: "Süreç sonlandı",
+  },
+  net_connect: {
+    label: "NET",
+    color: "var(--gold)",
+    desc: "Dışa bağlantı denemesi",
+  },
+  file_open: {
+    label: "DOSYA",
+    color: "var(--mango)",
+    desc: "Hassas dosyaya erişim",
+  },
+  ptrace: {
+    label: "PTRACE",
+    color: "var(--danger)",
+    desc: "Başka sürece müdahale (debug/injection)",
+  },
+  setid: {
+    label: "YETKİ",
+    color: "var(--mango)",
+    desc: "Kullanıcı kimliği değişimi",
+  },
+  kmod: {
+    label: "KMOD",
+    color: "var(--danger)",
+    desc: "Kernel modülü yükleme",
+  },
+  memfd: {
+    label: "MEMFD",
+    color: "var(--muted-foreground)",
+    desc: "Bellek-içi dosya (fileless teknikte kullanılabilir)",
+  },
+  alert: {
+    label: "ALARM",
+    color: "var(--danger)",
+    desc: "Kural motoru alarmı",
+  },
+}
+
+export function metaFor(type: string) {
+  return eventMeta[type] ?? { label: type, color: "var(--muted-foreground)", desc: "" }
+}
+
+export function eventLine(ev: EmbraEvent): string {
+  if (ev.type === "net_connect" && ev.fields?.dst_ip)
+    return `${ev.fields.dst_ip}:${ev.fields.dst_port ?? "?"} (${ev.fields.threat_status ?? "?"})`
+  return ev.message || ev.binary || ev.comm || "—"
+}
+
+// Severity taşıyan event'lerde rozet rengi tipin sabit rengi yerine
+// önem derecesinden gelir (critical dosya erişimi kırmızı yanar).
+export function eventColor(ev: EmbraEvent, fallback: string): string {
+  const sev = (ev.severity ?? "").toLowerCase()
+  if (sev === "critical") return "var(--danger)"
+  if (sev === "high") return "var(--mango)"
+  return fallback
+}
+
+// Saat + milisaniye (kısa liste için).
+export function fmtTime(t: string): string {
+  const d = new Date(t)
+  return d.toLocaleTimeString("tr-TR")
+}
+
+// Tam zaman damgası: tarih + saat + milisaniye (detay modal'ı için).
+export function fmtTimestamp(t: string): string {
+  const d = new Date(t)
+  return (
+    d.toLocaleDateString("tr-TR") +
+    " " +
+    d.toLocaleTimeString("tr-TR") +
+    "." +
+    String(d.getMilliseconds()).padStart(3, "0")
+  )
+}

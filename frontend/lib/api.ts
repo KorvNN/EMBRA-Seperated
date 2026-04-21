@@ -105,6 +105,42 @@ export type EmbraEvent = {
   fields?: Record<string, string>
 }
 
+export type SystemReport = {
+  specs: {
+    hostname: string
+    kernel: string
+    arch: string
+    cpu_model: string
+    cpu_cores: number
+    mem_total_kb: number
+    os: string
+  }
+  metrics: {
+    cpu_percent: number
+    cpu_temp_c: number
+    cpu_freq_mhz: number
+    mem_used_kb: number
+    mem_total_kb: number
+    mem_percent: number
+    swap_used_kb: number
+    swap_total_kb: number
+    load1: number
+    load5: number
+    load15: number
+    uptime_sec: number
+    gpus: Gpu[] | null
+  }
+}
+
+export type Gpu = {
+  name: string
+  vendor: "amd" | "nvidia" | "intel"
+  busy_percent: number
+  vram_used_mb: number
+  vram_total_mb: number
+  temp_c: number
+}
+
 /* ---------- Severity yardımcıları ---------- */
 
 export type Severity = "critical" | "high" | "medium" | "low"
@@ -143,10 +179,32 @@ export function maxSeverity(alerts: Alert[]): Severity | null {
   return max
 }
 
-// Sürecin risk skoru: hakkındaki en yüksek önem dereceli alarmdan türetilir.
-export function riskScore(alerts: Alert[]): number {
+// Sürecin risk skoru + gerekçesi. Öncelik: alarm severity'si; alarm
+// yoksa timeline'daki event severity'lerinden türetilir (kritik dosya
+// erişimi, ptrace vb.); hiç sinyal yoksa 0.
+export function riskInfo(
+  alerts: Alert[],
+  events: EmbraEvent[] = [],
+): { score: number; reason: string } {
   const max = maxSeverity(alerts)
-  return max ? severityRisk[max] : 12
+  if (max) return { score: severityRisk[max], reason: `${max} alarm mevcut` }
+
+  let score = 0
+  let reason = ""
+  for (const e of events) {
+    const s = (e.severity ?? "").toLowerCase()
+    if (s === "critical" && score < 60) {
+      score = 60
+      reason = "kritik event (timeline)"
+    } else if (s === "high" && score < 40) {
+      score = 40
+      reason = "yüksek önemli event (timeline)"
+    } else if (s === "medium" && score < 20) {
+      score = 20
+      reason = "orta önemli event (timeline)"
+    }
+  }
+  return score > 0 ? { score, reason } : { score: 0, reason: "alarm/sinyal yok" }
 }
 
 export function threatSeverity(status: ThreatStatus): Severity {
@@ -167,6 +225,8 @@ export const getConnections = async () =>
   (await get<Connection[] | null>("/api/connections")) ?? []
 export const getHardening = (refresh = false) =>
   get<HardeningReport>("/api/hardening" + (refresh ? "?refresh=1" : ""))
+
+export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; limit?: number } = {},

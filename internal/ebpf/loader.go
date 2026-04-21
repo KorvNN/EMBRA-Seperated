@@ -3,6 +3,8 @@ package ebpf
 
 import (
 	"log"
+
+	cebpf "github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/rlimit"
 )
@@ -51,6 +53,38 @@ func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
 		return nil, nil, err
 	}
 	links = append(links, lExit)
+
+	// 4. Hassas dosya erişimi yakalayıcı (openat, izleme listesi)
+	lOpen, err := link.Tracepoint("syscalls", "sys_enter_openat", objs.TpOpenat, nil)
+	if err != nil {
+		closeAll(links, &objs)
+		return nil, nil, err
+	}
+	links = append(links, lOpen)
+
+	// 5. Güvenlik açısından ilginç syscall'lar. Bazı tracepoint'ler
+	// çekirdek yapılandırmasına göre olmayabilir (ör. modül desteği
+	// kapalıysa); bunları ölümcül saymayız, atlarız.
+	secTPs := []struct {
+		group, name string
+		prog        *cebpf.Program
+	}{
+		{"syscalls", "sys_enter_ptrace", objs.TpPtrace},
+		{"syscalls", "sys_enter_setuid", objs.TpSetuid},
+		{"syscalls", "sys_enter_setreuid", objs.TpSetreuid},
+		{"syscalls", "sys_enter_setresuid", objs.TpSetresuid},
+		{"syscalls", "sys_enter_init_module", objs.TpInitModule},
+		{"syscalls", "sys_enter_finit_module", objs.TpFinitModule},
+		{"syscalls", "sys_enter_memfd_create", objs.TpMemfd},
+	}
+	for _, tp := range secTPs {
+		l, err := link.Tracepoint(tp.group, tp.name, tp.prog, nil)
+		if err != nil {
+			// Opsiyonel; bu makinede bu tracepoint yoksa sessizce geç.
+			continue
+		}
+		links = append(links, l)
+	}
 
 	return &objs, links, nil
 }

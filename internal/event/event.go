@@ -25,6 +25,11 @@ const (
 	TypeAlert       = "alert"        // kural/korelasyon motorunun ürettiği alarm
 	TypeProcessExec = "process_exec" // process başlangıcı (Tetragon ile)
 	TypeProcessExit = "process_exit" // process bitişi (Tetragon ile)
+	TypeFileOpen    = "file_open"    // hassas dosyaya erişim (izleme listesi)
+	TypePtrace      = "ptrace"       // müdahaleci ptrace (injection/debug)
+	TypeSetID       = "setid"        // kimlik değiştirme (setuid ailesi)
+	TypeModule      = "kmod"         // kernel modülü yükleme
+	TypeMemfd       = "memfd"        // memfd_create (dosyasız yürütme)
 )
 
 // Event, timeline'a yazılan tek bir olay kaydıdır.

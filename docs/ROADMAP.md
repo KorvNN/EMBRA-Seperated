@@ -1,6 +1,6 @@
 # EMBRA Yol Haritası
 
-> Son güncelleme: 2026-07-02
+> Son güncelleme: 2026-07-04
 
 ## Vizyon
 
@@ -10,12 +10,19 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 
 ## Temel İlkeler
 
-1. **Collector savaşına girme.** Kernel-seviyesi veri toplama (eBPF, kernel uyumluluğu,
-   CO-RE) açık kaynaktan alınır: Tetragon, Falco, aday olarak Kunai. Bunlar **runtime
-   bağımlılığıdır** — kaynak kodları repoya kopyalanmaz, binary'leri gömülmez; sisteme
-   normal yoldan kurulur, EMBRA yalnızca arayüz sınırından (JSON export / gRPC) konuşur.
-   Repodaki ince adapter'lar (`internal/collector/*`) onların event'lerini bizim
-   modelimize çevirir. Upstream sürümleri pin'lenir; yükseltme = pin güncelle + test.
+1. **Kendi hafif collector'ımız birincil; harici ajanlar opsiyonel.**
+   *(Pivot — 2026-07: başta "kendi collector yazma, Tetragon/Falco ingest et" planlanmıştı;
+   standalone modda tek binary + sıfır bağımlılık hedefi ağır bastığı için kendi eBPF
+   collector'ımızı birincil yaptık.)* CO-RE tabanlı kendi eBPF collector'ımız
+   (`internal/collector/execmon` + `bpf/`) exec/exit soyağacını ve güvenlik açısından
+   kritik syscall metadata'sını (openat, ptrace, setuid ailesi, kmod, memfd) doğrudan
+   toplar; hiçbir harici ajan **gerekmez**. Tetragon/Falco/Kunai **opsiyonel
+   zenginleştirmedir**: kuruluysa ince adapter'lar (`internal/collector/*`) event'lerini
+   bizim modelimize çevirir (container kimliği, daha geniş kural seti). Kaynak kodları
+   repoya kopyalanmaz, binary gömülmez; yalnız arayüz sınırından (JSON/gRPC) konuşulur.
+   Yüksek-frekanslı syscall sayacı bilinçli olarak yalnız sayar; metadata yalnız
+   düşük-frekanslı, güvenlik-ilgili syscall'lar için özel tracepoint'lerle yakalanır
+   (Tetragon'un jenerik sayaç yerine kprobe kullanması gibi).
 2. **Kural/korelasyon içeriği de açık kaynaktan.** Sigma (3000+ kural; Go için
    Sigmalite), Falco kural seti (falcoctl ile), CrowdSec senaryoları ilham/kaynak.
    Kendi kural dili icat edilmez; katma değer korelasyon + sunum katmanındadır.
@@ -36,7 +43,7 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 
 ## Fazlar
 
-### Faz 0 — Omurga: Event modeli + SQLite timeline  *(başladı)*
+### Faz 0 — Omurga: Event modeli + SQLite timeline  ✅ *(bitti — `c268bf8`)*
 - `internal/event/` — tüm kaynakların normalize edildiği ortak `Event` tipi
 - `internal/bus/` — in-process pub/sub (collector'lar yazar; store/korelasyon okur)
 - `internal/store/` — `Store` interface + SQLite backend (`modernc.org/sqlite`, CGO'suz);
@@ -44,18 +51,27 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 - netmon ve rules engine bus'a event basar; `GET /api/events` timeline sorgusu
 - Kazanım: restart'a dayanıklı olay geçmişi; tak-çıkar collector zemini
 
-### Faz 1 — Tetragon ingestion
-- Güncel Tetragon (1.x) kurulumu; JSON export tail → sonra gRPC
-- `internal/collector/tetragon/` adapter: `process_exec`/`process_exit`/`process_kprobe`
-- `configs/tetragon-policies/` (harun conf + topluluk politikaları)
-- Kazanım: binary path + gerçek exec soyağacı + container kimliği (comm spoofing kapanır)
-- Aday: **Kunai** ikinci collector olarak değerlendirilecek (tek binary, sıralı +
-  korelasyonlu JSON, YARA/MISP gömülü) — standalone moda Tetragon'dan iyi oturabilir
+### Faz 1 — Kendi exec/exit eBPF collector'ı  ✅ *(bitti — `ea0a0e8`)*
+- `bpf/` + `internal/collector/execmon/` — CO-RE ile exec/exit soyağacı; binary path,
+  gerçek parent zinciri, exit kodu ring buffer'dan
+- `internal/collector/tetragon/` adapter **opsiyonel** olarak korundu (kuruluysa devreye girer)
+- Kazanım: harici ajan olmadan binary path + gerçek exec soyağacı (standalone tek binary)
 
-### Faz 2 — Falco ingestion
+### Faz 1.5 — Güvenlik syscall metadata + sistem telemetrisi + SOC UI  ✅ *(commit'lendi)*
+- eBPF güvenlik tracepoint'leri: openat (kernel-taraflı prefix filtre), ptrace, setuid
+  ailesi, init/finit_module, memfd_create → userspace severity sınıflandırması
+  (`secevents.go`, `watchlist.go`); tam x86-64 syscall isim tablosu
+- `internal/sysinfo/` — canlı CPU/RAM/GPU (AMD sysfs + NVIDIA nvidia-smi) + termal/frekans;
+  `GET /api/system`; kendi çocuk süreçlerimiz event akışından elenir
+- UI: sistem kaynakları paneli (radyal göstergeler), interaktif process tree
+  (kernel-thread gruplama, dondur, katla), zaman damgalı detay popup, renkli kernel
+  event akışı, gerçek sinyallerden risk skoru
+
+### Faz 2 — Falco ingestion  *(opsiyonel — pivot sonrası önceliği düştü)*
 - Falco kurulumu (apt, `falco-modern-bpf`); `json_output` + `http_output` →
   `/api/ingest/falco` (localhost/token korumalı)
 - Kazanım: bakımlı topluluk kural seti sıfır kural yazmadan devralınır
+- Not: kendi collector'ımız birincil olduğundan bu, yalnız zengin ortamlarda ek katman
 
 ### Faz 3 — Korelasyon
 - Sigma kuralları + **Sigmalite** (embeddable Go değerlendirici) ilk aday

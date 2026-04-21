@@ -65,6 +65,14 @@ type SyscallCounterProgramSpecs struct {
 	TpConnect     *ebpf.ProgramSpec `ebpf:"tp_connect"`
 	TpExec        *ebpf.ProgramSpec `ebpf:"tp_exec"`
 	TpExit        *ebpf.ProgramSpec `ebpf:"tp_exit"`
+	TpFinitModule *ebpf.ProgramSpec `ebpf:"tp_finit_module"`
+	TpInitModule  *ebpf.ProgramSpec `ebpf:"tp_init_module"`
+	TpMemfd       *ebpf.ProgramSpec `ebpf:"tp_memfd"`
+	TpOpenat      *ebpf.ProgramSpec `ebpf:"tp_openat"`
+	TpPtrace      *ebpf.ProgramSpec `ebpf:"tp_ptrace"`
+	TpSetresuid   *ebpf.ProgramSpec `ebpf:"tp_setresuid"`
+	TpSetreuid    *ebpf.ProgramSpec `ebpf:"tp_setreuid"`
+	TpSetuid      *ebpf.ProgramSpec `ebpf:"tp_setuid"`
 }
 
 // SyscallCounterMapSpecs contains maps before they are loaded into the kernel.
@@ -129,6 +137,14 @@ type SyscallCounterPrograms struct {
 	TpConnect     *ebpf.Program `ebpf:"tp_connect"`
 	TpExec        *ebpf.Program `ebpf:"tp_exec"`
 	TpExit        *ebpf.Program `ebpf:"tp_exit"`
+	TpFinitModule *ebpf.Program `ebpf:"tp_finit_module"`
+	TpInitModule  *ebpf.Program `ebpf:"tp_init_module"`
+	TpMemfd       *ebpf.Program `ebpf:"tp_memfd"`
+	TpOpenat      *ebpf.Program `ebpf:"tp_openat"`
+	TpPtrace      *ebpf.Program `ebpf:"tp_ptrace"`
+	TpSetresuid   *ebpf.Program `ebpf:"tp_setresuid"`
+	TpSetreuid    *ebpf.Program `ebpf:"tp_setreuid"`
+	TpSetuid      *ebpf.Program `ebpf:"tp_setuid"`
 }
 
 func (p *SyscallCounterPrograms) Close() error {
@@ -137,6 +153,14 @@ func (p *SyscallCounterPrograms) Close() error {
 		p.TpConnect,
 		p.TpExec,
 		p.TpExit,
+		p.TpFinitModule,
+		p.TpInitModule,
+		p.TpMemfd,
+		p.TpOpenat,
+		p.TpPtrace,
+		p.TpSetresuid,
+		p.TpSetreuid,
+		p.TpSetuid,
 	)
 }
 

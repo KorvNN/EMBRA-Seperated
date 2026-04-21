@@ -4,6 +4,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"flag"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,6 +49,11 @@ func findBase() string {
 }
 
 func main() {
+	// -events bayrağı: sudo env değişkenlerini sildiği için
+	// (EMBRA_EVENT_LOG kaybolur) bayrak daha güvenilir bir yol.
+	eventLog := flag.Bool("events", false, "her event'i terminale canlı bas")
+	flag.Parse()
+
 	clog.Banner("runtime observability + hardening")
 	base := findBase()
 
@@ -86,6 +92,19 @@ func main() {
 			}
 		}
 	}()
+	// Canlı event akışı: `-events` bayrağı (veya EMBRA_EVENT_LOG=1) ile
+	// her event terminale de düşer (Tetragon'un getevents çıktısına
+	// benzer). Varsayılan kapalıdır ki açılış çıktısı temiz kalsın.
+	if *eventLog || os.Getenv("EMBRA_EVENT_LOG") == "1" {
+		go func() {
+			for ev := range b.Subscribe(1024) {
+				kind := strings.ToUpper(strings.TrimPrefix(ev.Type, "process_"))
+				clog.Event(kind, ev.Severity, "pid=%d %s %s", ev.PID, ev.Comm, ev.Message)
+			}
+		}()
+		clog.OK("EventLog", "canlı event akışı terminale basılıyor (-events)")
+	}
+
 	// Retention: 7 günden ya da 500 bin satırdan eskisini periyodik temizle.
 	go func() {
 		t := time.NewTicker(10 * time.Minute)
@@ -192,6 +211,7 @@ func main() {
 	r.Get("/api/alerts", api.AlertsHandler(engine))
 	r.Get("/api/events", api.EventsHandler(st))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
+	r.Get("/api/system", api.SystemHandler())
 
 	// Aksiyon (Kısıtla) katmanı — POST, token korumalı
 	r.Group(func(pr chi.Router) {

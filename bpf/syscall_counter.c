@@ -89,14 +89,21 @@ int tp_connect(struct trace_event_raw_sys_enter *ctx)
 
 #define FILENAME_LEN 256
 
-#define PROC_EVENT_EXEC 0
-#define PROC_EVENT_EXIT 1
+#define PROC_EVENT_EXEC   0
+#define PROC_EVENT_EXIT   1
+#define PROC_EVENT_OPEN   2
+#define PROC_EVENT_PTRACE 3
+#define PROC_EVENT_SETID  4
+#define PROC_EVENT_MODULE 5
+#define PROC_EVENT_MEMFD  6
 
 struct embra_proc_event {
     __u32 pid;
     __u32 ppid;
     __u32 uid;
-    __u32 kind; // PROC_EVENT_EXEC | PROC_EVENT_EXIT
+    __u32 kind; // PROC_EVENT_*
+    __u32 aux;  // birincil sayısal arg (OPEN: flags, EXIT: exit_code, PTRACE: request...)
+    __u32 aux2; // ikincil sayısal arg (PTRACE: hedef pid, SETID: varyant...)
     char  comm[TASK_COMM_LEN];
     char  filename[FILENAME_LEN];
 };
@@ -126,6 +133,8 @@ int tp_exec(struct trace_event_raw_sched_process_exec *ctx)
     ev->ppid = current_ppid();
     ev->uid  = (__u32)bpf_get_current_uid_gid();
     ev->kind = PROC_EVENT_EXEC;
+    ev->aux  = 0;
+    ev->aux2 = 0;
     bpf_get_current_comm(ev->comm, sizeof(ev->comm));
 
     // filename, tracepoint kaydının değişken-uzunluk bölümünde durur;
@@ -155,9 +164,199 @@ int tp_exit(struct trace_event_raw_sched_process_template *ctx)
     ev->ppid = current_ppid();
     ev->uid  = (__u32)bpf_get_current_uid_gid();
     ev->kind = PROC_EVENT_EXIT;
+    ev->aux2 = 0;
     bpf_get_current_comm(ev->comm, sizeof(ev->comm));
     ev->filename[0] = 0;
 
+    // Çıkış nedeni: normal exit'te (kod << 8), sinyalle ölümde sinyal
+    // numarası düşük bitlerde durur; çözümleme userspace'te yapılır.
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    __u32 exit_code = 0;
+    BPF_CORE_READ_INTO(&exit_code, task, exit_code);
+    ev->aux = exit_code;
+
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// ---------- Hassas dosya erişimi (openat) izleme ----------
+//
+// Her open'ı raporlamak timeline'ı boğar; kernel tarafında kaba bir
+// prefix filtresi uygulanır (yalnız mutlak yollar), ince eleme ve
+// severity kararı userspace izleme listesinde (execmon) yapılır.
+
+// has_prefix, s'nin ilk n baytının pfx ile eşleştiğini kontrol eder.
+static __always_inline int has_prefix(const char *s, const char *pfx, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (s[i] != pfx[i])
+            return 0;
+    return 1;
+}
+
+// contains_ssh, "/home/<user>/.ssh/..." biçimini yakalamak için yolun
+// ilk 96 baytında "/.ssh/" arar (home dizini adları kısa olduğundan yeter).
+static __always_inline int contains_ssh(const char *s)
+{
+    for (int i = 6; i < 96; i++) {
+        if (s[i] == '\0')
+            return 0;
+        if (s[i] == '/' && s[i + 1] == '.' && s[i + 2] == 's' &&
+            s[i + 3] == 's' && s[i + 4] == 'h' && s[i + 5] == '/')
+            return 1;
+    }
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_openat")
+int tp_openat(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
+    if (!ev)
+        return 0;
+
+    long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename),
+                                     (const char *)ctx->args[1]);
+    // Yalnız mutlak yollar: dirfd'ye göreli yolları çözemeyiz.
+    if (n <= 1 || ev->filename[0] != '/')
+        goto drop;
+
+    if (!(has_prefix(ev->filename, "/etc/", 5) ||
+          has_prefix(ev->filename, "/root/", 6) ||
+          has_prefix(ev->filename, "/boot/", 6) ||
+          has_prefix(ev->filename, "/var/spool/cron", 15) ||
+          (has_prefix(ev->filename, "/home/", 6) && contains_ssh(ev->filename))))
+        goto drop;
+
+    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    ev->ppid = current_ppid();
+    ev->uid  = (__u32)bpf_get_current_uid_gid();
+    ev->kind = PROC_EVENT_OPEN;
+    ev->aux  = (__u32)ctx->args[2]; // open flag'leri (O_WRONLY, O_CREAT...)
+    ev->aux2 = 0;
+    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
+
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+
+drop:
+    bpf_ringbuf_discard(ev, 0);
+    return 0;
+}
+
+// ---------- Güvenlik açısından ilginç syscall'lar ----------
+//
+// ptrace, setuid ailesi, kernel modülü yükleme ve memfd_create düşük
+// frekanslıdır; her biri ayrı tracepoint'e takılır (genel sayaç değil).
+// sec_event ortak alanları doldurur; handler yalnız kind/aux/aux2 ve
+// gerekliyse filename'i set eder.
+
+static __always_inline struct embra_proc_event *sec_event(__u32 kind)
+{
+    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
+    if (!ev)
+        return 0;
+    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    ev->ppid = current_ppid();
+    ev->uid  = (__u32)bpf_get_current_uid_gid();
+    ev->kind = kind;
+    ev->aux  = 0;
+    ev->aux2 = 0;
+    ev->filename[0] = 0;
+    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
+    return ev;
+}
+
+// ptrace: yalnız müdahaleci istekler (izleme değil, ele geçirme/yazma).
+// ATTACH=16, POKETEXT=4, POKEDATA=6, POKEUSR=6? -> POKETEXT=4, POKEDATA=5,
+// POKEUSR=6, SETREGS=13, SETREGSET=0x4205, SEIZE=0x4206.
+SEC("tracepoint/syscalls/sys_enter_ptrace")
+int tp_ptrace(struct trace_event_raw_sys_enter *ctx)
+{
+    long req = ctx->args[0];
+    if (!(req == 4 || req == 5 || req == 6 || req == 13 ||
+          req == 16 || req == 0x4205 || req == 0x4206))
+        return 0;
+
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_PTRACE);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)req;
+    ev->aux2 = (__u32)ctx->args[1]; // hedef pid
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// setuid/setreuid/setresuid: kimlik değiştirme. aux = hedef uid,
+// aux2 = varyant (0/1/2) — Go tarafı mesajı bundan kurar.
+SEC("tracepoint/syscalls/sys_enter_setuid")
+int tp_setuid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[0];
+    ev->aux2 = 0;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_setreuid")
+int tp_setreuid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[1]; // euid
+    ev->aux2 = 1;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_setresuid")
+int tp_setresuid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[1]; // euid
+    ev->aux2 = 2;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// init_module / finit_module: kernel'a kod yükleme. aux=0 init, aux=1 finit.
+SEC("tracepoint/syscalls/sys_enter_init_module")
+int tp_init_module(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
+    if (!ev)
+        return 0;
+    ev->aux = 0;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_finit_module")
+int tp_finit_module(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
+    if (!ev)
+        return 0;
+    ev->aux = 1;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// memfd_create: dosyasız (fileless) yürütme primitifi. filename = memfd adı.
+SEC("tracepoint/syscalls/sys_enter_memfd_create")
+int tp_memfd(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MEMFD);
+    if (!ev)
+        return 0;
+    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
+    ev->aux = (__u32)ctx->args[1]; // flag'ler
     bpf_ringbuf_submit(ev, 0);
     return 0;
 }

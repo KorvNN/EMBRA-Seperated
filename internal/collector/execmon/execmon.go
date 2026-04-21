@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"strconv"
 	"sync"
@@ -22,19 +23,26 @@ import (
 )
 
 // procEvent, bpf/syscall_counter.c içindeki `struct embra_proc_event` ile
-// birebir aynı bellek düzenine sahip olmalıdır (288 byte).
+// birebir aynı bellek düzenine sahip olmalıdır (296 byte).
 type procEvent struct {
 	PID      uint32
 	PPID     uint32
 	UID      uint32
-	Kind     uint32 // 0: exec, 1: exit
+	Kind     uint32 // kind* sabitleri
+	Aux      uint32 // open: flag'ler, exit: exit_code, ptrace: istek, setid: hedef uid
+	Aux2     uint32 // ptrace: hedef pid, setid: varyant
 	Comm     [16]byte
 	Filename [256]byte
 }
 
 const (
-	kindExec = 0
-	kindExit = 1
+	kindExec   = 0
+	kindExit   = 1
+	kindOpen   = 2
+	kindPtrace = 3
+	kindSetID  = 4
+	kindModule = 5
+	kindMemfd  = 6
 )
 
 // Monitor, ring buffer okuyucusunu yönetir.
@@ -67,7 +75,11 @@ func (m *Monitor) Run() {
 		if err := binary.Read(bytes.NewReader(record.RawSample), binary.LittleEndian, &pe); err != nil {
 			continue
 		}
-		m.publish(toEvent(&pe, m.username(pe.UID)))
+		ev := toEvent(&pe, m.username(pe.UID))
+		if ev == nil {
+			continue // izleme listesi dışında kalan open
+		}
+		m.publish(ev)
 	}
 }
 
@@ -98,25 +110,99 @@ func cString(b []byte) string {
 	return string(b)
 }
 
-// toEvent, ham BPF kaydını ortak event modeline çevirir.
+// toEvent, ham BPF kaydını ortak event modeline çevirir. İzleme listesi
+// dışında kalan open olayları için nil döner (event üretilmez).
+// selfPID, EMBRA'nın kendi PID'i. Kendi doğrudan çocuklarımızı (ör.
+// GPU metriği için spawn edilen nvidia-smi) event akışından eleriz —
+// gözlem aracının kendi gürültüsünü raporlaması yanıltıcı olur.
+var selfPID = uint32(os.Getpid())
+
 func toEvent(pe *procEvent, username string) *event.Event {
+	// EMBRA'nın kendi spawn ettiği yardımcı süreçleri gizle.
+	if pe.PPID == selfPID {
+		return nil
+	}
+
 	comm := cString(pe.Comm[:])
-	binaryPath := cString(pe.Filename[:])
+	path := cString(pe.Filename[:])
 
 	var ev *event.Event
-	if pe.Kind == kindExec {
+	switch pe.Kind {
+	case kindExec:
 		ev = event.New(event.SourceEmbra, event.TypeProcessExec)
-		ev.Message = binaryPath
-	} else {
+		ev.Binary = path
+		ev.Severity = "info"
+		ev.Message = path
+		// Komut satırı argümanları: exec anında /proc hâlâ taze —
+		// en iyi çaba, süreç çoktan bittiyse sessizce boş kalır.
+		if args := readCmdline(pe.PID); args != "" {
+			ev.Message = args
+		}
+	case kindExit:
 		ev = event.New(event.SourceEmbra, event.TypeProcessExit)
-		ev.Message = comm + " çıktı"
+		ev.Severity = "info"
+		ev.Message = comm + " çıktı" + exitReason(pe.Aux)
+	case kindOpen:
+		sev, ok := classifyOpen(path, pe.Aux)
+		if !ok {
+			return nil
+		}
+		ev = event.New(event.SourceEmbra, event.TypeFileOpen)
+		ev.Severity = sev
+		access := accessLabel(pe.Aux)
+		ev.Message = path + " (" + access + ")"
+		ev.Fields = map[string]string{
+			"path":   path,
+			"access": access,
+			"flags":  "0o" + strconv.FormatUint(uint64(pe.Aux), 8),
+		}
+	case kindPtrace:
+		ev = ptraceEvent(pe)
+	case kindSetID:
+		ev = setidEvent(pe)
+	case kindModule:
+		ev = moduleEvent(pe)
+	case kindMemfd:
+		ev = memfdEvent(pe, path)
+	default:
+		return nil
 	}
+	if ev == nil {
+		return nil
+	}
+
 	ev.PID = pe.PID
 	ev.PPID = pe.PPID
 	ev.Comm = comm
-	ev.Binary = binaryPath
 	ev.User = username
-	ev.Severity = "info"
-	ev.Fields = map[string]string{"uid": strconv.FormatUint(uint64(pe.UID), 10)}
+	if ev.Fields == nil {
+		ev.Fields = map[string]string{}
+	}
+	ev.Fields["uid"] = strconv.FormatUint(uint64(pe.UID), 10)
+	if pe.Kind == kindExit {
+		ev.Fields["exit_code"] = strconv.FormatUint(uint64(pe.Aux>>8&0xff), 10)
+	}
 	return ev
+}
+
+// exitReason, task->exit_code'u insan-okur eke çevirir: normal çıkışta
+// durum kodu (code >> 8), sinyalle ölümde sinyal numarası düşük 7 bittedir.
+func exitReason(code uint32) string {
+	if sig := code & 0x7f; sig != 0 {
+		return " (sinyal " + strconv.FormatUint(uint64(sig), 10) + ")"
+	}
+	if status := code >> 8 & 0xff; status != 0 {
+		return " (kod " + strconv.FormatUint(uint64(status), 10) + ")"
+	}
+	return ""
+}
+
+// readCmdline, /proc/<pid>/cmdline'ı okuyup NUL ayraçlarını boşluğa çevirir.
+func readCmdline(pid uint32) string {
+	raw, err := os.ReadFile("/proc/" + strconv.FormatUint(uint64(pid), 10) + "/cmdline")
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	raw = bytes.TrimRight(raw, "\x00")
+	return string(bytes.ReplaceAll(raw, []byte{0}, []byte{' '}))
 }

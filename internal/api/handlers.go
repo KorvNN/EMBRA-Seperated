@@ -18,6 +18,7 @@ import (
 	"embra/internal/netmon"
 	"embra/internal/rules"
 	"embra/internal/store"
+	"embra/internal/sysinfo"
 )
 
 func TreeHandler(objs *ebpf.SyscallCounterObjects) http.HandlerFunc {
@@ -101,6 +102,15 @@ func EventsHandler(st store.Store) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(events)
+	}
+}
+
+// SystemHandler, makinenin anlık CPU/RAM kullanımını ve statik donanım/OS
+// künyesini sunar. Dashboard'daki canlı kaynak panelini besler.
+func SystemHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(sysinfo.Collect())
 	}
 }
 

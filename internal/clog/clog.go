@@ -81,6 +81,21 @@ func TokenBox(token string) {
 	fmt.Fprintf(os.Stderr, "\n      %s\n      %s\n      %s\n\n", dim(top), mid, dim(bot))
 }
 
+// Event, canlı event akışında tek satır basar (EMBRA_EVENT_LOG=1).
+// İşaret severity'ye göre renklenir; etiket event tipini taşır.
+func Event(kind, severity, format string, args ...any) {
+	var mark string
+	switch severity {
+	case "critical", "high":
+		mark = red("▲")
+	case "medium":
+		mark = yellow("▲")
+	default:
+		mark = dim("·")
+	}
+	line(mark, kind, format, args...)
+}
+
 // Ready, sunucunun dinlemeye başladığını vurgulu basar.
 func Ready(url string) {
 	fmt.Fprintf(os.Stderr, "\n%s  %s %s  %s\n\n",

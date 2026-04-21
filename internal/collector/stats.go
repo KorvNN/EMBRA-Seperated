@@ -63,10 +63,7 @@ func buildNodes(objs *ebpf.SyscallCounterObjects) map[uint32]*ProcessNode {
 		var count uint64
 		iter := objs.SyscallCountMap.Iterate()
 		for iter.Next(&key, &count) {
-			name, ok := SyscallNames[key.SyscallId]
-			if !ok {
-				name = fmt.Sprintf("syscall_%d", key.SyscallId)
-			}
+			name := getSyscallName(key.SyscallId)
 			m := syscallsByPID[key.Pid]
 			if m == nil {
 				m = make(map[string]uint64)

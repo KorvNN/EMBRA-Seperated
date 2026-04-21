@@ -43,15 +43,18 @@ export function NetworkFlow({ connections }: { connections: Connection[] }) {
       >
         {bars.map((v, i) => {
           const h = v === 0 ? 4 : Math.max(10, (v / max) * 100)
-          const isSpike = v > 0 && v / max > 0.6
+          // Yoğun tur = daha parlak mavi. Trafik hacmi nötr bir sinyaldir,
+          // tehdit değil; bu yüzden hiçbir bar uyarı rengi (turuncu/kırmızı)
+          // taşımaz — kötü bağlantılar aşağıdaki listede işaretlenir.
+          const busy = v > 0 && v / max > 0.6
           return (
             <div
               key={i}
               className="flex-1 rounded-sm transition-[height] duration-500"
               style={{
                 height: `${h}%`,
-                backgroundColor: isSpike ? "var(--mango)" : "var(--blueberry-skin)",
-                boxShadow: isSpike ? "0 0 8px rgba(194,65,12,0.35)" : "none",
+                backgroundColor: busy ? "var(--chart-5)" : "var(--blueberry-skin)",
+                boxShadow: busy ? "0 0 8px color-mix(in oklab, var(--chart-5) 40%, transparent)" : "none",
                 opacity: v === 0 ? 0.35 : 1,
               }}
             />
