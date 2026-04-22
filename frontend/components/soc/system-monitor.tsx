@@ -9,7 +9,7 @@
 // bilgiler (kullanılan bellek gibi) künyede yinelenmez.
 
 import { useEffect, useState } from "react"
-import { Cpu, MemoryStick, MonitorDot } from "lucide-react"
+import { Boxes, Cpu, MemoryStick, MonitorDot } from "lucide-react"
 import { getSystem, type Gpu, type SystemReport } from "@/lib/api"
 
 const POLL_MS = 3000
@@ -33,6 +33,14 @@ function fmtUptime(sec: number): string {
   if (d > 0 || h > 0) p.push(`${h}s`)
   p.push(`${m}d`)
   return p.join(" ")
+}
+
+// Açılış anı = şimdi − uptime; sistemin ne zaman boot ettiğini gösterir.
+function bootTime(sec: number): string {
+  const d = new Date(Date.now() - sec * 1000)
+  return d.toLocaleString("tr-TR", {
+    day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+  })
 }
 
 // ---- Radyal gösterge -------------------------------------------------------
@@ -215,23 +223,43 @@ export function SystemMonitor() {
 
           <div className="hidden w-px shrink-0 self-stretch bg-border/60 lg:block" aria-hidden />
 
-          {/* Sağ: makine künyesi (boşluğu bilgiyle doldurur) */}
-          <dl className="grid min-w-0 flex-1 grid-cols-2 content-center gap-x-5 gap-y-3 sm:grid-cols-3">
-            <Info label="Ana Makine" value={s.hostname} />
-            <Info label="Çalışma Süresi" value={fmtUptime(m.uptime_sec)} />
-            <Info label="Yük Ort." value={`${m.load1.toFixed(2)} · ${m.load5.toFixed(2)} · ${m.load15.toFixed(2)}`} />
-            <Info label="İşlemci" value={s.cpu_model} wide />
-            <Info label="İşletim Sistemi" value={s.os} />
-            <Info label="Çekirdek Sürümü" value={s.kernel} />
-            <Info label="Mimari" value={s.arch} />
-            {gpus.length > 0 && (
-              <Info
-                label={gpus.length > 1 ? "Ekran Kartları" : "Ekran Kartı"}
-                value={gpus.map((g) => g.name).join("  ·  ")}
-                wide
-              />
-            )}
-          </dl>
+          {/* Sağ: süreç sayacı (kendi container'ı) + makine künyesi */}
+          <div className="flex min-w-0 flex-1 flex-col justify-center gap-3.5">
+            {/* Süreç sayacı — künyeden ayrı, öne çıkan küçük kutu */}
+            <div className="flex items-center gap-3 rounded-xl border border-border/70 bg-secondary/30 px-3.5 py-2">
+              <Boxes className="size-5 shrink-0 text-primary" aria-hidden />
+              <div className="flex items-baseline gap-1.5 font-mono">
+                <span
+                  className="text-lg font-bold tabular-nums"
+                  style={{ color: "var(--event-exec)" }}
+                >
+                  {m.procs_running}
+                </span>
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">aktif</span>
+                <span className="mx-1 text-border">·</span>
+                <span className="text-lg font-bold tabular-nums text-foreground">{m.procs_total}</span>
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">görev</span>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3">
+              <Info label="Ana Makine" value={s.hostname} />
+              <Info label="Çalışma Süresi" value={fmtUptime(m.uptime_sec)} />
+              <Info label="Açılış" value={bootTime(m.uptime_sec)} />
+              <Info label="Yük Ort." value={`${m.load1.toFixed(2)} · ${m.load5.toFixed(2)} · ${m.load15.toFixed(2)}`} />
+              <Info label="İşlemci" value={s.cpu_model} wide />
+              <Info label="İşletim Sistemi" value={s.os} />
+              <Info label="Çekirdek Sürümü" value={s.kernel} />
+              <Info label="Mimari" value={s.arch} />
+              {gpus.length > 0 && (
+                <Info
+                  label={gpus.length > 1 ? "Ekran Kartları" : "Ekran Kartı"}
+                  value={gpus.map((g) => g.name).join("  ·  ")}
+                  wide
+                />
+              )}
+            </dl>
+          </div>
         </div>
       )}
     </section>

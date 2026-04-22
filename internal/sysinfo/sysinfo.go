@@ -5,6 +5,7 @@ package sysinfo
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -34,11 +35,13 @@ type Metrics struct {
 	MemPercent  float64 `json:"mem_percent"`
 	SwapUsedKB  uint64  `json:"swap_used_kb"`
 	SwapTotalKB uint64  `json:"swap_total_kb"`
-	Load1       float64 `json:"load1"`
-	Load5       float64 `json:"load5"`
-	Load15      float64 `json:"load15"`
-	UptimeSec   uint64  `json:"uptime_sec"`
-	GPUs        []GPU   `json:"gpus"`
+	Load1        float64 `json:"load1"`
+	Load5        float64 `json:"load5"`
+	Load15       float64 `json:"load15"`
+	ProcsRunning uint64  `json:"procs_running"` // koşan (R durumundaki) süreç
+	ProcsTotal   uint64  `json:"procs_total"`   // toplam görev (thread dahil)
+	UptimeSec    uint64  `json:"uptime_sec"`
+	GPUs         []GPU   `json:"gpus"`
 }
 
 // Report, tek uçtan sunulan birleşik yanıt.
@@ -106,7 +109,7 @@ func collectMetrics() Metrics {
 	m.CPUPercent = cpuPercent()
 	th := cpuTherm()
 	m.CPUTempC, m.CPUFreqMHz = th.TempC, th.FreqMHz
-	m.Load1, m.Load5, m.Load15 = loadAvg()
+	m.Load1, m.Load5, m.Load15, m.ProcsRunning, m.ProcsTotal = parseLoadavg(readFirstLine("/proc/loadavg"))
 	m.UptimeSec = uptime()
 	m.GPUs = gpus()
 	return m
@@ -144,7 +147,12 @@ func readCPUTimes() (cpuTimes, bool) {
 		return cpuTimes{}, false
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return parseCPUTimes(f)
+}
+
+// parseCPUTimes, /proc/stat içeriğinden toplam "cpu" satırını çıkarır.
+func parseCPUTimes(r io.Reader) (cpuTimes, bool) {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := sc.Text()
 		if !strings.HasPrefix(line, "cpu ") {
@@ -171,8 +179,12 @@ func readMeminfo() map[string]uint64 {
 		return nil
 	}
 	defer f.Close()
+	return parseMeminfo(f)
+}
+
+func parseMeminfo(r io.Reader) map[string]uint64 {
 	out := make(map[string]uint64, 8)
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		key, rest, ok := strings.Cut(sc.Text(), ":")
 		if !ok {
@@ -188,12 +200,20 @@ func readMeminfo() map[string]uint64 {
 	return out
 }
 
-func loadAvg() (l1, l5, l15 float64) {
-	fields := strings.Fields(readFirstLine("/proc/loadavg"))
+// parseLoadavg, /proc/loadavg satırını ayrıştırır. 4. alan "koşan/toplam"
+// biçimindedir (ör. "2/1738"), 5. alan son pid'dir (kullanılmaz).
+func parseLoadavg(line string) (l1, l5, l15 float64, running, total uint64) {
+	fields := strings.Fields(line)
 	if len(fields) >= 3 {
 		l1, _ = strconv.ParseFloat(fields[0], 64)
 		l5, _ = strconv.ParseFloat(fields[1], 64)
 		l15, _ = strconv.ParseFloat(fields[2], 64)
+	}
+	if len(fields) >= 4 {
+		if run, tot, ok := strings.Cut(fields[3], "/"); ok {
+			running, _ = strconv.ParseUint(run, 10, 64)
+			total, _ = strconv.ParseUint(tot, 10, 64)
+		}
 	}
 	return
 }
@@ -213,7 +233,11 @@ func cpuModel() string {
 		return ""
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return parseCPUModel(f)
+}
+
+func parseCPUModel(r io.Reader) string {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := sc.Text()
 		// x86: "model name", ARM: "Hardware" / "Model" fallback
@@ -233,7 +257,11 @@ func osPrettyName() string {
 		return ""
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return parseOSPretty(f)
+}
+
+func parseOSPretty(r io.Reader) string {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		if v, ok := strings.CutPrefix(sc.Text(), "PRETTY_NAME="); ok {
 			return strings.Trim(v, `"`)

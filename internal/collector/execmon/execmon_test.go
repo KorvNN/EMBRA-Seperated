@@ -155,6 +155,119 @@ func TestSetidEvent(t *testing.T) {
 	}
 }
 
+func TestSetidEventLevels(t *testing.T) {
+	// root → root: kimliği yeniden kurma (su/sudo) = medium
+	pe := sample(kindSetID, "sudo", "")
+	pe.UID, pe.Aux, pe.Aux2 = 0, 0, 0
+	if ev := toEvent(pe, "root"); ev == nil || ev.Severity != "medium" {
+		t.Fatalf("root→root medium olmalı: %+v", ev)
+	}
+	// kullanıcı → başka kullanıcı (root değil): dikkat çekmeyen = low
+	pe.UID, pe.Aux = 1000, 1001
+	if ev := toEvent(pe, "kroven"); ev == nil || ev.Severity != "low" {
+		t.Fatalf("kullanıcı→kullanıcı low olmalı: %+v", ev)
+	}
+}
+
+func TestPtraceUnknownRequest(t *testing.T) {
+	// Filtre dışı bir istek kodu: REQ_<n> etiketiyle yine raporlanır (critical).
+	pe := sample(kindPtrace, "weird", "")
+	pe.Aux, pe.Aux2 = 999, 42
+	ev := toEvent(pe, "kroven")
+	if ev == nil || ev.Severity != "critical" {
+		t.Fatalf("bilinmeyen ptrace isteği critical olmalı: %+v", ev)
+	}
+	if ev.Fields["request"] != "REQ_999" || ev.Fields["target_pid"] != "42" {
+		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestModuleEvent(t *testing.T) {
+	// init_module (Aux=0)
+	pe := sample(kindModule, "insmod", "")
+	pe.Aux = 0
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeModule || ev.Severity != "high" {
+		t.Fatalf("init_module yanlış: %+v", ev)
+	}
+	if ev.Fields["variant"] != "init_module" {
+		t.Errorf("varyant yanlış: %+v", ev.Fields)
+	}
+	// finit_module (Aux=1)
+	pe.Aux = 1
+	if ev := toEvent(pe, "root"); ev == nil || ev.Fields["variant"] != "finit_module" {
+		t.Errorf("finit_module varyantı yanlış: %+v", ev)
+	}
+}
+
+func TestAccessLabel(t *testing.T) {
+	cases := []struct {
+		flags uint32
+		want  string
+	}{
+		{oRdonly, "okuma"},
+		{oWronly, "yazma"},
+		{oRdwr, "okuma-yazma"},
+		{oWronly | oCreat, "yazma+oluşturma"},
+		{oWronly | oTrunc, "yazma+sıfırlama"},
+		{oRdwr | oCreat | oTrunc, "okuma-yazma+oluşturma+sıfırlama"},
+	}
+	for _, c := range cases {
+		if got := accessLabel(c.flags); got != c.want {
+			t.Errorf("accessLabel(%#o) = %q, beklenen %q", c.flags, got, c.want)
+		}
+	}
+}
+
+func TestSelfSuppressionTransitive(t *testing.T) {
+	// Doğrudan çocuğumuz (ppid == selfPID) elenir ve alt-ağaca kaydedilir.
+	child := sample(kindExec, "nvidia-smi", "/usr/bin/nvidia-smi")
+	child.PID, child.PPID = 90001, selfPID
+	if ev := toEvent(child, "root"); ev != nil {
+		t.Fatalf("kendi çocuğumuz elenmeliydi: %+v", ev)
+	}
+	// Onun çocuğu (ppid == 90001) geçişli olarak elenir.
+	grand := sample(kindExec, "helper", "/usr/bin/helper")
+	grand.PID, grand.PPID = 90002, 90001
+	if ev := toEvent(grand, "root"); ev != nil {
+		t.Fatalf("alt-ağaç geçişli elenmeliydi: %+v", ev)
+	}
+	// Bizden olmayan bir süreç (ppid alt-ağaçta değil) elenmez.
+	other := sample(kindExec, "bash", "/usr/bin/bash")
+	other.PID, other.PPID = 90003, 7777
+	if ev := toEvent(other, "kroven"); ev == nil {
+		t.Fatal("ilgisiz süreç elenmemeliydi")
+	}
+	// Çocuk çıkınca kayıttan düşer (harita şişmez).
+	exit := sample(kindExit, "nvidia-smi", "")
+	exit.PID, exit.PPID = 90001, selfPID
+	toEvent(exit, "root")
+	selfMu.Lock()
+	_, still := selfTree[90001]
+	selfMu.Unlock()
+	if still {
+		t.Error("çıkan yardımcı selfTree'den düşmeliydi")
+	}
+}
+
+func TestMemfdThrottle(t *testing.T) {
+	mk := func(pid uint32) *procEvent {
+		pe := sample(kindMemfd, "firefox", "mozilla-ipc")
+		pe.PID, pe.PPID = pid, 4000
+		return pe
+	}
+	if ev := toEvent(mk(91001), "kroven"); ev == nil {
+		t.Fatal("ilk memfd üretilmeliydi")
+	}
+	if ev := toEvent(mk(91001), "kroven"); ev != nil {
+		t.Errorf("pencere içinde aynı süreçten ikinci memfd bastırılmalıydı: %+v", ev)
+	}
+	// Farklı süreç kendi penceresine sahiptir, etkilenmez.
+	if ev := toEvent(mk(91002), "kroven"); ev == nil {
+		t.Error("farklı süreç memfd'si bastırılmamalıydı")
+	}
+}
+
 func TestMemfdEvent(t *testing.T) {
 	pe := sample(kindMemfd, "payload", "evil_stage2")
 	ev := toEvent(pe, "kroven")

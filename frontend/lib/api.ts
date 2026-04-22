@@ -127,6 +127,8 @@ export type SystemReport = {
     load1: number
     load5: number
     load15: number
+    procs_running: number
+    procs_total: number
     uptime_sec: number
     gpus: Gpu[] | null
   }

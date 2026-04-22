@@ -15,6 +15,7 @@ import (
 	"os/user"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
@@ -110,16 +111,68 @@ func cString(b []byte) string {
 	return string(b)
 }
 
+// selfPID, EMBRA'nın kendi PID'i. Kendi yardımcı süreçlerimizi (ör. GPU
+// metriği için spawn edilen nvidia-smi) event akışından eleriz — gözlem
+// aracının kendi gürültüsünü raporlaması yanıltıcı olur.
+var (
+	selfPID  = uint32(os.Getpid())
+	selfMu   sync.Mutex
+	selfTree = map[uint32]bool{} // kendi alt-ağacımızdaki yardımcı pid'ler
+)
+
+// selfSuppressed, olayın EMBRA'nın kendi süreç alt-ağacına ait olup
+// olmadığını GEÇİŞLİ olarak söyler: doğrudan çocuklarımız (ppid==selfPID)
+// ve onların çocukları da elenir (ör. nvidia-smi kendi yardımcısını
+// spawn ederse). Yardımcı çıktığında kayıttan düşülür (harita şişmez).
+func selfSuppressed(pe *procEvent) bool {
+	selfMu.Lock()
+	defer selfMu.Unlock()
+	self := pe.PPID == selfPID || selfTree[pe.PPID] || selfTree[pe.PID]
+	if self {
+		if pe.Kind == kindExit {
+			delete(selfTree, pe.PID)
+		} else {
+			selfTree[pe.PID] = true
+		}
+	}
+	return self
+}
+
+// memfd throttle: tarayıcılar/Wayland force-refresh'te aynı süreçten kısa
+// sürede yüzlerce memfd_create yapar. memfd info-seviyesi olduğundan sel
+// akışı boğar; süreç başına pencerede tek olayla sınırlarız (görünürlük
+// korunur, gürültü kesilir).
+const memfdWindow = 3 * time.Second
+
+var (
+	memfdMu   sync.Mutex
+	memfdSeen = map[uint32]time.Time{}
+)
+
+func memfdThrottled(pid uint32) bool {
+	memfdMu.Lock()
+	defer memfdMu.Unlock()
+	now := time.Now()
+	if last, ok := memfdSeen[pid]; ok && now.Sub(last) < memfdWindow {
+		return true
+	}
+	// Harita şişmesini önle: büyüdüğünde eski kayıtları buda.
+	if len(memfdSeen) > 512 {
+		for p, t := range memfdSeen {
+			if now.Sub(t) >= memfdWindow {
+				delete(memfdSeen, p)
+			}
+		}
+	}
+	memfdSeen[pid] = now
+	return false
+}
+
 // toEvent, ham BPF kaydını ortak event modeline çevirir. İzleme listesi
 // dışında kalan open olayları için nil döner (event üretilmez).
-// selfPID, EMBRA'nın kendi PID'i. Kendi doğrudan çocuklarımızı (ör.
-// GPU metriği için spawn edilen nvidia-smi) event akışından eleriz —
-// gözlem aracının kendi gürültüsünü raporlaması yanıltıcı olur.
-var selfPID = uint32(os.Getpid())
-
 func toEvent(pe *procEvent, username string) *event.Event {
-	// EMBRA'nın kendi spawn ettiği yardımcı süreçleri gizle.
-	if pe.PPID == selfPID {
+	// EMBRA'nın kendi spawn ettiği yardımcı süreçleri (alt-ağaç) gizle.
+	if selfSuppressed(pe) {
 		return nil
 	}
 
@@ -163,6 +216,9 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	case kindModule:
 		ev = moduleEvent(pe)
 	case kindMemfd:
+		if memfdThrottled(pe.PID) {
+			return nil
+		}
 		ev = memfdEvent(pe, path)
 	default:
 		return nil

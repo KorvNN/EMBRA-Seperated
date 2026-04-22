@@ -6,12 +6,12 @@ import type { EmbraEvent } from "@/lib/api"
 export const eventMeta: Record<string, { label: string; color: string; desc: string }> = {
   process_exec: {
     label: "EXEC",
-    color: "var(--blueberry-skin)",
+    color: "var(--event-exec)",
     desc: "Yeni program çalıştırıldı",
   },
   process_exit: {
     label: "EXIT",
-    color: "var(--muted-foreground)",
+    color: "var(--event-exit)",
     desc: "Süreç sonlandı",
   },
   net_connect: {
@@ -31,7 +31,7 @@ export const eventMeta: Record<string, { label: string; color: string; desc: str
   },
   setid: {
     label: "YETKİ",
-    color: "var(--mango)",
+    color: "var(--event-priv)",
     desc: "Kullanıcı kimliği değişimi",
   },
   kmod: {
@@ -41,7 +41,7 @@ export const eventMeta: Record<string, { label: string; color: string; desc: str
   },
   memfd: {
     label: "MEMFD",
-    color: "var(--muted-foreground)",
+    color: "var(--event-mem)",
     desc: "Bellek-içi dosya (fileless teknikte kullanılabilir)",
   },
   alert: {

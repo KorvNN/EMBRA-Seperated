@@ -37,9 +37,10 @@ var (
 )
 
 // nvTTL, nvidia-smi'yi ne sıklıkta çağıracağımız. Her çağrı yeni bir süreç
-// spawn ettiğinden (kendi event akışımıza gürültü olur, ayrıca maliyetli)
-// dashboard poll'undan (3 sn) belirgin daha seyrek tutulur.
-const nvTTL = 8 * time.Second
+// spawn ettiğinden (sistemi rahatsız etme ilkesi + maliyet) dashboard
+// poll'undan (3 sn) çok daha seyrek tutulur; GPU kullanımının 20 sn
+// çözünürlükte gösterilmesi bir gösterge paneli için fazlasıyla yeterli.
+const nvTTL = 20 * time.Second
 
 // gpus, tüm ekran kartlarını döner. AMD sysfs okuması bedava olduğundan her
 // çağrıda tazedir; NVIDIA (nvidia-smi süreç spawn'ı) uzun süre önbelleklenir.
