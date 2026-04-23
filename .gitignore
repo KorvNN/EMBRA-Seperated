@@ -16,3 +16,10 @@ bin/
 
 # Lokal yan proje kopyası (kendi reposu var)
 harun-main/
+
+# Referans için tutulan açık kaynak collector'lar (desen/konsept incelemesi;
+# kod kopyalanmaz — Kunai GPL, yalnız konsept). Repoya gömülmez.
+falco-master/
+kunai-main/
+tracee-main/
+tetragon/

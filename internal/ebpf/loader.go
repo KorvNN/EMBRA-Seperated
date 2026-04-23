@@ -75,7 +75,22 @@ func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
 		{"syscalls", "sys_enter_setresuid", objs.TpSetresuid},
 		{"syscalls", "sys_enter_init_module", objs.TpInitModule},
 		{"syscalls", "sys_enter_finit_module", objs.TpFinitModule},
+		{"syscalls", "sys_enter_delete_module", objs.TpDeleteModule},
 		{"syscalls", "sys_enter_memfd_create", objs.TpMemfd},
+		// Faz 1.6 — genişletilmiş collector matrisi
+		{"syscalls", "sys_enter_bpf", objs.TpBpf},
+		{"syscalls", "sys_enter_setgid", objs.TpSetgid},
+		{"syscalls", "sys_enter_setregid", objs.TpSetregid},
+		{"syscalls", "sys_enter_setresgid", objs.TpSetresgid},
+		{"syscalls", "sys_enter_mount", objs.TpMount},
+		{"syscalls", "sys_enter_umount", objs.TpUmount},
+		{"syscalls", "sys_enter_unshare", objs.TpUnshare},
+		{"syscalls", "sys_enter_setns", objs.TpSetns},
+		{"syscalls", "sys_enter_socket", objs.TpSocket},
+		{"syscalls", "sys_enter_unlinkat", objs.TpUnlinkat},
+		{"syscalls", "sys_enter_unlink", objs.TpUnlink},
+		{"syscalls", "sys_enter_renameat2", objs.TpRenameat2},
+		{"syscalls", "sys_enter_rename", objs.TpRename},
 	}
 	for _, tp := range secTPs {
 		l, err := link.Tracepoint(tp.group, tp.name, tp.prog, nil)

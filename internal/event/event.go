@@ -28,8 +28,14 @@ const (
 	TypeFileOpen    = "file_open"    // hassas dosyaya erişim (izleme listesi)
 	TypePtrace      = "ptrace"       // müdahaleci ptrace (injection/debug)
 	TypeSetID       = "setid"        // kimlik değiştirme (setuid ailesi)
-	TypeModule      = "kmod"         // kernel modülü yükleme
+	TypeModule      = "kmod"         // kernel modülü yükleme/kaldırma
 	TypeMemfd       = "memfd"        // memfd_create (dosyasız yürütme)
+	TypeBPF         = "bpf"          // bpf(BPF_PROG_LOAD) — eBPF programı yükleme
+	TypeSetGID      = "setgid"       // grup kimliği değiştirme (setgid ailesi)
+	TypeMount       = "mount"        // mount/umount (container kaçışı, gizleme)
+	TypeNamespace   = "namespace"    // unshare/setns (namespace manipülasyonu)
+	TypeRawSock     = "rawsock"      // ham/paket soketi (trafik dinleme)
+	TypeUnlink      = "unlink"       // izlenen yolda silme/yeniden adlandırma
 )
 
 // Event, timeline'a yazılan tek bir olay kaydıdır.

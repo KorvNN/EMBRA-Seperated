@@ -8,6 +8,7 @@ package execmon
 
 import (
 	"strconv"
+	"strings"
 
 	"embra/internal/event"
 )
@@ -72,15 +73,145 @@ func setidEvent(pe *procEvent) *event.Event {
 	return ev
 }
 
-func moduleEvent(pe *procEvent) *event.Event {
-	variant := "init_module"
-	if pe.Aux == 1 {
-		variant = "finit_module"
-	}
+func moduleEvent(pe *procEvent, name string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeModule)
 	ev.Severity = "high"
-	ev.Message = "kernel modülü yükleme (" + variant + ")"
-	ev.Fields = map[string]string{"variant": variant}
+	switch pe.Aux {
+	case 2: // delete_module — kaldırma çoğunlukla iz silme
+		ev.Message = "kernel modülü kaldırma (delete_module: " + name + ")"
+		ev.Fields = map[string]string{"variant": "delete_module", "name": name}
+	case 1:
+		ev.Message = "kernel modülü yükleme (finit_module)"
+		ev.Fields = map[string]string{"variant": "finit_module"}
+	default:
+		ev.Message = "kernel modülü yükleme (init_module)"
+		ev.Fields = map[string]string{"variant": "init_module"}
+	}
+	return ev
+}
+
+// bpfEvent: kernel tarafı yalnız BPF_PROG_LOAD'ı geçirir. Bir sürecin
+// çekirdeğe eBPF programı yüklemesi, izleme araçlarını körleştiren
+// rootkit'lerin (ör. TripleCross, ebpfkit) ilk adımıdır.
+func bpfEvent(pe *procEvent) *event.Event {
+	ev := event.New(event.SourceEmbra, event.TypeBPF)
+	ev.Severity = "high"
+	ev.Message = "eBPF program yükleme (BPF_PROG_LOAD)"
+	ev.Fields = map[string]string{"cmd": "BPF_PROG_LOAD"}
+	return ev
+}
+
+var setgidVariants = [...]string{"setgid", "setregid", "setresgid"}
+
+// setgidEvent: grup kimliği değişimi. setuid ailesinin gid karşılığı;
+// sinyali daha zayıf olduğundan yalnız root grubuna (gid 0) geçiş öne çıkar.
+func setgidEvent(pe *procEvent) *event.Event {
+	if pe.Aux == ^uint32(0) { // -1 = değişiklik yok
+		return nil
+	}
+	variant := "setgid"
+	if int(pe.Aux2) < len(setgidVariants) {
+		variant = setgidVariants[pe.Aux2]
+	}
+	ev := event.New(event.SourceEmbra, event.TypeSetGID)
+	to := strconv.FormatUint(uint64(pe.Aux), 10)
+	switch {
+	case pe.UID != 0 && pe.Aux == 0:
+		ev.Severity = "high" // root olmayan root grubuna geçiyor
+	case pe.Aux == 0:
+		ev.Severity = "low"
+	default:
+		ev.Severity = "info"
+	}
+	ev.Message = "gid → " + to + " (" + variant + ")"
+	ev.Fields = map[string]string{"variant": variant, "target_gid": to}
+	return ev
+}
+
+// mountEvent: dosya sistemi bağlama/çözme. Container kaçışı, overlay ile
+// dosya gizleme, /proc üstüne bind-mount ile süreç saklama vektörleri.
+func mountEvent(pe *procEvent, target string) *event.Event {
+	op := "mount"
+	if pe.Aux == 1 {
+		op = "umount"
+	}
+	ev := event.New(event.SourceEmbra, event.TypeMount)
+	ev.Severity = "medium"
+	ev.Message = op + ": " + target
+	ev.Fields = map[string]string{"op": op, "target": target}
+	return ev
+}
+
+// clone flag → namespace adı (aux'tan okunaklı liste kurmak için).
+var nsBits = []struct {
+	bit  uint32
+	name string
+}{
+	{0x00020000, "mnt"},
+	{0x02000000, "cgroup"},
+	{0x04000000, "uts"},
+	{0x08000000, "ipc"},
+	{0x10000000, "user"},
+	{0x20000000, "pid"},
+	{0x40000000, "net"},
+}
+
+func nsNames(flags uint32) string {
+	var parts []string
+	for _, b := range nsBits {
+		if flags&b.bit != 0 {
+			parts = append(parts, b.name)
+		}
+	}
+	if len(parts) == 0 {
+		return "?"
+	}
+	return strings.Join(parts, ",")
+}
+
+// nsEvent: namespace oluşturma/katılma. Yeni user namespace = ayrıcalık
+// yükseltme vektörü (yükseltilir); mnt/pid/net = sandbox veya gizleme.
+func nsEvent(pe *procEvent) *event.Event {
+	op := "unshare"
+	if pe.Aux2 == 1 {
+		op = "setns"
+	}
+	ev := event.New(event.SourceEmbra, event.TypeNamespace)
+	ev.Severity = "medium"
+	if pe.Aux&0x10000000 != 0 { // CLONE_NEWUSER
+		ev.Severity = "high"
+	}
+	names := nsNames(pe.Aux)
+	ev.Message = op + " (" + names + ")"
+	ev.Fields = map[string]string{"op": op, "namespaces": names}
+	return ev
+}
+
+// rawsockEvent: ham/paket soketi açma — trafik dinleme veya paket enjeksiyon
+// yeteneği. Normal uygulamalarda nadirdir (tcpdump, nmap, özel ağ araçları).
+func rawsockEvent(pe *procEvent) *event.Event {
+	kind := "SOCK_RAW"
+	if pe.Aux == 17 { // AF_PACKET
+		kind = "AF_PACKET"
+	}
+	ev := event.New(event.SourceEmbra, event.TypeRawSock)
+	ev.Severity = "high"
+	ev.Message = "ham soket açıldı (" + kind + ") — paket dinleme yeteneği"
+	ev.Fields = map[string]string{"kind": kind}
+	return ev
+}
+
+// unlinkEvent: izlenen bir yolda silme/yeniden adlandırma. /var/log altında
+// olması iz temizleme (anti-forensics), /etc altında config sabotajı şüphesi.
+func unlinkEvent(pe *procEvent, path string) *event.Event {
+	op := "silme"
+	if pe.Aux == 1 {
+		op = "yeniden adlandırma"
+	}
+	ev := event.New(event.SourceEmbra, event.TypeUnlink)
+	ev.Severity = "high"
+	ev.Message = "izlenen yolda " + op + ": " + path
+	ev.Fields = map[string]string{"op": op, "path": path}
 	return ev
 }
 

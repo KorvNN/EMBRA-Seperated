@@ -44,6 +44,36 @@ export const eventMeta: Record<string, { label: string; color: string; desc: str
     color: "var(--event-mem)",
     desc: "Bellek-içi dosya (fileless teknikte kullanılabilir)",
   },
+  bpf: {
+    label: "BPF",
+    color: "var(--danger)",
+    desc: "eBPF programı yükleme (izleme aracını körleştirme riski)",
+  },
+  setgid: {
+    label: "GRUP",
+    color: "var(--event-priv)",
+    desc: "Grup kimliği değişimi",
+  },
+  mount: {
+    label: "MOUNT",
+    color: "var(--gold)",
+    desc: "Dosya sistemi bağlama/çözme (kaçış/gizleme)",
+  },
+  namespace: {
+    label: "NS",
+    color: "var(--gold)",
+    desc: "Namespace manipülasyonu (sandbox/izolasyon)",
+  },
+  rawsock: {
+    label: "HAM SOKET",
+    color: "var(--danger)",
+    desc: "Ham/paket soketi — trafik dinleme yeteneği",
+  },
+  unlink: {
+    label: "SİLME",
+    color: "var(--mango)",
+    desc: "İzlenen yolda silme/yeniden adlandırma (anti-forensics)",
+  },
   alert: {
     label: "ALARM",
     color: "var(--danger)",

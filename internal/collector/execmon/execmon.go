@@ -37,13 +37,19 @@ type procEvent struct {
 }
 
 const (
-	kindExec   = 0
-	kindExit   = 1
-	kindOpen   = 2
-	kindPtrace = 3
-	kindSetID  = 4
-	kindModule = 5
-	kindMemfd  = 6
+	kindExec    = 0
+	kindExit    = 1
+	kindOpen    = 2
+	kindPtrace  = 3
+	kindSetID   = 4
+	kindModule  = 5
+	kindMemfd   = 6
+	kindBPF     = 7
+	kindSetGID  = 8
+	kindMount   = 9
+	kindNS      = 10
+	kindRawSock = 11
+	kindUnlink  = 12
 )
 
 // Monitor, ring buffer okuyucusunu yönetir.
@@ -214,12 +220,24 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	case kindSetID:
 		ev = setidEvent(pe)
 	case kindModule:
-		ev = moduleEvent(pe)
+		ev = moduleEvent(pe, path)
 	case kindMemfd:
 		if memfdThrottled(pe.PID) {
 			return nil
 		}
 		ev = memfdEvent(pe, path)
+	case kindBPF:
+		ev = bpfEvent(pe)
+	case kindSetGID:
+		ev = setgidEvent(pe)
+	case kindMount:
+		ev = mountEvent(pe, path)
+	case kindNS:
+		ev = nsEvent(pe)
+	case kindRawSock:
+		ev = rawsockEvent(pe)
+	case kindUnlink:
+		ev = unlinkEvent(pe, path)
 	default:
 		return nil
 	}

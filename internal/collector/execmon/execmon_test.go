@@ -200,6 +200,115 @@ func TestModuleEvent(t *testing.T) {
 	}
 }
 
+func TestModuleDeleteVariant(t *testing.T) {
+	// delete_module (Aux=2): modül adı filename'den okunur, iz silme şüphesi.
+	pe := sample(kindModule, "rmmod", "rootkit")
+	pe.Aux = 2
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeModule || ev.Severity != "high" {
+		t.Fatalf("delete_module yanlış: %+v", ev)
+	}
+	if ev.Fields["variant"] != "delete_module" || ev.Fields["name"] != "rootkit" {
+		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestBPFEvent(t *testing.T) {
+	pe := sample(kindBPF, "loader", "")
+	pe.Aux = 5 // BPF_PROG_LOAD
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeBPF || ev.Severity != "high" {
+		t.Fatalf("bpf event yanlış: %+v", ev)
+	}
+}
+
+func TestSetgidEvent(t *testing.T) {
+	// root olmayan → root grubu (gid 0) = high
+	pe := sample(kindSetGID, "exploit", "")
+	pe.UID, pe.Aux, pe.Aux2 = 1000, 0, 0
+	if ev := toEvent(pe, "kroven"); ev == nil || ev.Type != event.TypeSetGID || ev.Severity != "high" {
+		t.Fatalf("kullanıcı→gid0 high olmalı: %+v", ev)
+	}
+	// başka bir gruba geçiş = info
+	pe.Aux = 1001
+	if ev := toEvent(pe, "kroven"); ev == nil || ev.Severity != "info" {
+		t.Errorf("normal gid değişimi info olmalı: %+v", ev)
+	}
+	// -1 = değişiklik yok → event üretilmez
+	pe.Aux, pe.Aux2 = ^uint32(0), 2
+	if ev := toEvent(pe, "kroven"); ev != nil {
+		t.Errorf("-1 hedefli setgid event üretmemeliydi: %+v", ev)
+	}
+	// varyant adı aux2'den
+	pe.Aux, pe.Aux2 = 1000, 2
+	if ev := toEvent(pe, "kroven"); ev.Fields["variant"] != "setresgid" {
+		t.Errorf("varyant yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestMountEvent(t *testing.T) {
+	pe := sample(kindMount, "mount", "/proc")
+	pe.Aux = 0
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeMount || ev.Severity != "medium" {
+		t.Fatalf("mount event yanlış: %+v", ev)
+	}
+	if ev.Fields["op"] != "mount" || ev.Fields["target"] != "/proc" {
+		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+	pe.Aux = 1 // umount
+	if ev := toEvent(pe, "root"); ev.Fields["op"] != "umount" {
+		t.Errorf("umount op yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestNSEvent(t *testing.T) {
+	// user namespace = high, isim çözümlemesi
+	pe := sample(kindNS, "unshare", "")
+	pe.Aux, pe.Aux2 = 0x10000000|0x20000000, 0 // NEWUSER | NEWPID
+	ev := toEvent(pe, "kroven")
+	if ev == nil || ev.Type != event.TypeNamespace || ev.Severity != "high" {
+		t.Fatalf("user ns high olmalı: %+v", ev)
+	}
+	if ev.Fields["namespaces"] != "user,pid" || ev.Fields["op"] != "unshare" {
+		t.Errorf("ns alanları yanlış: %+v", ev.Fields)
+	}
+	// user'sız = medium, setns
+	pe.Aux, pe.Aux2 = 0x40000000, 1 // NEWNET, setns
+	if ev := toEvent(pe, "kroven"); ev.Severity != "medium" || ev.Fields["op"] != "setns" {
+		t.Errorf("net setns medium olmalı: %+v", ev)
+	}
+}
+
+func TestRawSockEvent(t *testing.T) {
+	pe := sample(kindRawSock, "tcpdump", "")
+	pe.Aux, pe.Aux2 = 17, 3 // AF_PACKET
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeRawSock || ev.Severity != "high" {
+		t.Fatalf("rawsock event yanlış: %+v", ev)
+	}
+	if ev.Fields["kind"] != "AF_PACKET" {
+		t.Errorf("kind yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestUnlinkEvent(t *testing.T) {
+	// /var/log altında silme = iz temizleme, high
+	pe := sample(kindUnlink, "shred", "/var/log/auth.log")
+	pe.Aux = 0
+	ev := toEvent(pe, "root")
+	if ev == nil || ev.Type != event.TypeUnlink || ev.Severity != "high" {
+		t.Fatalf("unlink event yanlış: %+v", ev)
+	}
+	if ev.Fields["op"] != "silme" || ev.Fields["path"] != "/var/log/auth.log" {
+		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+	pe.Aux = 1 // rename
+	if ev := toEvent(pe, "root"); ev.Fields["op"] != "yeniden adlandırma" {
+		t.Errorf("rename op yanlış: %+v", ev.Fields)
+	}
+}
+
 func TestAccessLabel(t *testing.T) {
 	cases := []struct {
 		flags uint32

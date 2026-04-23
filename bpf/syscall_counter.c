@@ -89,13 +89,19 @@ int tp_connect(struct trace_event_raw_sys_enter *ctx)
 
 #define FILENAME_LEN 256
 
-#define PROC_EVENT_EXEC   0
-#define PROC_EVENT_EXIT   1
-#define PROC_EVENT_OPEN   2
-#define PROC_EVENT_PTRACE 3
-#define PROC_EVENT_SETID  4
-#define PROC_EVENT_MODULE 5
-#define PROC_EVENT_MEMFD  6
+#define PROC_EVENT_EXEC    0
+#define PROC_EVENT_EXIT    1
+#define PROC_EVENT_OPEN    2
+#define PROC_EVENT_PTRACE  3
+#define PROC_EVENT_SETID   4
+#define PROC_EVENT_MODULE  5
+#define PROC_EVENT_MEMFD   6
+#define PROC_EVENT_BPF     7  // bpf(BPF_PROG_LOAD)
+#define PROC_EVENT_SETGID  8  // setgid ailesi
+#define PROC_EVENT_MOUNT   9  // mount / umount
+#define PROC_EVENT_NS      10 // unshare / setns (namespace)
+#define PROC_EVENT_RAWSOCK 11 // socket(AF_PACKET|SOCK_RAW)
+#define PROC_EVENT_UNLINK  12 // izlenen yolda unlink / rename
 
 struct embra_proc_event {
     __u32 pid;
@@ -206,6 +212,19 @@ static __always_inline int contains_ssh(const char *s)
             return 1;
     }
     return 0;
+}
+
+// is_watched_path, unlink/rename için izlenen dizinleri kontrol eder.
+// openat listesinden farkı: /var/log da dahildir — log dosyasını OKUMAK
+// gürültüyken SİLMEK iz temizleme (anti-forensics) şüphesidir.
+static __always_inline int is_watched_path(const char *p)
+{
+    return has_prefix(p, "/etc/", 5) ||
+           has_prefix(p, "/root/", 6) ||
+           has_prefix(p, "/boot/", 6) ||
+           has_prefix(p, "/var/log", 8) ||
+           has_prefix(p, "/var/spool/cron", 15) ||
+           (has_prefix(p, "/home/", 6) && contains_ssh(p));
 }
 
 SEC("tracepoint/syscalls/sys_enter_openat")
@@ -359,6 +378,203 @@ int tp_memfd(struct trace_event_raw_sys_enter *ctx)
     ev->aux = (__u32)ctx->args[1]; // flag'ler
     bpf_ringbuf_submit(ev, 0);
     return 0;
+}
+
+// bpf(): yalnız BPF_PROG_LOAD (cmd=5). Bir sürecin çekirdeğe eBPF programı
+// yüklemesi izleme aracını körleştiren rootkit'lerin ilk adımıdır.
+SEC("tracepoint/syscalls/sys_enter_bpf")
+int tp_bpf(struct trace_event_raw_sys_enter *ctx)
+{
+    if (ctx->args[0] != 5) // BPF_PROG_LOAD
+        return 0;
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_BPF);
+    if (!ev)
+        return 0;
+    ev->aux = (__u32)ctx->args[0];
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// setgid ailesi: grup kimliği değiştirme. aux = hedef gid,
+// aux2 = varyant (0/1/2) — setuid ailesinin gid karşılığı.
+SEC("tracepoint/syscalls/sys_enter_setgid")
+int tp_setgid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[0];
+    ev->aux2 = 0;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_setregid")
+int tp_setregid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[1]; // egid
+    ev->aux2 = 1;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_setresgid")
+int tp_setresgid(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[1]; // egid
+    ev->aux2 = 2;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// mount / umount: dosya sistemi bağlama. Container kaçışı, overlay ile
+// dosya gizleme, /proc üstüne bind-mount ile süreç saklama. filename =
+// hedef dizin. aux = 0 mount, 1 umount.
+SEC("tracepoint/syscalls/sys_enter_mount")
+int tp_mount(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MOUNT);
+    if (!ev)
+        return 0;
+    ev->aux = 0;
+    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[1]);
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_umount")
+int tp_umount(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MOUNT);
+    if (!ev)
+        return 0;
+    ev->aux = 1;
+    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// CLONE_NEW* maskesi: yeni namespace oluşturan/katılan çağrıları ayıklar.
+#define CLONE_NEW_MASK 0x7e020000
+
+// unshare / setns: namespace manipülasyonu. Yeni user namespace = ayrıcalık
+// yükseltme vektörü; yeni mnt/pid/net = sandbox veya /proc gizleme.
+// aux = flag/nstype, aux2 = 0 unshare, 1 setns.
+SEC("tracepoint/syscalls/sys_enter_unshare")
+int tp_unshare(struct trace_event_raw_sys_enter *ctx)
+{
+    long flags = ctx->args[0];
+    if (!(flags & CLONE_NEW_MASK)) // namespace ile ilgisiz unshare = gürültü
+        return 0;
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_NS);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)flags;
+    ev->aux2 = 0;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_setns")
+int tp_setns(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_NS);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)ctx->args[1]; // nstype
+    ev->aux2 = 1;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// socket(): yalnız ham paket soketleri (AF_PACKET=17 veya SOCK_RAW=3).
+// Bunlar trafik dinleme/enjeksiyon yeteneği verir — normal uygulamalarda
+// nadirdir. aux = domain, aux2 = tip (bayraklar temizlenmiş).
+SEC("tracepoint/syscalls/sys_enter_socket")
+int tp_socket(struct trace_event_raw_sys_enter *ctx)
+{
+    long domain = ctx->args[0];
+    long type   = ctx->args[1] & 0xf; // SOCK_NONBLOCK/CLOEXEC bitlerini at
+    if (domain != 17 && type != 3)
+        return 0;
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_RAWSOCK);
+    if (!ev)
+        return 0;
+    ev->aux  = (__u32)domain;
+    ev->aux2 = (__u32)type;
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// delete_module: modül kaldırma. Yüklemeyi (init/finit) zaten izliyoruz;
+// kaldırma çoğu zaman iz silmedir. filename = modül adı, aux = 2.
+SEC("tracepoint/syscalls/sys_enter_delete_module")
+int tp_delete_module(struct trace_event_raw_sys_enter *ctx)
+{
+    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
+    if (!ev)
+        return 0;
+    ev->aux = 2;
+    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+}
+
+// emit_watched_path, izlenen bir yola yapılan silme/yeniden adlandırmayı
+// raporlar (openat kalıbı: ayır, oku, filtrele, uymuyorsa at). uptr =
+// kullanıcı-alanı yol işaretçisi, aux = 0 silme / 1 yeniden adlandırma.
+static __always_inline int emit_watched_path(const char *uptr, __u32 aux)
+{
+    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
+    if (!ev)
+        return 0;
+    long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), uptr);
+    if (n <= 1 || ev->filename[0] != '/' || !is_watched_path(ev->filename))
+        goto drop;
+
+    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    ev->ppid = current_ppid();
+    ev->uid  = (__u32)bpf_get_current_uid_gid();
+    ev->kind = PROC_EVENT_UNLINK;
+    ev->aux  = aux;
+    ev->aux2 = 0;
+    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
+    bpf_ringbuf_submit(ev, 0);
+    return 0;
+
+drop:
+    bpf_ringbuf_discard(ev, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_unlinkat")
+int tp_unlinkat(struct trace_event_raw_sys_enter *ctx)
+{
+    return emit_watched_path((const char *)ctx->args[1], 0);
+}
+
+SEC("tracepoint/syscalls/sys_enter_unlink")
+int tp_unlink(struct trace_event_raw_sys_enter *ctx)
+{
+    return emit_watched_path((const char *)ctx->args[0], 0);
+}
+
+SEC("tracepoint/syscalls/sys_enter_renameat2")
+int tp_renameat2(struct trace_event_raw_sys_enter *ctx)
+{
+    return emit_watched_path((const char *)ctx->args[1], 1); // oldname
+}
+
+SEC("tracepoint/syscalls/sys_enter_rename")
+int tp_rename(struct trace_event_raw_sys_enter *ctx)
+{
+    return emit_watched_path((const char *)ctx->args[0], 1); // oldpath
 }
 
 char LICENSE[] SEC("license") = "GPL";

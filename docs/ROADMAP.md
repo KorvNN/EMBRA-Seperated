@@ -1,6 +1,6 @@
 # EMBRA Yol Haritası
 
-> Son güncelleme: 2026-07-04
+> Son güncelleme: 2026-07-07
 
 ## Vizyon
 
@@ -66,6 +66,23 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 - UI: sistem kaynakları paneli (radyal göstergeler), interaktif process tree
   (kernel-thread gruplama, dondur, katla), zaman damgalı detay popup, renkli kernel
   event akışı, gerçek sinyallerden risk skoru
+
+### Faz 1.6 — Collector matrisi v2 (genişletilmiş güvenlik syscall'ları)  ✅ *(commit'lendi)*
+- Tetragon (Apache) desenleri + Falco/Tracee/Kunai (referans; Kunai GPL → yalnız
+  konsept) incelenerek standalone binary'nin kapsama boşlukları kapatıldı
+- 7 yeni event tipi, hepsi mevcut `procEvent`/severity mimarisine oturur:
+  `bpf(PROG_LOAD)` (eBPF rootkit körleştirme), `setgid` ailesi (gid kör noktası),
+  `mount/umount` (container kaçışı, /proc gizleme), `unshare/setns` (namespace
+  manipülasyonu — user ns yükseltilir), `socket(RAW/PACKET)` (paket dinleyici),
+  `unlink/rename` izlenen yolda (/var/log iz silme, anti-forensics),
+  `delete_module` (modül kaldırma = iz silme)
+- Tümü opsiyonel tracepoint (çekirdek desteklemezse sessizce atlanır);
+  sınıflandırma saf fonksiyon + tablo-testli
+- Bilinçli ertelenenler (richer parse / farklı faz): `bind/listen` (sockaddr
+  parse — gelen bağlantı görünürlüğü), `mprotect(PROT_EXEC)`/W^X (JIT gürültüsü,
+  kernel-taraflı W→X durum takibi ister), DNS parse (Kunai deseni), binary
+  SHA-256 (Faz 5 threat-intel hash eşleştirmesiyle), LSM hook'ları (TOCTOU'suz
+  path — CONFIG_BPF_LSM; ayrı faz)
 
 ### Faz 2 — Falco ingestion  *(opsiyonel — pivot sonrası önceliği düştü)*
 - Falco kurulumu (apt, `falco-modern-bpf`); `json_output` + `http_output` →
