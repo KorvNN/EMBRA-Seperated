@@ -23,9 +23,17 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
    Yüksek-frekanslı syscall sayacı bilinçli olarak yalnız sayar; metadata yalnız
    düşük-frekanslı, güvenlik-ilgili syscall'lar için özel tracepoint'lerle yakalanır
    (Tetragon'un jenerik sayaç yerine kprobe kullanması gibi).
-2. **Kural/korelasyon içeriği de açık kaynaktan.** Sigma (3000+ kural; Go için
-   Sigmalite), Falco kural seti (falcoctl ile), CrowdSec senaryoları ilham/kaynak.
-   Kendi kural dili icat edilmez; katma değer korelasyon + sunum katmanındadır.
+2. **Tek kural formatı: Sigma (satıcı-bağımsız açık standart).** Motor YALNIZ
+   Sigma parse eder (Go için Sigmalite/sigma-go). Sebep — bağımlılık tek tip
+   değildir: Sigma çok-satıcılı topluluk standardıdır (kendimiz de kural
+   yazarız), Falco'nun koşul dili ise tek projenin iç DSL'idir. Falco DSL'ine
+   parser yazmak, kaçtığımız satıcı bağımlılığını runtime'dan parse-time'a taşır
+   ve motoru o projenin gramerine kilitler (İlke 3 ihlali). Bu yüzden **Falco
+   parser'ı YAZILMAZ.** Falco/Tracee/Kunai **fikir kaynağıdır**: kodladıkları
+   TTP'yi Sigma-native karşılığından (SigmaHQ Linux ruleset) alır, karşılığı
+   yoksa mantığı kendi Sigma kuralımıza/korelasyonumuza yazarız — formatı değil,
+   fikri devralırız. Kendi kural dili icat edilmez; katma değer korelasyon +
+   sunum + posture katmanındadır.
 3. **Motor ≠ İçerik.** EMBRA binary'si seyrek güncellenir; kurallar/feed'ler/policy'ler
    kendi kadanslarında akar (content updater, Faz 5). Tespit içeriği otomatik
    güncellenebilir; **enforcement içeriği asla otomatik güncellenmez** (pin + elle onay).
@@ -84,16 +92,28 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
   SHA-256 (Faz 5 threat-intel hash eşleştirmesiyle), LSM hook'ları (TOCTOU'suz
   path — CONFIG_BPF_LSM; ayrı faz)
 
-### Faz 2 — Falco ingestion  *(opsiyonel — pivot sonrası önceliği düştü)*
-- Falco kurulumu (apt, `falco-modern-bpf`); `json_output` + `http_output` →
-  `/api/ingest/falco` (localhost/token korumalı)
-- Kazanım: bakımlı topluluk kural seti sıfır kural yazmadan devralınır
-- Not: kendi collector'ımız birincil olduğundan bu, yalnız zengin ortamlarda ek katman
+### Faz 2 — Falco ingestion  ❌ *(iptal — 2026-07)*
+- Karar: ayrı bir Falco çalıştırılmayacak; Falco'nun koşul-dili DSL'ine parser
+  yazmak satıcı bağımlılığını parse-time'a taşırdı (bkz. İlke 2). Falco artık
+  yalnız **fikir kaynağı**; tespit içeriği Sigma üzerinden gelir (Faz 3).
+- Runtime ingestion boru hattı (`/api/ingest/*`) yine de opsiyonel olarak
+  Tetragon adapter'ı için durur; Falco'ya özel yol açılmaz.
 
-### Faz 3 — Korelasyon
-- Sigma kuralları + **Sigmalite** (embeddable Go değerlendirici) ilk aday
-- Kendi korelasyonumuz: exec soyağacı + zaman penceresi + ağ event'i zinciri
-  (LOLBin tespiti "yaşam boyu syscall kümesi"nden sıralı event zincirine evrilir)
+### Faz 3 — Korelasyon (Sigma-only motor)
+Tek kural formatı Sigma (İlke 2). Bileşenler:
+- **Sigma değerlendirici**: Sigmalite/sigma-go embeddable Go motoru — motor
+  yalnız Sigma parse eder, başka DSL yok
+- **Field-mapping / taksonomi katmanı**: bizim `Event` modelimizi (`Binary`,
+  `Comm`, `PPID`, `Fields[dst_ip]`...) Sigma'nın Sysmon-türevi alan adlarına
+  (`Image`, `CommandLine`, `ParentImage`, `DestinationIp`...) eşler — asıl iş
+  format değil, bu eşlemedir
+- **İçerik**: SigmaHQ Linux ruleset (`process_creation`, `network_connection`,
+  `file_event`, `auditd`) gömülü content olarak; Faz 5 updater ile akar,
+  attribution korunur. Falco/Tracee/Kunai tespitlerinden karşılığı olmayanlar
+  kendi Sigma kuralımız/korelasyonumuz olarak yazılır (fikir devralınır)
+- **Kendi korelasyonumuz** (Sigma'nın tek-event modelinin ötesi): exec soyağacı
+  + zaman penceresi + ağ event zinciri (LOLBin tespiti "yaşam boyu syscall
+  kümesi"nden sıralı event zincirine evrilir); memfd→exec fileless zinciri
 - Baseline anahtarı comm → binary path + parent zinciri; periyodik yeniden öğrenme
 
 ### Faz 4 — Hardening büyütmesi (harun-main üstüne)
