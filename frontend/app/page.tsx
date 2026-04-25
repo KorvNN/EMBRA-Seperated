@@ -47,9 +47,9 @@ export default function Page() {
   const [hardening, setHardening] = useState<HardeningReport | null>(null)
   const [scanning, setScanning] = useState(false)
   const [backendOk, setBackendOk] = useState(true)
-  const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
   const [selectedPid, setSelectedPid] = useState<number | null>(null)
-  const [search, setSearch] = useState("")
+  // Arama kutusu topbar'dan kaldırıldı; panellerin filtre prop'u boş kalır.
+  const search = ""
   const [token, setToken] = useState("")
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
@@ -70,7 +70,6 @@ export default function Page() {
       setAlerts(a)
       setConnections(c)
       setBackendOk(true)
-      setLastUpdate(new Date())
     } catch {
       setBackendOk(false)
     }
@@ -169,13 +168,8 @@ export default function Page() {
           title={titles[nav]}
           backendOk={backendOk}
           alertCount={alerts.length}
-          processCount={pidMap.size}
-          lastUpdate={lastUpdate}
-          search={search}
-          onSearch={setSearch}
           token={token}
           onToken={saveToken}
-          onRefresh={refresh}
         />
 
         <div
