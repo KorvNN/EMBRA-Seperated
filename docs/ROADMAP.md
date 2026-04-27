@@ -99,10 +99,18 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 - Runtime ingestion boru hattı (`/api/ingest/*`) yine de opsiyonel olarak
   Tetragon adapter'ı için durur; Falco'ya özel yol açılmaz.
 
-### Faz 3 — Korelasyon (Sigma-only motor)
-Tek kural formatı Sigma (İlke 2). Bileşenler:
-- **Sigma değerlendirici**: Sigmalite/sigma-go embeddable Go motoru — motor
-  yalnız Sigma parse eder, başka DSL yok
+### Faz 3 — Korelasyon (Sigma-only motor)  🔨 *(devam ediyor — iskelet `0633822`)*
+Tek kural formatı Sigma (İlke 2).
+
+**Durum:** `internal/detect` iskeleti atıldı ve testli (taxonomy + rule + match +
+engine + detector). **Henüz `cmd/embra/main.go`'ya BAĞLI DEĞİL** — motor
+çalışmaya alınmadı, alarm üretmiyor. Örnek kural: `configs/sigma/`. Sıradaki iş:
+main.go'da `detect.LoadDir(configs/sigma)` + detector'ı bus'a abone et + alarmları
+timeline'a bas → sonra SigmaHQ Linux ruleset'i getir + korelasyon.
+
+Bileşenler:
+- **Sigma değerlendirici**: şu an gömülü alt-küme değerlendirici (`internal/detect`
+  match.go); tam spec gerekirse sigma-go ile değiştirilir, `Rule`/`Engine` arayüzü sabit
 - **Field-mapping / taksonomi katmanı**: bizim `Event` modelimizi (`Binary`,
   `Comm`, `PPID`, `Fields[dst_ip]`...) Sigma'nın Sysmon-türevi alan adlarına
   (`Image`, `CommandLine`, `ParentImage`, `DestinationIp`...) eşler — asıl iş
