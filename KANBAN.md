@@ -45,6 +45,19 @@
 
 ## ⬜ Backlog
 
+kernel event akışı anlaşılır hale gelmeli
+
+bazı eventlar farklı yerlerden izlendiği için duplicate oluyo o düzeltilecek.
+
+gereksiz syscallar da var izlediğimiz.
+
+Wireshark gibi process izleme kaydetme şeyi eklenicek. çıktısını import etme de eklenir.
+
+hardenin kısmına harun hocanın şeyi eklencek.
+
+processlerin metadataları zenginleştirilecek. (anomali geldiğinde incelerken anlayabilmemiz lazım)
+
+kişiselleştirilebilir monitoring için gelen anomalilere etiket ekleyip artık “genel” etiketli şey yerine sadece o etiketlenen etiket sekmesinde gözükecek şekilde ayarlanabilir eventlar.
 - **Faz 4 — Hardening** (harun-main üstüne): ssh/sysctl/suid/mounts/auth
   modülleri, Wazuh SCA-uyumlu check formatı. *(Not: `internal/hardening`
   paketi kısmen var — SysWard'dan miras, gözden geçirilmeli)*
