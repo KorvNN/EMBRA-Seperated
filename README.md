@@ -8,7 +8,8 @@ EMBRA **izler ve önerir, sistemi değiştirmez.** Kendi hafif eBPF collector'ı
 birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedir.
 
 > **Durum (2026-07):** Collector + güvenlik telemetrisi + SOC arayüzü çalışıyor.
-> Sigma tabanlı tespit motoru iskelet aşamasında (henüz devreye alınmadı).
+> Sigma tabanlı tespit motoru devrede (kurallar `configs/sigma/`); ruleset
+> henüz tek örnek kuralla sınırlı.
 > Kalınan yer ve yol haritası: [`docs/ROADMAP.md`](docs/ROADMAP.md) ·
 > güncel iş panosu: [`KANBAN.md`](KANBAN.md).
 
@@ -25,15 +26,16 @@ birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedi
   retention'lı; restart'a dayanıklı geçmiş.
 - **SOC arayüzü** (`frontend/`, Next.js): sistem kaynakları paneli, interaktif
   process tree, renkli kernel event akışı, ağ akışı, hardening görünümü.
-- **Sigma tespit motoru** (`internal/detect`, iskelet): tek kural formatı Sigma;
-  event'leri Sigma taksonomisine eşleyip kurallara karşı değerlendirir.
+- **Sigma tespit motoru** (`internal/detect`): tek kural formatı Sigma;
+  event'leri Sigma taksonomisine eşleyip `configs/sigma/` kurallarına karşı
+  değerlendirir, eşleşmeleri alarm olarak timeline'a basar.
 
 ## Mimari
 
 ```
 eBPF (bpf/) ─ring buffer─► collector'lar ──► event bus ──┬─► SQLite timeline
   execmon / netmon         (internal/collector,          ├─► rules engine (baseline)
-                            internal/netmon)             ├─► detect (Sigma) [iskelet]
+                            internal/netmon)             ├─► detect (Sigma)
                                                          └─► HTTP API ──► Next.js UI
 ```
 

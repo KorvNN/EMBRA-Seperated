@@ -5,9 +5,10 @@ import { Terminal, Fingerprint, MousePointerClick, TriangleAlert, History, Maxim
 import {
   getEvents,
   isZombie,
-  maxSeverity,
   normalizeSeverity,
   riskInfo,
+  riskSeverity,
+  sevBadgeStyle,
   severityColor,
   sortedChildren,
   topSyscalls,
@@ -18,30 +19,32 @@ import {
 } from "@/lib/api"
 import { eventColor, eventLine, fmtTime, metaFor } from "@/lib/events"
 import { syscallCategoryColor, syscallInfo, type SyscallCategory } from "@/lib/syscalls"
+import { useI18n, sevKey, type TKey } from "@/lib/i18n"
 
 // System Calls lejantında gösterilen kategoriler (senkron/sinyal/diğer
 // hepsi nötr gridir; tek kalemde "diğer" olarak açıklanır).
-const legendItems: { cat: SyscallCategory; label: string }[] = [
-  { cat: "dosya", label: "dosya" },
-  { cat: "ağ", label: "ağ" },
-  { cat: "süreç", label: "süreç" },
-  { cat: "bellek", label: "bellek" },
-  { cat: "güvenlik", label: "güvenlik" },
-  { cat: "diğer", label: "bekleme/diğer" },
+const legendItems: { cat: SyscallCategory; key: TKey }[] = [
+  { cat: "dosya", key: "cat.file" },
+  { cat: "ağ", key: "cat.net" },
+  { cat: "süreç", key: "cat.proc" },
+  { cat: "bellek", key: "cat.mem" },
+  { cat: "güvenlik", key: "cat.sec" },
+  { cat: "diğer", key: "cat.other" },
 ]
 
 function Timeline({ events }: { events: EmbraEvent[] | null }) {
+  const { t } = useI18n()
   return (
     <div className="mt-4">
       <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
         <History className="size-3.5" aria-hidden />
-        Zaman Çizelgesi
+        {t("ctx.timeline")}
       </h3>
       {events === null ? (
-        <p className="text-[11px] text-muted-foreground">Yükleniyor…</p>
+        <p className="text-[11px] text-muted-foreground">{t("common.loading")}</p>
       ) : events.length === 0 ? (
         <p className="text-[11px] text-muted-foreground">
-          Bu PID için kayıtlı event yok (süreç EMBRA başlamadan önce açılmış olabilir).
+          {t("ctx.noEvents")}
         </p>
       ) : (
         <ul className="space-y-1.5">
@@ -74,36 +77,45 @@ function Timeline({ events }: { events: EmbraEvent[] | null }) {
 }
 
 function RiskGauge({ value, reason }: { value: number; reason: string }) {
+  const { t } = useI18n()
   const radius = 62
   const circ = Math.PI * radius // yarım daire
   const pct = Math.min(100, Math.max(0, value))
   const offset = circ - (pct / 100) * circ
-  const color = pct >= 70 ? "var(--danger)" : pct >= 40 ? "var(--mango)" : "var(--blueberry-skin)"
+  const color = severityColor[riskSeverity(pct)]
 
   return (
-    <div className="relative mx-auto w-full max-w-[200px]">
-      <svg viewBox="0 0 160 92" className="w-full">
-        <path
-          d="M 18 82 A 62 62 0 0 1 142 82"
-          fill="none"
-          stroke="var(--secondary)"
-          strokeWidth="12"
-          strokeLinecap="round"
-        />
-        <path
-          d="M 18 82 A 62 62 0 0 1 142 82"
-          fill="none"
-          stroke={color}
-          strokeWidth="12"
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={offset}
-          style={{ transition: "stroke-dashoffset 0.6s ease" }}
-        />
-      </svg>
-      <div className="absolute inset-x-0 bottom-1 text-center">
-        <p className="font-mono text-3xl font-bold text-primary">{value}</p>
-        <p className="text-[10px] uppercase tracking-widest text-muted-foreground">Risk Skoru</p>
+    <div className="mx-auto w-full max-w-[200px]">
+      {/* Sayı + etiket yalnız SVG'nin üstüne biner; gerekçe metni normal
+          akışta ALTINDA kalır (aynı konteynere çapalanınca üst üste
+          biniyordu). */}
+      <div className="relative">
+        <svg viewBox="0 0 160 92" className="w-full">
+          <path
+            d="M 18 82 A 62 62 0 0 1 142 82"
+            fill="none"
+            stroke="var(--secondary)"
+            strokeWidth="12"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 18 82 A 62 62 0 0 1 142 82"
+            fill="none"
+            stroke={color}
+            strokeWidth="12"
+            strokeLinecap="round"
+            strokeDasharray={circ}
+            strokeDashoffset={offset}
+            style={{ transition: "stroke-dashoffset 0.6s ease" }}
+          />
+        </svg>
+        <div className="absolute inset-x-0 bottom-1 text-center">
+          {/* Skor sayısı bar ile aynı rengi giyer (düşük=yeşil … kritik=kırmızı). */}
+          <p className="font-mono text-3xl font-bold" style={{ color }}>
+            {value}
+          </p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{t("ctx.risk")}</p>
+        </div>
       </div>
       <p className="mt-1 text-center text-[10px] text-muted-foreground">{reason}</p>
     </div>
@@ -130,9 +142,7 @@ export function EventContext({
   alerts: Alert[]
   onDetail: () => void
 }) {
-  const worst = maxSeverity(alerts)
-  const sev = worst ?? "low"
-  const color = severityColor[sev]
+  const { t } = useI18n()
 
   // Event'ler burada çekilir: hem zaman çizelgesi hem risk skoru kullanır.
   const [events, setEvents] = useState<EmbraEvent[] | null>(null)
@@ -156,18 +166,22 @@ export function EventContext({
   }, [pid])
 
   const risk = riskInfo(alerts, events ?? [])
+  // Rozet ve gauge aynı kaynaktan: risk skoru → severity.
+  const sev = riskSeverity(risk.score)
 
   return (
     <aside className="flex h-full flex-col overflow-y-auto scrollbar-thin rounded-2xl border border-border bg-card p-4">
       <div className="flex items-center gap-2">
         <Fingerprint className="size-4 text-primary" aria-hidden />
-        <h2 className="text-sm font-semibold text-foreground">Süreç Detayı</h2>
+        <h2 className="text-sm font-semibold text-foreground">{t("ctx.title")}</h2>
         {pid != null && (
+          // Alarm yoksa da severity gösterilir (DÜŞÜK) — "izleniyor" gibi
+          // ayrık bir durum etiketi kafa karıştırıyordu.
           <span
-            className="ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase"
-            style={{ backgroundColor: `color-mix(in oklab, ${color} 16%, transparent)`, color }}
+            className="ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            style={sevBadgeStyle[sev]}
           >
-            {worst ?? "izleniyor"}
+            {t(sevKey(sev))}
           </span>
         )}
       </div>
@@ -176,8 +190,7 @@ export function EventContext({
         <div className="mt-8 flex flex-col items-center gap-3 text-center">
           <MousePointerClick className="size-8 text-muted-foreground" aria-hidden />
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Process Tree, Anomaliler veya Genel Bakış üzerinden bir süreç seçin; kernel
-            telemetrisinden gelen detayları burada görün.
+            {t("ctx.pick")}
           </p>
         </div>
       )}
@@ -186,7 +199,7 @@ export function EventContext({
         <div className="mt-8 flex flex-col items-center gap-3 text-center">
           <TriangleAlert className="size-8 text-muted-foreground" aria-hidden />
           <p className="text-xs leading-relaxed text-muted-foreground">
-            PID {pid} artık process tablosunda yok — süreç sonlanmış olabilir.
+            {t("ctx.gone", { pid })}
           </p>
         </div>
       )}
@@ -200,7 +213,7 @@ export function EventContext({
                   {node.name}
                   {isZombie(node) && (
                     <span className="ml-2 rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-destructive">
-                      Zombi
+                      {t("tree.zombieTag")}
                     </span>
                   )}
                 </p>
@@ -210,48 +223,51 @@ export function EventContext({
                 type="button"
                 onClick={onDetail}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                title="Tüm event geçmişini zaman damgalarıyla aç"
+                title={t("tree.detailTitle")}
               >
                 <Maximize2 className="size-3" aria-hidden />
-                Detay
+                {t("ctx.title")}
               </button>
             </div>
           </div>
 
           <div className="mt-4">
-            <RiskGauge value={risk.score} reason={risk.reason} />
+            <RiskGauge
+              value={risk.score}
+              reason={risk.sev ? t(risk.reasonKey, { sev: t(sevKey(risk.sev)) }) : t(risk.reasonKey)}
+            />
           </div>
 
           <div className="mt-4">
             <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Süreç Metaverisi
+              {t("ctx.meta")}
             </h3>
             <Row label="PID" value={String(node.pid)} />
             <Row label="PPID" value={String(node.ppid)} />
-            <Row label="Kullanıcı" value={node.user} />
-            <Row label="Alt süreç" value={String(sortedChildren(node).length)} />
-            <Row label="Toplam syscall" value={totalSyscalls(node).toLocaleString("tr-TR")} />
+            <Row label={t("common.user")} value={node.user} />
+            <Row label={t("modal.children")} value={String(sortedChildren(node).length)} />
+            <Row label={t("modal.totalSyscall")} value={totalSyscalls(node).toLocaleString()} />
           </div>
 
           <div className="mt-4">
             <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              System Calls
+              {t("ctx.syscalls")}
             </h3>
             {/* Renk lejantı: hangi kategori hangi renk */}
             <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1">
-              {legendItems.map(({ cat, label }) => (
+              {legendItems.map(({ cat, key }) => (
                 <span key={cat} className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
                   <span
                     className="size-2 rounded-full"
                     style={{ backgroundColor: syscallCategoryColor[cat] }}
                   />
-                  {label}
+                  {t(key)}
                 </span>
               ))}
             </div>
             {topSyscalls(node).length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
-                Bu süreç için henüz syscall sayacı yok.
+                {t("ctx.noSyscalls")}
               </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
@@ -281,18 +297,17 @@ export function EventContext({
       {pid != null && alerts.length > 0 && (
         <div className="mt-4 rounded-xl border border-border bg-background/40 p-3">
           <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Bu Sürece Ait Alarmlar
+            {t("ctx.procAlerts")}
           </h3>
           <ul className="space-y-2">
             {alerts.map((a, i) => {
-              const c = severityColor[normalizeSeverity(a.severity)]
               return (
                 <li key={i} className="text-[11px] leading-relaxed text-muted-foreground">
                   <span
-                    className="mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
-                    style={{ backgroundColor: `color-mix(in oklab, ${c} 16%, transparent)`, color: c }}
+                    className="mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                    style={sevBadgeStyle[normalizeSeverity(a.severity)]}
                   >
-                    {a.source}
+                    {a.source.toUpperCase()}
                   </span>
                   {a.reason}
                 </li>

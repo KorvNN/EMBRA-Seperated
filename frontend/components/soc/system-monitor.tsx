@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react"
 import { Boxes, Cpu, MemoryStick, MonitorDot } from "lucide-react"
+import { useI18n } from "@/lib/i18n"
 import { getSystem, type Gpu, type SystemReport } from "@/lib/api"
 
 const POLL_MS = 3000
@@ -143,6 +144,7 @@ function gpuUnit(g: Gpu): string {
 }
 
 export function SystemMonitor() {
+  const { t } = useI18n()
   const [sys, setSys] = useState<SystemReport | null>(null)
   const [err, setErr] = useState(false)
   const [cpuHist, setCpuHist] = useState<number[]>([])
@@ -175,7 +177,7 @@ export function SystemMonitor() {
       {/* Başlık: durum + başlık + mini CPU izi */}
       <div className="flex items-center gap-2 border-b border-border/60 px-4 py-2">
         <span className="size-1.5 rounded-full bg-primary" aria-hidden />
-        <h2 className="text-sm font-semibold text-foreground">Sistem Kaynakları</h2>
+        <h2 className="text-sm font-semibold text-foreground">{t("mon.title")}</h2>
         <div className="ml-auto flex items-center gap-2">
           {m && <MiniTrace data={cpuHist} />}
           {m && (
@@ -188,10 +190,10 @@ export function SystemMonitor() {
 
       {err && !sys ? (
         <p className="px-4 py-8 text-center text-xs text-muted-foreground">
-          Sistem metrikleri alınamadı — backend erişilebilir mi?
+          {t("mon.err")}
         </p>
       ) : !m || !s ? (
-        <p className="px-4 py-8 text-center text-xs text-muted-foreground">Telemetri bekleniyor…</p>
+        <p className="px-4 py-8 text-center text-xs text-muted-foreground">{t("mon.wait")}</p>
       ) : (
         <div className="flex flex-col gap-5 px-4 py-4 lg:flex-row lg:items-center lg:gap-6">
           {/* Sol: dial kümesi */}
@@ -199,7 +201,7 @@ export function SystemMonitor() {
             <Dial
               icon={Cpu} unit="CPU" pct={m.cpu_percent}
               lines={[
-                m.cpu_freq_mhz > 0 ? `${(m.cpu_freq_mhz / 1000).toFixed(1)} GHz` : `${s.cpu_cores} çekirdek`,
+                m.cpu_freq_mhz > 0 ? `${(m.cpu_freq_mhz / 1000).toFixed(1)} GHz` : `${s.cpu_cores} ${t("mon.cores")}`,
                 m.cpu_temp_c > 0 ? `${m.cpu_temp_c.toFixed(0)}°C` : " ",
               ]}
             />
@@ -235,25 +237,25 @@ export function SystemMonitor() {
                 >
                   {m.procs_running}
                 </span>
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">aktif</span>
+                <span className="text-[10px] tracking-wide text-muted-foreground">{t("mon.running")}</span>
                 <span className="mx-1 text-border">·</span>
                 <span className="text-lg font-bold tabular-nums text-foreground">{m.procs_total}</span>
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">görev</span>
+                <span className="text-[10px] tracking-wide text-muted-foreground">{t("mon.tasks")}</span>
               </div>
             </div>
 
             <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3">
-              <Info label="Ana Makine" value={s.hostname} />
-              <Info label="Çalışma Süresi" value={fmtUptime(m.uptime_sec)} />
-              <Info label="Açılış" value={bootTime(m.uptime_sec)} />
-              <Info label="Yük Ort." value={`${m.load1.toFixed(2)} · ${m.load5.toFixed(2)} · ${m.load15.toFixed(2)}`} />
-              <Info label="İşlemci" value={s.cpu_model} wide />
-              <Info label="İşletim Sistemi" value={s.os} />
-              <Info label="Çekirdek Sürümü" value={s.kernel} />
-              <Info label="Mimari" value={s.arch} />
+              <Info label={t("mon.host")} value={s.hostname} />
+              <Info label={t("mon.uptime")} value={fmtUptime(m.uptime_sec)} />
+              <Info label={t("mon.boot")} value={bootTime(m.uptime_sec)} />
+              <Info label={t("mon.load")} value={`${m.load1.toFixed(2)} · ${m.load5.toFixed(2)} · ${m.load15.toFixed(2)}`} />
+              <Info label={t("mon.cpu")} value={s.cpu_model} wide />
+              <Info label={t("mon.os")} value={s.os} />
+              <Info label={t("mon.kernel")} value={s.kernel} />
+              <Info label={t("mon.arch")} value={s.arch} />
               {gpus.length > 0 && (
                 <Info
-                  label={gpus.length > 1 ? "Ekran Kartları" : "Ekran Kartı"}
+                  label={gpus.length > 1 ? t("mon.gpus") : t("mon.gpu")}
                   value={gpus.map((g) => g.name).join("  ·  ")}
                   wide
                 />

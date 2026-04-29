@@ -102,11 +102,12 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 ### Faz 3 — Korelasyon (Sigma-only motor)  🔨 *(devam ediyor — iskelet `0633822`)*
 Tek kural formatı Sigma (İlke 2).
 
-**Durum:** `internal/detect` iskeleti atıldı ve testli (taxonomy + rule + match +
-engine + detector). **Henüz `cmd/embra/main.go`'ya BAĞLI DEĞİL** — motor
-çalışmaya alınmadı, alarm üretmiyor. Örnek kural: `configs/sigma/`. Sıradaki iş:
-main.go'da `detect.LoadDir(configs/sigma)` + detector'ı bus'a abone et + alarmları
-timeline'a bas → sonra SigmaHQ Linux ruleset'i getir + korelasyon.
+**Durum:** `internal/detect` testli (taxonomy + rule + match + engine + detector)
+ve **`cmd/embra/main.go`'ya BAĞLI** — açılışta `configs/sigma/` yüklenir, detector
+bus'a abone olur, eşleşmeler alarm event'i olarak timeline'a düşer (uçtan uca
+duman testiyle doğrulandı). Kural yoksa motor sessizce devre dışı kalır. Sıradaki
+iş: SigmaHQ Linux ruleset'ini getir + field-mapping'i gerçek kurallarla doğrula →
+sonra korelasyon.
 
 Bileşenler:
 - **Sigma değerlendirici**: şu an gömülü alt-küme değerlendirici (`internal/detect`

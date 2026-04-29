@@ -10,7 +10,7 @@ import {
   getEvents,
   isZombie,
   normalizeSeverity,
-  severityColor,
+  sevBadgeStyle,
   sortedChildren,
   totalSyscalls,
   type Alert,
@@ -18,6 +18,7 @@ import {
   type ProcessNode,
 } from "@/lib/api"
 import { eventColor, eventLine, fmtTimestamp, metaFor } from "@/lib/events"
+import { useI18n, sevKey } from "@/lib/i18n"
 
 function Meta({ label, value }: { label: string; value: string }) {
   return (
@@ -41,6 +42,7 @@ export function ProcessDetailModal({
   alerts: Alert[]
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const [events, setEvents] = useState<EmbraEvent[] | null>(null)
 
   useEffect(() => {
@@ -87,19 +89,19 @@ export function ProcessDetailModal({
           </h2>
           {node && isZombie(node) && (
             <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-destructive">
-              Zombi
+              {t("tree.zombieTag")}
             </span>
           )}
           {!node && (
             <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
-              Sonlanmış
+              {t("modal.ended")}
             </span>
           )}
           <button
             type="button"
             onClick={onClose}
             className="ml-auto rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            aria-label="Kapat"
+            aria-label={t("modal.close")}
           >
             <X className="size-4" aria-hidden />
           </button>
@@ -113,18 +115,18 @@ export function ProcessDetailModal({
               label="PID / PPID"
               value={node ? `${node.pid} / ${node.ppid}` : `${pid} / ${lastExec?.ppid ?? "—"}`}
             />
-            <Meta label="Kullanıcı" value={node?.user ?? lastExec?.user ?? "—"} />
-            <Meta label="Durum" value={node?.state ?? "sonlanmış (geçmiş görünüm)"} />
-            <Meta label="Alt süreç" value={node ? String(sortedChildren(node).length) : "—"} />
+            <Meta label={t("common.user")} value={node?.user ?? lastExec?.user ?? "—"} />
+            <Meta label={t("common.status")} value={node?.state ?? t("modal.endedState")} />
+            <Meta label={t("modal.children")} value={node ? String(sortedChildren(node).length) : "—"} />
             <Meta
-              label="Toplam syscall"
-              value={node ? totalSyscalls(node).toLocaleString("tr-TR") : "—"}
+              label={t("modal.totalSyscall")}
+              value={node ? totalSyscalls(node).toLocaleString() : "—"}
             />
             <Meta label="Binary" value={lastExec?.binary || "—"} />
           </div>
           {lastExec?.message && lastExec.message !== lastExec.binary && (
             <div className="mt-2 rounded-lg border border-border bg-background/50 px-3 py-2">
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Komut satırı</p>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("modal.cmdline")}</p>
               <p className="break-all font-mono text-xs text-foreground">{lastExec.message}</p>
             </div>
           )}
@@ -133,18 +135,17 @@ export function ProcessDetailModal({
           {alerts.length > 0 && (
             <div className="mt-4">
               <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                Alarmlar ({alerts.length})
+                {t("modal.alerts")} ({alerts.length})
               </h3>
               <ul className="space-y-1.5">
                 {alerts.map((a, i) => {
-                  const c = severityColor[normalizeSeverity(a.severity)]
                   return (
                     <li key={i} className="flex items-start gap-2 text-xs text-muted-foreground">
                       <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
-                        style={{ backgroundColor: `color-mix(in oklab, ${c} 16%, transparent)`, color: c }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={sevBadgeStyle[normalizeSeverity(a.severity)]}
                       >
-                        {a.source}
+                        {a.source.toUpperCase()}
                       </span>
                       {a.reason}
                     </li>
@@ -158,13 +159,13 @@ export function ProcessDetailModal({
           <div className="mt-4">
             <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
               <History className="size-3.5" aria-hidden />
-              Event Geçmişi {events ? `(${events.length})` : ""}
+              {t("modal.history")} {events ? `(${events.length})` : ""}
             </h3>
             {events === null ? (
-              <p className="text-xs text-muted-foreground">Yükleniyor…</p>
+              <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
             ) : events.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Bu PID için kayıtlı event yok (süreç EMBRA başlamadan önce açılmış olabilir).
+                {t("ctx.noEvents")}
               </p>
             ) : (
               <ul className="divide-y divide-border/60">
@@ -191,13 +192,10 @@ export function ProcessDetailModal({
                         </span>
                         {ev.severity && ev.severity !== "info" && (
                           <span
-                            className="rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase"
-                            style={{
-                              backgroundColor: `color-mix(in oklab, ${severityColor[normalizeSeverity(ev.severity)]} 16%, transparent)`,
-                              color: severityColor[normalizeSeverity(ev.severity)],
-                            }}
+                            className="rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                            style={sevBadgeStyle[normalizeSeverity(ev.severity)]}
                           >
-                            {ev.severity}
+                            {t(sevKey(normalizeSeverity(ev.severity)))}
                           </span>
                         )}
                         <span className="min-w-0 break-all font-mono text-foreground/90">

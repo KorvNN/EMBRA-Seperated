@@ -2,7 +2,8 @@
 
 import { ShieldCheck, RefreshCw, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { severityColor, type HardeningReport, type Severity } from "@/lib/api"
+import { sevBadgeStyle, type HardeningReport, type Severity } from "@/lib/api"
+import { useI18n } from "@/lib/i18n"
 
 const sshStatusSev: Record<string, Severity> = {
   ok: "low",
@@ -11,12 +12,8 @@ const sshStatusSev: Record<string, Severity> = {
 }
 
 function Badge({ sev, children }: { sev: Severity; children: React.ReactNode }) {
-  const color = severityColor[sev]
   return (
-    <span
-      className="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-      style={{ backgroundColor: `color-mix(in oklab, ${color} 16%, transparent)`, color }}
-    >
+    <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide" style={sevBadgeStyle[sev]}>
       {children}
     </span>
   )
@@ -56,6 +53,7 @@ export function HardeningPanel({
   scanning: boolean
   onRescan: () => void
 }) {
+  const { t } = useI18n()
   const pending = !report || !report.generated_at || report.generated_at.startsWith("0001")
   const s = report?.summary
 
@@ -63,7 +61,7 @@ export function HardeningPanel({
     <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-card p-4">
       <div className="mb-3 flex items-center gap-2">
         <ShieldCheck className="size-4 text-primary" aria-hidden />
-        <h2 className="text-sm font-semibold text-foreground">Sistem Sıkılaştırma Denetimi</h2>
+        <h2 className="text-sm font-semibold text-foreground">{t("hard.title")}</h2>
         <button
           type="button"
           onClick={onRescan}
@@ -79,42 +77,40 @@ export function HardeningPanel({
           ) : (
             <RefreshCw className="size-3.5" aria-hidden />
           )}
-          {scanning ? "Taranıyor…" : "Yeniden Tara"}
+          {scanning ? t("hard.scanning") : t("hard.rescan")}
         </button>
       </div>
 
       {pending ? (
         <p className="py-6 text-sm text-muted-foreground">
-          {scanning
-            ? "Taranıyor… (find / sürebilir, lütfen bekleyin)"
-            : "İlk tarama arka planda sürüyor — birkaç saniye içinde hazır olur, ya da Yeniden Tara'ya basın."}
+          {scanning ? t("hard.scanningLong") : t("hard.firstScan")}
         </p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin pr-1">
           <div className="flex flex-wrap gap-3">
-            <SummaryCard num={s?.suid_total ?? 0} label="SUID/SGID dosya" />
-            <SummaryCard num={s?.suid_suspicious ?? 0} label="incelenecek SUID" bad={!!s?.suid_suspicious} />
-            <SummaryCard num={s?.ssh_issues ?? 0} label="SSH sorunu" bad={!!s?.ssh_issues} />
-            <SummaryCard num={s?.exposed_ports ?? 0} label="dışa açık port" bad={!!s?.exposed_ports} />
+            <SummaryCard num={s?.suid_total ?? 0} label={t("hard.suidTotal")} />
+            <SummaryCard num={s?.suid_suspicious ?? 0} label={t("hard.suidSusp")} bad={!!s?.suid_suspicious} />
+            <SummaryCard num={s?.ssh_issues ?? 0} label={t("hard.sshIssues")} bad={!!s?.ssh_issues} />
+            <SummaryCard num={s?.exposed_ports ?? 0} label={t("hard.exposed")} bad={!!s?.exposed_ports} />
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            Son tarama: {new Date(report!.generated_at).toLocaleString("tr-TR")}
+            {t("hard.lastScan")} {new Date(report!.generated_at).toLocaleString()}
           </p>
           {report!.errors && report!.errors.length > 0 && (
             <p className="mt-1 text-[11px]" style={{ color: "var(--mango)" }}>
-              Uyarılar: {report!.errors.join("; ")}
+              {t("hard.warnings")} {report!.errors.join("; ")}
             </p>
           )}
 
-          <SectionTitle>SSH Konfigürasyonu</SectionTitle>
+          <SectionTitle>{t("hard.sshTitle")}</SectionTitle>
           {report!.ssh?.exists && report!.ssh.findings?.length ? (
             <table className="mt-2 w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-muted-foreground">
-                  <th className={th}>Ayar</th>
-                  <th className={th}>Değer</th>
-                  <th className={th}>Durum</th>
-                  <th className={th}>Öneri</th>
+                  <th className={th}>{t("hard.setting")}</th>
+                  <th className={th}>{t("hard.value")}</th>
+                  <th className={th}>{t("common.status")}</th>
+                  <th className={th}>{t("hard.advice")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -127,7 +123,7 @@ export function HardeningPanel({
                       </code>
                     </td>
                     <td className={td}>
-                      <Badge sev={sshStatusSev[f.status] ?? "low"}>{f.status}</Badge>
+                      <Badge sev={sshStatusSev[f.status] ?? "low"}>{f.status.toUpperCase()}</Badge>
                     </td>
                     <td className={cn(td, "text-muted-foreground")}>{f.recommendation || "—"}</td>
                   </tr>
@@ -137,21 +133,21 @@ export function HardeningPanel({
           ) : (
             <p className="mt-2 text-xs text-muted-foreground">
               {report!.ssh && !report!.ssh.exists
-                ? "sshd_config bulunamadı (SSH kurulu olmayabilir)."
-                : "SSH bulgusu yok."}
+                ? t("hard.noSshd")
+                : t("hard.noSshFindings")}
             </p>
           )}
 
-          <SectionTitle>Dinlenen TCP Portları</SectionTitle>
+          <SectionTitle>{t("hard.portsTitle")}</SectionTitle>
           {report!.open_ports?.length ? (
             <table className="mt-2 w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-muted-foreground">
                   <th className={th}>Proto</th>
-                  <th className={th}>Adres</th>
+                  <th className={th}>{t("hard.addr")}</th>
                   <th className={th}>Port</th>
-                  <th className={th}>Süreç</th>
-                  <th className={th}>Durum</th>
+                  <th className={th}>{t("common.process")}</th>
+                  <th className={th}>{t("common.status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -167,9 +163,9 @@ export function HardeningPanel({
                     <td className={cn(td, "font-mono text-foreground")}>{p.process}</td>
                     <td className={td}>
                       {p.exposed ? (
-                        <span className="font-semibold text-destructive">⚠ Dışa açık</span>
+                        <span className="font-semibold text-destructive">{t("hard.exposedTag")}</span>
                       ) : (
-                        <span style={{ color: "var(--blueberry-skin)" }}>✓ Yerel</span>
+                        <span style={{ color: "var(--blueberry-skin)" }}>{t("hard.localTag")}</span>
                       )}
                     </td>
                   </tr>
@@ -177,19 +173,19 @@ export function HardeningPanel({
               </tbody>
             </table>
           ) : (
-            <p className="mt-2 text-xs text-muted-foreground">Dinlenen port bulunamadı.</p>
+            <p className="mt-2 text-xs text-muted-foreground">{t("hard.noPorts")}</p>
           )}
 
-          <SectionTitle>SUID / SGID Dosyaları</SectionTitle>
+          <SectionTitle>{t("hard.suidTitle")}</SectionTitle>
           {report!.suid_sgid?.length ? (
             <table className="mt-2 w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-muted-foreground">
-                  <th className={th}>Yol</th>
-                  <th className={th}>İzin</th>
-                  <th className={th}>Sahip</th>
-                  <th className={th}>Tip</th>
-                  <th className={th}>Durum</th>
+                  <th className={th}>{t("hard.path")}</th>
+                  <th className={th}>{t("hard.mode")}</th>
+                  <th className={th}>{t("hard.owner")}</th>
+                  <th className={th}>{t("hard.type")}</th>
+                  <th className={th}>{t("common.status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -211,9 +207,9 @@ export function HardeningPanel({
                       </td>
                       <td className={td}>
                         {f.suspicious ? (
-                          <Badge sev="medium">İncele</Badge>
+                          <Badge sev="medium">{t("hard.review")}</Badge>
                         ) : (
-                          <span style={{ color: "var(--blueberry-skin)" }}>✓ bilinen</span>
+                          <span style={{ color: "var(--blueberry-skin)" }}>{t("hard.known")}</span>
                         )}
                       </td>
                     </tr>

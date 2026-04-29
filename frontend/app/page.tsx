@@ -14,13 +14,17 @@ import { ActionBar } from "@/components/soc/action-bar"
 import { ProcessDetailModal } from "@/components/soc/process-detail-modal"
 import { EventsFeed } from "@/components/soc/events-feed"
 import { SystemMonitor } from "@/components/soc/system-monitor"
+import { SettingsPanel } from "@/components/soc/settings-panel"
+import { PrefsProvider, useI18n } from "@/lib/i18n"
 import {
   flattenTree,
   getAlerts,
   getConnections,
   getHardening,
+  getTimelineAlerts,
   getTree,
   isZombie,
+  normalizeSeverity,
   postAction,
   validToken,
   type Alert,
@@ -29,20 +33,21 @@ import {
   type ProcessNode,
 } from "@/lib/api"
 
-const POLL_MS = 5000
-
-const titles: Record<NavId, string> = {
-  dashboard: "Genel Bakış",
-  alerts: "Anomaliler",
-  tree: "Process Tree",
-  network: "Network & Threat",
-  hardening: "Hardening",
-}
+const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
 
 export default function Page() {
+  return (
+    <PrefsProvider>
+      <Console />
+    </PrefsProvider>
+  )
+}
+
+function Console() {
+  const { t, prefs } = useI18n()
   const [nav, setNav] = useState<NavId>("dashboard")
   const [tree, setTree] = useState<ProcessNode[]>([])
-  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [rawAlerts, setRawAlerts] = useState<Alert[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
   const [hardening, setHardening] = useState<HardeningReport | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -65,9 +70,16 @@ export default function Page() {
 
   const refresh = useCallback(async () => {
     try {
-      const [t, a, c] = await Promise.all([getTree(), getAlerts(), getConnections()])
+      // Sigma/baseline alarmları timeline'dan gelir (type=alert), rules
+      // engine'in anlık listesiyle tek listede birleşir.
+      const [t, a, c, sig] = await Promise.all([
+        getTree(),
+        getAlerts(),
+        getConnections(),
+        getTimelineAlerts().catch(() => []),
+      ])
       setTree(t)
-      setAlerts(a)
+      setRawAlerts([...sig, ...a])
       setConnections(c)
       setBackendOk(true)
     } catch {
@@ -78,9 +90,21 @@ export default function Page() {
   useEffect(() => {
     refresh()
     getHardening().then(setHardening).catch(() => {})
-    const t = setInterval(refresh, POLL_MS)
-    return () => clearInterval(t)
-  }, [refresh])
+    const timer = setInterval(refresh, prefs.pollMs)
+    return () => clearInterval(timer)
+  }, [refresh, prefs.pollMs])
+
+  // Ayarlardaki filtreler: baseline gürültüsü + minimum önem eşiği.
+  // Ham liste ayrı tutulur ki ayar değişince yeniden fetch gerekmesin.
+  const alerts = useMemo(
+    () =>
+      rawAlerts.filter(
+        (a) =>
+          (prefs.showBaseline || a.source !== "baseline") &&
+          sevRank[normalizeSeverity(a.severity)] >= sevRank[prefs.minSev],
+      ),
+    [rawAlerts, prefs.showBaseline, prefs.minSev],
+  )
 
   const rescan = useCallback(async () => {
     setScanning(true)
@@ -109,32 +133,25 @@ export default function Page() {
 
   const act = useCallback(
     async (action: "kill" | "suspend", pid: number) => {
-      const t = token.trim()
-      if (!t) {
-        setActionMsg({
-          ok: false,
-          text: "Önce üst çubuğa aksiyon token'ını girin (sunucu açılışında EMBRA_TOKEN olarak loglanır).",
-        })
+      const tk = token.trim()
+      if (!tk) {
+        setActionMsg({ ok: false, text: t("page.noToken") })
         return
       }
-      if (!validToken(t)) {
-        setActionMsg({
-          ok: false,
-          text: "Token geçersiz karakter içeriyor — log'daki sadece hex token'ı yapıştırın, tüm satırı değil.",
-        })
+      if (!validToken(tk)) {
+        setActionMsg({ ok: false, text: t("page.badToken") })
         return
       }
-      if (action === "kill" && !window.confirm(`PID ${pid} SIGKILL ile öldürülecek. Emin misiniz?`))
-        return
+      if (action === "kill" && !window.confirm(t("page.confirmKill", { pid }))) return
       try {
-        const r = await postAction(action, pid, t)
-        setActionMsg({ ok: r.success, text: r.message || "HTTP yanıtı alınamadı" })
+        const r = await postAction(action, pid, tk)
+        setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
         if (r.success) refresh()
       } catch (e) {
-        setActionMsg({ ok: false, text: "İstek başarısız: " + e })
+        setActionMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
       }
     },
-    [token, refresh],
+    [token, refresh, t],
   )
 
   const select = useCallback((pid: number) => {
@@ -164,13 +181,7 @@ export default function Page() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar
-          title={titles[nav]}
-          backendOk={backendOk}
-          alertCount={alerts.length}
-          token={token}
-          onToken={saveToken}
-        />
+        <Topbar title={t(`nav.${nav}`)} backendOk={backendOk} token={token} onToken={saveToken} />
 
         <div
           className={
@@ -195,7 +206,7 @@ export default function Page() {
             {nav === "alerts" && (
               <AlertsPanel
                 alerts={alerts}
-                selectedPid={selectedPid}
+                nodes={pidMap}
                 onSelect={select}
                 onAction={act}
                 search={search}
@@ -222,6 +233,7 @@ export default function Page() {
             {nav === "hardening" && (
               <HardeningPanel report={hardening} scanning={scanning} onRescan={rescan} />
             )}
+            {nav === "settings" && <SettingsPanel />}
           </div>
 
           {/* Sağ inceleme paneli */}
@@ -237,9 +249,10 @@ export default function Page() {
           )}
         </div>
 
-        {/* Aksiyon barı yalnız süreç seçilebilen sayfalarda görünür;
-            Network/Hardening gibi sayfalarda alt bar kalabalık yapıyordu. */}
-        {showInspector && (
+        {/* Aksiyon barı yalnız Süreç Ağacı'nda: orada satır içi buton yok,
+            tek aksiyon yolu bu bar. Anomaliler'de her satırda buton zaten
+            var — bar orada mükerrerdi. */}
+        {nav === "tree" && (
           <ActionBar
             pid={selectedPid}
             node={selectedNode}

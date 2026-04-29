@@ -129,7 +129,7 @@ export function TelemetryStream({
                   color,
                 }}
               >
-                {e.kind}
+                {e.kind.toUpperCase()}
               </span>
               <span className="break-all" style={{ color: isCritical ? "#ff8a8a" : "#c3cfe8" }}>
                 {e.message}

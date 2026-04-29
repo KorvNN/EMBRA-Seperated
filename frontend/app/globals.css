@@ -74,6 +74,16 @@
   /* Kernel event tag renkleri — her tip kendi kimliğini taşısın (gri değil);
      hepsi beyaz zeminde okunur (WCAG ≥ 4.5:1). Severity kritik/high olduğunda
      eventColor() bunları kırmızı/turuncuya ezer. */
+  /* Severity renkleri — her seviye kendi ton ailesinde ayrışır (hepsi
+     "turuncu" görünmesin): kırmızı / turuncu / amber / mavi. Metin olarak
+     beyaz zeminde okunur (WCAG ≥ 4.5:1). */
+  /* Rozet metin renkleriyle (sevBadgeStyle) birebir aynı tonlar — medium
+     farklı yerlerde farklı maviydi, tek kaynağa indirildi. */
+  --sev-critical: #b91c1c; /* kırmızı */
+  --sev-high: #c2410c;     /* turuncu */
+  --sev-medium: #1d4ed8;   /* mavi */
+  --sev-low: #15803d;      /* yeşil */
+
   --event-exec: #15803d; /* yeşil — yeni program çalıştı */
   --event-exit: #e11d48; /* açık kırmızı — süreç sonlandı */
   --event-priv: #7c3aed; /* menekşe — yetki değişimi (setid) */

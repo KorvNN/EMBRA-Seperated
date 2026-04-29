@@ -6,6 +6,7 @@
 
 import { Flame } from "lucide-react"
 import { flattenTree, totalSyscalls, type ProcessNode } from "@/lib/api"
+import { useI18n } from "@/lib/i18n"
 
 export function TopProcesses({
   roots,
@@ -14,6 +15,7 @@ export function TopProcesses({
   roots: ProcessNode[]
   onInspect: (pid: number) => void
 }) {
+  const { t } = useI18n()
   const nodes = [...flattenTree(roots).values()]
     .map((n) => ({ n, total: totalSyscalls(n) }))
     .filter((x) => x.total > 0)
@@ -26,14 +28,19 @@ export function TopProcesses({
     <section className="flex h-full min-h-0 flex-col rounded-2xl border border-border bg-card p-4">
       <div className="mb-3 flex items-center gap-2">
         <Flame className="size-4 text-primary" aria-hidden />
-        <h2 className="text-sm font-semibold text-foreground">En Aktif Süreçler</h2>
-        <span className="ml-auto font-mono text-[11px] text-muted-foreground">syscall / EMBRA ömrü</span>
+        <h2 className="text-sm font-semibold text-foreground">{t("top.title")}</h2>
+        <span
+          className="ml-auto cursor-help font-mono text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2"
+          title={t("top.unitTip")}
+        >
+          {t("top.unit")}
+        </span>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
         {nodes.length === 0 ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
-            Henüz syscall sayacı toplanmadı.
+            {t("top.empty")}
           </p>
         ) : (
           <ul className="space-y-1.5">
@@ -45,7 +52,7 @@ export function TopProcesses({
                     type="button"
                     onClick={() => onInspect(n.pid)}
                     className="group w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/40"
-                    title="Süreç detayını aç"
+                    title={t("feed.openDetail")}
                   >
                     <div className="flex items-center gap-2 text-xs">
                       <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground">

@@ -9,23 +9,13 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'EMBRA — SOC Console',
+  title: 'EMBRA.',
   description:
-    'EMBRA: eBPF tabanlı süreç/syscall izleme, anomali tespiti, ağ tehdit eşleştirme ve hardening denetimi.',
+    'EMBRA: EMBRA.',
   icons: {
     icon: [
-      {
-        url: '/icon-light-32x32.png',
-        media: '(prefers-color-scheme: light)',
-      },
-      {
-        url: '/icon-dark-32x32.png',
-        media: '(prefers-color-scheme: dark)',
-      },
-      {
-        url: '/icon.svg',
-        type: 'image/svg+xml',
-      },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon-light-32x32.png', sizes: '32x32' },
     ],
     apple: '/apple-icon.png',
   },

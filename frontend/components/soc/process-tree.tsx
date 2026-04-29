@@ -12,10 +12,11 @@ import {
   UnfoldVertical,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useI18n, sevKey } from "@/lib/i18n"
 import {
   isZombie,
   normalizeSeverity,
-  severityColor,
+  sevBadgeStyle,
   sortedChildren,
   totalSyscalls,
   type Alert,
@@ -99,10 +100,11 @@ function TreeNode({
   onDetail: (pid: number) => void
   collapsed: Set<number>
   onToggle: (pid: number) => void
-  alertSev: Map<number, Severity>
+  alertSev: Map<number, { sev: Severity; proc: string }>
   isNew: (pid: number) => boolean
   kernelPids: Set<number>
 }) {
+  const { t } = useI18n()
   const zombie = isZombie(node)
   const kernel = kernelPids.has(node.pid)
   const allKids = sortedChildren(node)
@@ -111,7 +113,10 @@ function TreeNode({
   const selected = selectedPid === node.pid
   // Arama aktifken eşleşmeler görünür kalmalı; kapalılık yok sayılır.
   const isCollapsed = !term && collapsed.has(node.pid)
-  const sev = alertSev.get(node.pid)
+  // PID geri kullanımına karşı ad kontrolü (comm 15 karaktere kırpılır).
+  const hit = alertSev.get(node.pid)
+  const sev =
+    hit && node.name.slice(0, 15) === hit.proc.slice(0, 15) ? hit.sev : undefined
   // Kernel thread'ler çok sık doğup öldüğünden "yeni" vurgusu gürültü olur.
   const fresh = isNew(node.pid) && !kernel
 
@@ -120,7 +125,7 @@ function TreeNode({
       <div
         className={cn(
           "group flex w-full items-center gap-1 rounded-md pr-2 transition-colors hover:bg-muted/40",
-          selected && "bg-sidebar-accent ring-1 ring-primary/30",
+          selected && "bg-secondary/60 ring-1 ring-[var(--blueberry-skin)]/40",
           zombie && "opacity-60",
           kernel && !selected && "opacity-55",
         )}
@@ -130,7 +135,7 @@ function TreeNode({
             type="button"
             onClick={() => onToggle(node.pid)}
             className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            aria-label={isCollapsed ? "Alt süreçleri göster" : "Alt süreçleri gizle"}
+            aria-label={isCollapsed ? t("tree.kidsShow") : t("tree.kidsHide")}
           >
             {isCollapsed ? (
               <ChevronRight className="size-3.5" aria-hidden />
@@ -152,7 +157,7 @@ function TreeNode({
             <span
               className="size-1.5 shrink-0 animate-pulse rounded-full"
               style={{ backgroundColor: "var(--blueberry-skin)" }}
-              title="Yeni süreç"
+              title={t("tree.newProc")}
             />
           )}
           <span className={cn("font-semibold text-foreground", zombie && "line-through")}>
@@ -167,28 +172,25 @@ function TreeNode({
           )}
           {sev && (
             <span
-              className="rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase"
-              style={{
-                backgroundColor: `color-mix(in oklab, ${severityColor[sev]} 16%, transparent)`,
-                color: severityColor[sev],
-              }}
+              className="rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
+              style={sevBadgeStyle[sev]}
             >
-              {sev}
+              {t(sevKey(sev))}
             </span>
           )}
           {zombie && (
             <span className="rounded-full border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-destructive">
-              Zombi
+              {t("tree.zombieTag")}
             </span>
           )}
           {syscalls > 0 && (
             <span className="text-[10px] text-muted-foreground">
-              {syscalls.toLocaleString("tr-TR")} syscall
+              {syscalls.toLocaleString()} syscall
             </span>
           )}
           {isCollapsed && allKids.length > 0 && (
             <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              +{descendantCount(node)} alt süreç
+              +{descendantCount(node)} {t("tree.children")}
             </span>
           )}
         </button>
@@ -198,8 +200,8 @@ function TreeNode({
           type="button"
           onClick={() => onDetail(node.pid)}
           className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-          title="Detaylı görünümü aç (event geçmişi + zaman damgaları)"
-          aria-label={`PID ${node.pid} detayını aç`}
+          title={t("tree.detailTitle")}
+          aria-label={t("tree.detailAria", { pid: node.pid })}
         >
           <Maximize2 className="size-3.5" aria-hidden />
         </button>
@@ -247,6 +249,7 @@ export function ProcessTree({
   onDetail: (pid: number) => void
   backendOk: boolean
 }) {
+  const { t } = useI18n()
   const term = search.trim().toLowerCase()
 
   // Duraklat: canlı sistemde süreçler her poll'da doğup öldüğü için
@@ -297,13 +300,16 @@ export function ProcessTree({
     return t > 0 && Date.now() - t < NEW_MS
   }
 
-  // PID → en yüksek alarm severity'si (satır rozetleri için).
+  // PID → en yüksek alarm severity'si (satır rozetleri için). Süreç adı da
+  // saklanır: timeline alarmları kalıcı olduğundan PID geri kullanılınca
+  // (eski alarm PID'i yeni bir sürece verilince) etiket alakasız sürece
+  // yapışıyordu — rozet yalnız ad eşleşirse basılır.
   const alertSev = useMemo(() => {
-    const m = new Map<number, Severity>()
+    const m = new Map<number, { sev: Severity; proc: string }>()
     for (const a of alerts) {
       const s = normalizeSeverity(a.severity)
       const cur = m.get(a.pid)
-      if (!cur || sevRank[s] > sevRank[cur]) m.set(a.pid, s)
+      if (!cur || sevRank[s] > sevRank[cur.sev]) m.set(a.pid, { sev: s, proc: a.process })
     }
     return m
   }, [alerts])
@@ -321,11 +327,11 @@ export function ProcessTree({
     <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <GitBranch className="size-4 text-primary" aria-hidden />
-        <h2 className="text-sm font-semibold text-foreground">Process Tree</h2>
+        <h2 className="text-sm font-semibold text-foreground">{t("nav.tree")}</h2>
         <span className="font-mono text-[11px] text-muted-foreground">
-          {totalCount.toLocaleString("tr-TR")} süreç · zombi:{" "}
+          {totalCount.toLocaleString()} {t("tree.procs")} · {t("tree.zombie")}:{" "}
           <span className={zombieCount ? "text-destructive" : ""}>{zombieCount}</span>
-          {term && " · filtre aktif"}
+          {term && ` · ${t("tree.filterOn")}`}
         </span>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -333,19 +339,19 @@ export function ProcessTree({
             type="button"
             onClick={() => setCollapsed(new Set())}
             className="inline-flex items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="Tüm dalları aç"
+            title={t("tree.expandTitle")}
           >
             <UnfoldVertical className="size-3.5" aria-hidden />
-            Aç
+            {t("tree.expand")}
           </button>
           <button
             type="button"
             onClick={() => setCollapsed(new Set(collectParentPids(snapshot)))}
             className="inline-flex items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="Tüm dalları kapat"
+            title={t("tree.collapseTitle")}
           >
             <FoldVertical className="size-3.5" aria-hidden />
-            Kapat
+            {t("tree.collapse")}
           </button>
           <button
             type="button"
@@ -356,17 +362,17 @@ export function ProcessTree({
                 ? "border-primary/40 bg-primary/10 text-primary"
                 : "border-border bg-background/60 text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
-            title={paused ? "Canlı güncellemeye dön" : "Ağacı dondur (satır kaymasını durdurur)"}
+            title={paused ? t("tree.resumeTitle") : t("tree.pauseTitle")}
           >
             {paused ? (
               <>
                 <Play className="size-3.5" aria-hidden />
-                Devam
+                {t("tree.resume")}
               </>
             ) : (
               <>
                 <Pause className="size-3.5" aria-hidden />
-                Duraklat
+                {t("tree.pause")}
               </>
             )}
           </button>
@@ -375,17 +381,17 @@ export function ProcessTree({
 
       {paused && (
         <p className="mb-2 rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-[11px] text-primary">
-          Ağaç donduruldu — yeni süreçler listeye eklenmiyor. Sağ paneldeki detaylar canlı kalır.
+          {t("tree.frozen")}
         </p>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
         {snapshot.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            {backendOk ? "Yükleniyor…" : "Backend'e ulaşılamıyor."}
+            {backendOk ? t("common.loading") : t("topbar.backendDown")}
           </p>
         ) : visibleRoots.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">Aramayla eşleşen süreç yok.</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">{t("tree.noMatch")}</p>
         ) : (
           <ul>
             {visibleRoots.map((r) => (

@@ -1,6 +1,7 @@
 "use client"
 
 import { cn } from "@/lib/utils"
+import { useI18n } from "@/lib/i18n"
 import type { ProcessNode } from "@/lib/api"
 
 export function ActionBar({
@@ -16,23 +17,24 @@ export function ActionBar({
   onAction: (action: "kill" | "suspend", pid: number) => void
   message: { ok: boolean; text: string } | null
 }) {
+  const { t } = useI18n()
   return (
     <footer className="flex flex-wrap items-center gap-3 border-t border-border bg-card/60 px-4 py-3 backdrop-blur lg:px-6">
       <div className="min-w-0 text-xs text-muted-foreground">
         {pid != null ? (
           <span className="truncate">
-            Seçili süreç:{" "}
+            {t("bar.selected")}{" "}
             <span className="font-mono font-medium text-foreground">
               {node ? node.name : "?"} (PID {pid})
             </span>
             {!hasToken && (
               <span className="ml-2 text-[11px]" style={{ color: "var(--gold)" }}>
-                aksiyon için üst çubuğa token girin
+                {t("bar.needToken")}
               </span>
             )}
           </span>
         ) : (
-          <span>Aksiyon (kısıtla) için listeden bir süreç seçin.</span>
+          <span>{t("bar.pick")}</span>
         )}
       </div>
 
@@ -54,7 +56,7 @@ export function ActionBar({
           onClick={() => pid != null && onAction("suspend", pid)}
           className="rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Suspend (SIGSTOP)
+          {t("bar.suspendLong")}
         </button>
         <button
           type="button"
@@ -66,7 +68,7 @@ export function ActionBar({
             "hover:bg-destructive/25 disabled:cursor-not-allowed disabled:opacity-50",
           )}
         >
-          Kill (SIGKILL)
+          {t("bar.killLong")}
         </button>
       </div>
     </footer>

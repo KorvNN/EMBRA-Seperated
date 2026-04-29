@@ -17,6 +17,7 @@ import (
 	"embra/internal/collector"
 	"embra/internal/collector/execmon"
 	"embra/internal/collector/tetragon"
+	"embra/internal/detect"
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
@@ -176,6 +177,23 @@ func main() {
 		clog.OK("Rules", "%d profil, %d LOLBin — anomali tespiti çalışıyor", len(cfg.Profiles), len(cfg.Lolbins))
 	} else {
 		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
+	}
+
+	// 4.5. Sigma tespit motoru (Faz 3): configs/sigma altındaki kuralları
+	// yükler, bus'a abone olur ve eşleşmeleri alarm event'i olarak geri
+	// yayınlar (timeline + UI aynı akıştan görür). Kural yoksa motor
+	// sessizce devre dışı kalır — collector'ları etkilemez.
+	sigmaDir := filepath.Join(base, "configs", "sigma")
+	sigmaRules, err := detect.LoadDir(sigmaDir)
+	if err != nil {
+		clog.Warn("Detect", "Sigma kuralları yüklenemedi (%s): %v", sigmaDir, err)
+	}
+	if len(sigmaRules) > 0 {
+		det := detect.NewDetector(detect.NewEngine(sigmaRules), b.Publish)
+		go det.Run(b.Subscribe(1024))
+		clog.OK("Detect", "%d Sigma kuralı yüklendi — tespit motoru devrede", len(sigmaRules))
+	} else {
+		clog.Info("Detect", "Sigma kuralı yok (%s) — tespit motoru devre dışı", sigmaDir)
 	}
 
 	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)

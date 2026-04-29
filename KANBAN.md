@@ -28,10 +28,21 @@
 
 - **Faz 3 — Sigma tespit motoru**
   - [x] `internal/detect` iskeleti + testler + örnek kural (`configs/sigma/`)
-  - [ ] **main.go'ya bağla** — `detect.LoadDir` + detector'ı bus'a abone et +
-        alarmları timeline'a bas (motor şu an ÇALIŞMIYOR) ⬅ **sıradaki**
+  - [x] **main.go'ya bağlandı** — `detect.LoadDir` + detector bus abonesi +
+        alarmlar timeline'a düşüyor (canlıda doğrulandı: sahte ncat → high alarm)
+  - [x] **Alarm görünürlüğü + feed kontrolü** — Sigma alarmları Anomaliler
+        paneline birleşti (`/api/events?type=alert`, SIGMA rozeti + zaman,
+        kural+PID dedup); kernel feed'e duraklat + Tümü/Önemli/Alarm filtresi +
+        kalıcı alarm vurgusu
   - [ ] SigmaHQ Linux ruleset'i getir (process_creation/network/file_event)
+        ⬅ **sıradaki**
   - [ ] Field-mapping'i gerçek kurallarla genişlet/doğrula
+
+- **UI: alarm görünürlüğü + i18n + ayarlar** — Anomaliler paneli (Sigma+
+  baseline birleşik, sıralanabilir kolonlar, ölü süreçte aksiyon yok), feed
+  duraklat/filtre, pastel severity paleti (tek kaynak), TR/EN dil altyapısı
+  (`lib/i18n.tsx`), Ayarlar sayfası (dil, yenileme, baseline gizle, önem
+  eşiği), İ-büyük-harf düzeltmesi, marka favicon
 
 ## ⬜ Sıradaki (öncelikli)
 
@@ -69,10 +80,17 @@ kişiselleştirilebilir monitoring için gelen anomalilere etiket ekleyip artık
   mprotect(PROT_EXEC)/W^X, DNS parse (Kunai deseni), binary SHA-256 (Faz 5
   hash-intel ile), LSM hook'ları (CONFIG_BPF_LSM, TOCTOU'suz path)
 - sigma-go'ya geçiş (tam Sigma spec: base64/cidr/aggregation gerekirse)
+- **Baseline motoru gürültü ayarı (backend)**: normal sistem süreçleri
+  "profil dışı syscall" alarmı üretiyor — öğrenme süresi / eşik / bilinen
+  süreç muafiyeti backend'de ayarlanabilir olmalı (şimdilik UI'da gizleme
+  ayarı var)
+- i18n genişletme: DE/FR/RU (sözlük dosyası eklemek yeterli; AR için RTL işi
+  gerekir), event tip açıklamaları (tooltip) sözlüğe taşınmadı
 
 ## 📌 Notlar / teknik borç
 
-- `detect` main.go'ya bağlanana kadar alarm üretmez — iskelet hazır, devrede değil.
+- `detect` main.go'ya bağlı; alarm üretmesi için binary'nin **sudo restart**
+  edilmesi gerekir (bin/embra güncel derlendi).
 - eBPF değişikliğinden sonra `./build.sh bin` + **sudo restart** şart; yeni
   tracepoint'ler opsiyonel (çekirdek desteklemezse sessizce atlanır).
 - `internal/threat`, `internal/netmon`, `internal/hardening` SysWard'dan miras;

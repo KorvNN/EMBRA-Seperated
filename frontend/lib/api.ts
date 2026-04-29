@@ -28,8 +28,9 @@ export type Alert = {
   user: string
   reason: string
   severity: string
-  source: string // "profile" | "lolbin" | "baseline"
+  source: string // "profile" | "lolbin" | "baseline" | "sigma"
   syscalls: string[]
+  time?: string // yalnız timeline kaynaklı (sigma) alarmlarda dolu
 }
 
 export type ThreatStatus = "clean" | "suspicious" | "malicious"
@@ -148,10 +149,20 @@ export type Gpu = {
 export type Severity = "critical" | "high" | "medium" | "low"
 
 export const severityColor: Record<Severity, string> = {
-  critical: "var(--danger)",
-  high: "var(--mango)",
-  medium: "var(--gold)",
-  low: "var(--blueberry-skin)",
+  critical: "var(--sev-critical)",
+  high: "var(--sev-high)",
+  medium: "var(--sev-medium)",
+  low: "var(--sev-low)",
+}
+
+// Anomali rozetleri: pastel zemin + aynı ton ailesinden koyu metin —
+// dolu/parlak zeminler karta göre fazla sertti.
+// Skala: kırmızı > turuncu > mavi > yeşil.
+export const sevBadgeStyle: Record<Severity, { backgroundColor: string; color: string }> = {
+  critical: { backgroundColor: "#fee2e2", color: "#b91c1c" },
+  high: { backgroundColor: "#ffedd5", color: "#c2410c" },
+  medium: { backgroundColor: "#dbeafe", color: "#1d4ed8" },
+  low: { backgroundColor: "#dcfce7", color: "#15803d" },
 }
 
 export function normalizeSeverity(s: string | undefined): Severity {
@@ -183,30 +194,43 @@ export function maxSeverity(alerts: Alert[]): Severity | null {
 
 // Sürecin risk skoru + gerekçesi. Öncelik: alarm severity'si; alarm
 // yoksa timeline'daki event severity'lerinden türetilir (kritik dosya
-// erişimi, ptrace vb.); hiç sinyal yoksa 0.
+// erişimi, ptrace vb.); hiç sinyal yoksa 0. Gerekçe, i18n sözlük anahtarı
+// olarak döner (risk.*) — metni görüntü katmanı çevirir.
+export type RiskReasonKey = "risk.alarm" | "risk.crit" | "risk.high" | "risk.med" | "risk.none"
+
+// Risk skorunu severity'ye çevirir — Süreç Detayı rozeti ve gauge rengi
+// AYNI eşiklerden beslenir ki "DÜŞÜK rozet + kırmızı bar" çelişkisi olmasın.
+// Eşikler severityRisk (92/74/50/25) ve event skorlarıyla (60/40/20) hizalı.
+export function riskSeverity(score: number): Severity {
+  if (score >= 85) return "critical"
+  if (score >= 60) return "high"
+  if (score >= 35) return "medium"
+  return "low"
+}
+
 export function riskInfo(
   alerts: Alert[],
   events: EmbraEvent[] = [],
-): { score: number; reason: string } {
+): { score: number; reasonKey: RiskReasonKey; sev?: Severity } {
   const max = maxSeverity(alerts)
-  if (max) return { score: severityRisk[max], reason: `${max} alarm mevcut` }
+  if (max) return { score: severityRisk[max], reasonKey: "risk.alarm", sev: max }
 
   let score = 0
-  let reason = ""
+  let reasonKey: RiskReasonKey = "risk.none"
   for (const e of events) {
     const s = (e.severity ?? "").toLowerCase()
     if (s === "critical" && score < 60) {
       score = 60
-      reason = "kritik event (timeline)"
+      reasonKey = "risk.crit"
     } else if (s === "high" && score < 40) {
       score = 40
-      reason = "yüksek önemli event (timeline)"
+      reasonKey = "risk.high"
     } else if (s === "medium" && score < 20) {
       score = 20
-      reason = "orta önemli event (timeline)"
+      reasonKey = "risk.med"
     }
   }
-  return score > 0 ? { score, reason } : { score: 0, reason: "alarm/sinyal yok" }
+  return { score, reasonKey }
 }
 
 export function threatSeverity(status: ThreatStatus): Severity {
@@ -240,6 +264,40 @@ export const getEvents = async (
   if (params.limit) q.set("limit", String(params.limit))
   const qs = q.toString()
   return (await get<EmbraEvent[] | null>("/api/events" + (qs ? `?${qs}` : ""))) ?? []
+}
+
+// Timeline'daki alarm event'lerini (type=alert) Anomaliler panelinin Alert
+// biçimine çevirir. Kaynak event'ten türetilir: Sigma motoru rule_id basar,
+// baseline/lolbin motoru rule_source basar. Aynı kural+PID tekrarları tek
+// satıra iner (en yenisi kalır, tekrar sayısı sebebe ×N olarak eklenir) —
+// timeline kalıcı olduğundan alarm restart sonrası da listede kalır.
+export const getTimelineAlerts = async (): Promise<Alert[]> => {
+  const events = await getEvents({ type: "alert", limit: 200 })
+  const seen = new Map<string, { alert: Alert; count: number }>()
+  for (const ev of events) {
+    const key = `${ev.fields?.rule_id ?? ev.message}:${ev.pid ?? 0}`
+    const cur = seen.get(key)
+    if (cur) {
+      cur.count++
+      continue
+    }
+    seen.set(key, {
+      count: 1,
+      alert: {
+        pid: ev.pid ?? 0,
+        process: ev.comm ?? ev.binary ?? "?",
+        user: ev.user ?? "?",
+        reason: ev.message ?? "kural eşleşti",
+        severity: ev.severity ?? "medium",
+        source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "baseline"),
+        syscalls: [],
+        time: ev.time,
+      },
+    })
+  }
+  return [...seen.values()].map(({ alert, count }) =>
+    count > 1 ? { ...alert, reason: `${alert.reason} (×${count})` } : alert,
+  )
 }
 
 export async function postAction(

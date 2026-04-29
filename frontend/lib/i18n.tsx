@@ -1,0 +1,384 @@
+"use client"
+
+// EMBRA arayüz sözlüğü + kullanıcı tercihleri (dil, yenileme aralığı,
+// anomali filtreleri). Tercihler localStorage'da kalıcıdır.
+//
+// Kapsam notu: sözlük yalnız arayüz iskeletini çevirir. Backend'in ürettiği
+// metinler (alarm sebepleri, hardening önerileri, event mesajları) sunucudan
+// geldiği gibi gösterilir. Yeni dil eklemek = Lang'e ekle + her girdiye alan.
+//
+// Büyük harf tuzağı: CSS `uppercase` lang="tr" altında İngilizce kelimeleri
+// Türkçe kurala göre büyütür (critical → CRİTİCAL). Rozet metinleri bu
+// yüzden sözlükte hazır BÜYÜK yazılır, CSS'e bırakılmaz.
+
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
+import type { Severity } from "@/lib/api"
+
+export type Lang = "tr" | "en"
+
+const dict = {
+  /* --- Navigasyon / sayfa başlıkları --- */
+  "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
+  "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
+  "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
+  "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
+  "nav.hardening": { tr: "Sıkılaştırma", en: "Hardening" },
+  "nav.settings": { tr: "Ayarlar", en: "Settings" },
+
+  /* --- Ortak --- */
+  "common.loading": { tr: "Yükleniyor…", en: "Loading…" },
+  "common.process": { tr: "Süreç", en: "Process" },
+  "common.user": { tr: "Kullanıcı", en: "User" },
+  "common.status": { tr: "Durum", en: "Status" },
+  "common.time": { tr: "Zaman", en: "Time" },
+  "common.records": { tr: "kayıt", en: "records" },
+
+  /* --- Severity rozetleri (hazır büyük harf) --- */
+  "sev.critical": { tr: "KRİTİK", en: "CRITICAL" },
+  "sev.high": { tr: "YÜKSEK", en: "HIGH" },
+  "sev.medium": { tr: "ORTA", en: "MEDIUM" },
+  "sev.low": { tr: "DÜŞÜK", en: "LOW" },
+
+  /* --- Aksiyonlar --- */
+  "act.kill": { tr: "SONLANDIR", en: "KILL" },
+  "act.suspend": { tr: "ASKIYA AL", en: "SUSPEND" },
+  "act.suspended": { tr: "ASKIDA", en: "SUSPENDED" },
+  "act.ended": { tr: "SONLANDI", en: "ENDED" },
+
+  /* --- Üst çubuk --- */
+  "topbar.backendDown": { tr: "Backend'e ulaşılamıyor", en: "Backend unreachable" },
+  "topbar.tokenPlaceholder": { tr: "Aksiyon token'ı", en: "Action token" },
+  "topbar.tokenTitle": {
+    tr: "Aksiyon (sonlandır/askıya al) token'ı — sunucu açılışında EMBRA_TOKEN olarak loglanır",
+    en: "Action (kill/suspend) token — logged as EMBRA_TOKEN at server startup",
+  },
+
+  /* --- Anomaliler paneli --- */
+  "alerts.title": { tr: "Anomali Tespiti", en: "Anomaly Detection" },
+  "alerts.severity": { tr: "Önem", en: "Severity" },
+  "alerts.reason": { tr: "Sebep", en: "Reason" },
+  "alerts.action": { tr: "Aksiyon", en: "Action" },
+  "alerts.empty": { tr: "Anomali tespit edilmedi.", en: "No anomalies detected." },
+  "alerts.emptySearch": { tr: "Aramayla eşleşen anomali yok.", en: "No anomalies match the search." },
+  "alerts.sortHint": { tr: "Sırala (azalan → artan → varsayılan)", en: "Sort (desc → asc → default)" },
+
+  /* --- Kernel event akışı --- */
+  "feed.title": { tr: "Kernel Event Akışı", en: "Kernel Event Feed" },
+  "feed.all": { tr: "Tümü", en: "All" },
+  "feed.important": { tr: "Önemli", en: "Important" },
+  "feed.alerts": { tr: "Alarm", en: "Alerts" },
+  "feed.paused": { tr: "DURDU", en: "PAUSED" },
+  "feed.pauseTitle": { tr: "Akışı duraklat (analiz için)", en: "Pause the feed (for analysis)" },
+  "feed.resumeTitle": { tr: "Akışı sürdür", en: "Resume the feed" },
+  "feed.empty": {
+    tr: "Henüz event yok — sistem aktivitesi burada akar.",
+    en: "No events yet — system activity streams here.",
+  },
+  "feed.last": { tr: "son", en: "last" },
+  "feed.openDetail": { tr: "Süreç detayını aç", en: "Open process detail" },
+
+  /* --- Aksiyon barı --- */
+  "bar.selected": { tr: "Seçili süreç:", en: "Selected process:" },
+  "bar.needToken": {
+    tr: "aksiyon için üst çubuğa token girin",
+    en: "enter the token in the top bar to act",
+  },
+  "bar.pick": {
+    tr: "Aksiyon (kısıtla) için listeden bir süreç seçin.",
+    en: "Select a process from the list to act on.",
+  },
+  "bar.suspendLong": { tr: "Askıya Al (SIGSTOP)", en: "Suspend (SIGSTOP)" },
+  "bar.killLong": { tr: "Sonlandır (SIGKILL)", en: "Kill (SIGKILL)" },
+
+  /* --- Süreç ağacı --- */
+  "tree.procs": { tr: "süreç", en: "processes" },
+  "tree.zombie": { tr: "zombi", en: "zombies" },
+  "tree.filterOn": { tr: "filtre aktif", en: "filter active" },
+  "tree.expand": { tr: "Aç", en: "Expand" },
+  "tree.expandTitle": { tr: "Tüm dalları aç", en: "Expand all branches" },
+  "tree.collapse": { tr: "Kapat", en: "Collapse" },
+  "tree.collapseTitle": { tr: "Tüm dalları kapat", en: "Collapse all branches" },
+  "tree.pause": { tr: "Duraklat", en: "Pause" },
+  "tree.pauseTitle": {
+    tr: "Ağacı dondur (satır kaymasını durdurur)",
+    en: "Freeze the tree (stops row drift)",
+  },
+  "tree.resume": { tr: "Devam", en: "Resume" },
+  "tree.resumeTitle": { tr: "Canlı güncellemeye dön", en: "Return to live updates" },
+  "tree.frozen": {
+    tr: "Ağaç donduruldu — yeni süreçler listeye eklenmiyor. Sağ paneldeki detaylar canlı kalır.",
+    en: "Tree frozen — new processes are not added. The right-hand details stay live.",
+  },
+  "tree.zombieTag": { tr: "ZOMBİ", en: "ZOMBIE" },
+  "tree.newProc": { tr: "Yeni süreç", en: "New process" },
+  "tree.children": { tr: "alt süreç", en: "children" },
+  "tree.kidsShow": { tr: "Alt süreçleri göster", en: "Show child processes" },
+  "tree.kidsHide": { tr: "Alt süreçleri gizle", en: "Hide child processes" },
+  "tree.noMatch": { tr: "Aramayla eşleşen süreç yok.", en: "No matching processes." },
+  "tree.detailTitle": {
+    tr: "Detaylı görünümü aç (event geçmişi + zaman damgaları)",
+    en: "Open detailed view (event history + timestamps)",
+  },
+  "tree.detailAria": { tr: "PID {pid} detayını aç", en: "Open details for PID {pid}" },
+
+  /* --- En aktif süreçler --- */
+  "top.title": { tr: "En Aktif Süreçler", en: "Most Active Processes" },
+  "top.unit": { tr: "syscall · kümülatif", en: "syscalls · cumulative" },
+  "top.unitTip": {
+    tr: "EMBRA başladığından beri sayılan toplam syscall — eBPF sayaçları EMBRA kernel'a bağlandığı anda sıfırdan başlar; öncesi bilinemez.",
+    en: "Total syscalls counted since EMBRA started — eBPF counters start from zero when EMBRA attaches to the kernel; anything earlier is unknown.",
+  },
+  "top.empty": { tr: "Henüz syscall sayacı toplanmadı.", en: "No syscall counters collected yet." },
+
+  /* --- Süreç detayı (sağ panel + modal) --- */
+  "ctx.title": { tr: "Süreç Detayı", en: "Process Detail" },
+  "ctx.pick": {
+    tr: "Süreç Ağacı, Anomaliler veya Genel Bakış üzerinden bir süreç seçin; kernel telemetrisinden gelen detayları burada görün.",
+    en: "Select a process from Process Tree, Anomalies or Overview; kernel telemetry details appear here.",
+  },
+  "ctx.gone": {
+    tr: "PID {pid} artık süreç tablosunda yok — süreç sonlanmış olabilir.",
+    en: "PID {pid} is no longer in the process table — it may have exited.",
+  },
+  "ctx.timeline": { tr: "Zaman Çizelgesi", en: "Timeline" },
+  "ctx.noEvents": {
+    tr: "Bu PID için kayıtlı event yok (süreç EMBRA başlamadan önce açılmış olabilir).",
+    en: "No recorded events for this PID (it may predate EMBRA).",
+  },
+  "ctx.risk": { tr: "Risk Skoru", en: "Risk Score" },
+  "ctx.meta": { tr: "Süreç Metaverisi", en: "Process Metadata" },
+  "ctx.syscalls": { tr: "Sistem Çağrıları", en: "System Calls" },
+  "ctx.noSyscalls": {
+    tr: "Bu süreç için henüz syscall sayacı yok.",
+    en: "No syscall counters for this process yet.",
+  },
+  "ctx.procAlerts": { tr: "Bu Sürece Ait Alarmlar", en: "Alerts for This Process" },
+  "cat.file": { tr: "dosya", en: "file" },
+  "cat.net": { tr: "ağ", en: "network" },
+  "cat.proc": { tr: "süreç", en: "process" },
+  "cat.mem": { tr: "bellek", en: "memory" },
+  "cat.sec": { tr: "güvenlik", en: "security" },
+  "cat.other": { tr: "bekleme/diğer", en: "wait/other" },
+  "risk.alarm": { tr: "{sev} alarm mevcut", en: "{sev} alert present" },
+  "risk.crit": { tr: "kritik event (timeline)", en: "critical event (timeline)" },
+  "risk.high": { tr: "yüksek önemli event (timeline)", en: "high-severity event (timeline)" },
+  "risk.med": { tr: "orta önemli event (timeline)", en: "medium-severity event (timeline)" },
+  "risk.none": { tr: "alarm/sinyal yok", en: "no alerts or signals" },
+
+  /* --- Süreç detay modal'ı --- */
+  "modal.ended": { tr: "SONLANMIŞ", en: "EXITED" },
+  "modal.close": { tr: "Kapat", en: "Close" },
+  "modal.children": { tr: "Alt süreç", en: "Children" },
+  "modal.totalSyscall": { tr: "Toplam syscall", en: "Total syscalls" },
+  "modal.endedState": { tr: "sonlanmış (geçmiş görünüm)", en: "exited (historical view)" },
+  "modal.cmdline": { tr: "Komut satırı", en: "Command line" },
+  "modal.alerts": { tr: "Alarmlar", en: "Alerts" },
+  "modal.history": { tr: "Event Geçmişi", en: "Event History" },
+
+  /* --- Sistem kaynakları --- */
+  "mon.title": { tr: "Sistem Kaynakları", en: "System Resources" },
+  "mon.err": {
+    tr: "Sistem metrikleri alınamadı — backend erişilebilir mi?",
+    en: "Could not fetch system metrics — is the backend reachable?",
+  },
+  "mon.wait": { tr: "Telemetri bekleniyor…", en: "Waiting for telemetry…" },
+  "mon.cores": { tr: "çekirdek", en: "cores" },
+  "mon.running": { tr: "aktif", en: "running" },
+  "mon.tasks": { tr: "görev", en: "tasks" },
+  "mon.host": { tr: "Ana Makine", en: "Hostname" },
+  "mon.uptime": { tr: "Çalışma Süresi", en: "Uptime" },
+  "mon.boot": { tr: "Açılış", en: "Boot" },
+  "mon.load": { tr: "Yük Ort.", en: "Load Avg." },
+  "mon.cpu": { tr: "İşlemci", en: "CPU" },
+  "mon.os": { tr: "İşletim Sistemi", en: "Operating System" },
+  "mon.kernel": { tr: "Çekirdek Sürümü", en: "Kernel Version" },
+  "mon.arch": { tr: "Mimari", en: "Architecture" },
+  "mon.gpu": { tr: "Ekran Kartı", en: "GPU" },
+  "mon.gpus": { tr: "Ekran Kartları", en: "GPUs" },
+
+  /* --- Ağ --- */
+  "net.flowTitle": { tr: "Ağ Akışı", en: "Network Flow" },
+  "net.flowSub": { tr: "connect() olayları · canlı", en: "connect() events · live" },
+  "net.flowAria": { tr: "Poll başına yeni bağlantı sayısı", en: "New connections per poll" },
+  "net.none": { tr: "Henüz bağlantı yakalanmadı.", en: "No connections captured yet." },
+  "net.clean": { tr: "temiz", en: "clean" },
+  "net.suspicious": { tr: "şüpheli", en: "suspicious" },
+  "net.malicious": { tr: "zararlı", en: "malicious" },
+  "net.tableTitle": {
+    tr: "Aktif Bağlantılar & Tehdit Eşleşmeleri",
+    en: "Active Connections & Threat Matches",
+  },
+  "net.connCount": { tr: "bağlantı", en: "connections" },
+  "net.noMatch": { tr: "Aramayla eşleşen bağlantı yok.", en: "No matching connections." },
+  "net.dstIp": { tr: "Hedef IP", en: "Dest. IP" },
+  "net.count": { tr: "Sayı", en: "Count" },
+  "net.cellMalicious": { tr: "Zararlı", en: "Malicious" },
+  "net.cellSuspicious": { tr: "Şüpheli", en: "Suspicious" },
+  "net.cellClean": { tr: "Temiz", en: "Clean" },
+
+  /* --- Sıkılaştırma --- */
+  "hard.title": { tr: "Sistem Sıkılaştırma Denetimi", en: "System Hardening Audit" },
+  "hard.rescan": { tr: "Yeniden Tara", en: "Rescan" },
+  "hard.scanning": { tr: "Taranıyor…", en: "Scanning…" },
+  "hard.scanningLong": {
+    tr: "Taranıyor… (find / sürebilir, lütfen bekleyin)",
+    en: "Scanning… (find / may take a while, please wait)",
+  },
+  "hard.firstScan": {
+    tr: "İlk tarama arka planda sürüyor — birkaç saniye içinde hazır olur, ya da Yeniden Tara'ya basın.",
+    en: "First scan is running in the background — ready in a few seconds, or press Rescan.",
+  },
+  "hard.suidTotal": { tr: "SUID/SGID dosya", en: "SUID/SGID files" },
+  "hard.suidSusp": { tr: "incelenecek SUID", en: "SUID to review" },
+  "hard.sshIssues": { tr: "SSH sorunu", en: "SSH issues" },
+  "hard.exposed": { tr: "dışa açık port", en: "exposed ports" },
+  "hard.lastScan": { tr: "Son tarama:", en: "Last scan:" },
+  "hard.warnings": { tr: "Uyarılar:", en: "Warnings:" },
+  "hard.sshTitle": { tr: "SSH Konfigürasyonu", en: "SSH Configuration" },
+  "hard.setting": { tr: "Ayar", en: "Setting" },
+  "hard.value": { tr: "Değer", en: "Value" },
+  "hard.advice": { tr: "Öneri", en: "Recommendation" },
+  "hard.noSshd": {
+    tr: "sshd_config bulunamadı (SSH kurulu olmayabilir).",
+    en: "sshd_config not found (SSH may not be installed).",
+  },
+  "hard.noSshFindings": { tr: "SSH bulgusu yok.", en: "No SSH findings." },
+  "hard.portsTitle": { tr: "Dinlenen TCP Portları", en: "Listening TCP Ports" },
+  "hard.addr": { tr: "Adres", en: "Address" },
+  "hard.exposedTag": { tr: "⚠ Dışa açık", en: "⚠ Exposed" },
+  "hard.localTag": { tr: "✓ Yerel", en: "✓ Local" },
+  "hard.noPorts": { tr: "Dinlenen port bulunamadı.", en: "No listening ports found." },
+  "hard.suidTitle": { tr: "SUID / SGID Dosyaları", en: "SUID / SGID Files" },
+  "hard.path": { tr: "Yol", en: "Path" },
+  "hard.mode": { tr: "İzin", en: "Mode" },
+  "hard.owner": { tr: "Sahip", en: "Owner" },
+  "hard.type": { tr: "Tip", en: "Type" },
+  "hard.review": { tr: "İNCELE", en: "REVIEW" },
+  "hard.known": { tr: "✓ bilinen", en: "✓ known" },
+
+  /* --- Sayfa (aksiyon mesajları) --- */
+  "page.noToken": {
+    tr: "Önce üst çubuğa aksiyon token'ını girin (sunucu açılışında EMBRA_TOKEN olarak loglanır).",
+    en: "Enter the action token in the top bar first (logged as EMBRA_TOKEN at server startup).",
+  },
+  "page.badToken": {
+    tr: "Token geçersiz karakter içeriyor — log'daki sadece hex token'ı yapıştırın, tüm satırı değil.",
+    en: "Token contains invalid characters — paste only the hex token from the log, not the whole line.",
+  },
+  "page.confirmKill": {
+    tr: "PID {pid} SIGKILL ile öldürülecek. Emin misiniz?",
+    en: "PID {pid} will be killed with SIGKILL. Are you sure?",
+  },
+  "page.reqFail": { tr: "İstek başarısız:", en: "Request failed:" },
+  "page.noHttp": { tr: "HTTP yanıtı alınamadı", en: "No HTTP response received" },
+
+  /* --- Ayarlar --- */
+  "set.title": { tr: "Ayarlar", en: "Settings" },
+  "set.desc": {
+    tr: "Tercihler bu tarayıcıda saklanır (localStorage); backend'i etkilemez.",
+    en: "Preferences are stored in this browser (localStorage); they do not affect the backend.",
+  },
+  "set.lang": { tr: "Arayüz dili", en: "Interface language" },
+  "set.langDesc": {
+    tr: "Backend'in ürettiği metinler (alarm sebepleri, öneriler, event mesajları) bu ayardan etkilenmez.",
+    en: "Backend-generated text (alert reasons, recommendations, event messages) is not affected.",
+  },
+  "set.poll": { tr: "Yenileme aralığı", en: "Refresh interval" },
+  "set.pollDesc": {
+    tr: "Panellerin backend'den veri çekme sıklığı.",
+    en: "How often panels poll the backend for data.",
+  },
+  "set.baseline": { tr: "Baseline anomalilerini göster", en: "Show baseline anomalies" },
+  "set.baselineDesc": {
+    tr: "Baseline motoru, profil dışına çıkan her süreci işaretler; normal sistem süreçlerinde gürültülü olabilir. Kapatınca Anomaliler'de yalnız Sigma + LOLBin alarmları kalır.",
+    en: "The baseline engine flags any process that strays from its profile; it can be noisy for normal system processes. When off, only Sigma + LOLBin alerts remain in Anomalies.",
+  },
+  "set.minSev": { tr: "Minimum önem eşiği", en: "Minimum severity threshold" },
+  "set.minSevDesc": {
+    tr: "Anomaliler panelinde ve rozet sayaçlarında bu eşiğin altındaki alarmlar gizlenir.",
+    en: "Alerts below this threshold are hidden from the Anomalies panel and badge counters.",
+  },
+  "set.minSevAll": { tr: "Tümü (düşük+)", en: "All (low+)" },
+  "set.minSevMed": { tr: "Orta ve üzeri", en: "Medium and above" },
+  "set.minSevHigh": { tr: "Yüksek ve üzeri", en: "High and above" },
+  "set.on": { tr: "Açık", en: "On" },
+  "set.off": { tr: "Kapalı", en: "Off" },
+  "set.reset": { tr: "Varsayılanlara dön", en: "Reset to defaults" },
+} satisfies Record<string, Record<Lang, string>>
+
+export type TKey = keyof typeof dict
+
+/* ---------- Tercihler ---------- */
+
+export type Prefs = {
+  lang: Lang
+  pollMs: number
+  showBaseline: boolean
+  minSev: Severity // Anomaliler panelinde gösterilecek en düşük önem
+}
+
+export const defaultPrefs: Prefs = {
+  lang: "tr",
+  pollMs: 5000,
+  showBaseline: true,
+  minSev: "low",
+}
+
+const STORAGE_KEY = "embra_prefs"
+
+type Ctx = {
+  prefs: Prefs
+  setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
+  resetPrefs: () => void
+  t: (key: TKey, vars?: Record<string, string | number>) => string
+}
+
+const PrefsContext = createContext<Ctx | null>(null)
+
+export function PrefsProvider({ children }: { children: React.ReactNode }) {
+  const [prefs, setPrefs] = useState<Prefs>(defaultPrefs)
+
+  // Hydration sonrası localStorage'dan oku (SSR/statik export uyumu).
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if (raw) setPrefs({ ...defaultPrefs, ...JSON.parse(raw) })
+    } catch {
+      /* bozuk kayıt: varsayılanlarla devam */
+    }
+  }, [])
+
+  const value = useMemo<Ctx>(() => {
+    const persist = (next: Prefs) => {
+      setPrefs(next)
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        /* private mode vb. — kalıcılık olmadan devam */
+      }
+    }
+    return {
+      prefs,
+      setPref: (key, v) => persist({ ...prefs, [key]: v }),
+      resetPrefs: () => persist(defaultPrefs),
+      t: (key, vars) => {
+        let s = dict[key][prefs.lang]
+        if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
+        return s
+      },
+    }
+  }, [prefs])
+
+  return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>
+}
+
+export function useI18n(): Ctx {
+  const ctx = useContext(PrefsContext)
+  if (!ctx) throw new Error("useI18n, PrefsProvider içinde kullanılmalı")
+  return ctx
+}
+
+// Severity → çevrilmiş rozet metni (hazır büyük harf).
+export function sevKey(sev: Severity): TKey {
+  return `sev.${sev}` as TKey
+}
