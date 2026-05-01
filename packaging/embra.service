@@ -1,0 +1,33 @@
+# EMBRA systemd servisi — açılışta otomatik başlatma.
+#
+# Kurulum (repo yolunu kendi yolunla değiştir):
+#   sudo cp packaging/embra.service /etc/systemd/system/embra.service
+#   sudo systemctl edit embra   # ya da dosyadaki EMBRA_HOME/ExecStart yolunu düzenle
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now embra
+#
+# Durum/log:  systemctl status embra  ·  journalctl -u embra -f
+#
+# eBPF programları yüklediği için root olarak çalışır. EMBRA yalnız izler ve
+# önerir; sistemde değişiklik yapmaz (kill/suspend uçları token korumalıdır).
+
+[Unit]
+Description=EMBRA — Linux runtime observability + hardening
+Documentation=https://github.com/KorvNN/EMBRA-Seperated
+After=network.target
+
+[Service]
+Type=simple
+# DİKKAT: iki yolu da kurulumuna göre düzenle.
+Environment=EMBRA_HOME=/home/kroven/EMBRA-Seperated
+ExecStart=/home/kroven/EMBRA-Seperated/bin/embra
+Restart=on-failure
+RestartSec=3
+
+# Not: eBPF yükleme + tüm süreçlerin /proc okuması root ister; timeline
+# (embra.db) EMBRA_HOME altına yazıldığından ProtectHome kullanılamaz.
+# Veritabanını başka yere almak için: Environment=EMBRA_DB=/var/lib/embra/embra.db
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

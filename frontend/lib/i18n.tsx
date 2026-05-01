@@ -125,8 +125,8 @@ const dict = {
   "top.title": { tr: "En Aktif Süreçler", en: "Most Active Processes" },
   "top.unit": { tr: "syscall · kümülatif", en: "syscalls · cumulative" },
   "top.unitTip": {
-    tr: "EMBRA başladığından beri sayılan toplam syscall — eBPF sayaçları EMBRA kernel'a bağlandığı anda sıfırdan başlar; öncesi bilinemez.",
-    en: "Total syscalls counted since EMBRA started — eBPF counters start from zero when EMBRA attaches to the kernel; anything earlier is unknown.",
+    tr: "Binary başladığından beri sayılan toplam syscall. eBPF sayaçları EMBRA kernel'a bağlandığı anda sıfırdan başlar — öncesi görünmez. Boot'tan itibaren saymak için EMBRA'yı açılışta otomatik başlatın (Ayarlar → systemd).",
+    en: "Total syscalls counted since the binary started. eBPF counters start from zero when EMBRA attaches to the kernel — anything earlier is invisible. To count from boot, auto-start EMBRA at startup (Settings → systemd).",
   },
   "top.empty": { tr: "Henüz syscall sayacı toplanmadı.", en: "No syscall counters collected yet." },
 
@@ -304,6 +304,11 @@ const dict = {
   "set.on": { tr: "Açık", en: "On" },
   "set.off": { tr: "Kapalı", en: "Off" },
   "set.reset": { tr: "Varsayılanlara dön", en: "Reset to defaults" },
+  "set.autostart": { tr: "Açılışta otomatik başlat", en: "Auto-start at boot" },
+  "set.autostartDesc": {
+    tr: "eBPF sayaçları EMBRA başlayınca sıfırdan sayar — boot'tan itibaren izlemek için EMBRA'yı systemd servisi olarak kur. Bu, sistem düzeyinde bir işlem olduğu için buradan tek tıkla yapılamaz (arayüz sisteme yazmaz); repo'daki hazır unit dosyasıyla kurulur:",
+    en: "eBPF counters start from zero when EMBRA starts — to monitor from boot, install EMBRA as a systemd service. This is a system-level operation and can't be a one-click toggle here (the UI never writes to the system); use the ready-made unit file in the repo:",
+  },
 } satisfies Record<string, Record<Lang, string>>
 
 export type TKey = keyof typeof dict

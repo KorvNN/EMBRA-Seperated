@@ -118,6 +118,20 @@ export function SettingsPanel() {
             </Chip>
           ))}
         </Row>
+
+        {/* Bilgi bölümü: sistem servisi tarayıcıdan yönetilemez (arayüz
+            sisteme yazmaz) — hazır unit dosyası + kurulum komutları. */}
+        <div className="py-4">
+          <p className="text-sm font-medium text-foreground">{t("set.autostart")}</p>
+          <p className="mt-0.5 max-w-prose text-xs leading-relaxed text-muted-foreground">
+            {t("set.autostartDesc")}
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-background/60 p-3 font-mono text-[11px] leading-relaxed text-foreground">
+{`sudo cp packaging/embra.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now embra`}
+          </pre>
+        </div>
       </div>
     </section>
   )

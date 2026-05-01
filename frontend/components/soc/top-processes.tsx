@@ -29,11 +29,15 @@ export function TopProcesses({
       <div className="mb-3 flex items-center gap-2">
         <Flame className="size-4 text-primary" aria-hidden />
         <h2 className="text-sm font-semibold text-foreground">{t("top.title")}</h2>
-        <span
-          className="ml-auto cursor-help font-mono text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2"
-          title={t("top.unitTip")}
-        >
+        <span className="group relative ml-auto cursor-help font-mono text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2">
           {t("top.unit")}
+          {/* Anında açılan stilli popup — native title gecikmeli ve sönüktü */}
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-border bg-popover p-2.5 font-sans text-[11px] font-normal leading-relaxed text-popover-foreground no-underline shadow-lg group-hover:block"
+          >
+            {t("top.unitTip")}
+          </span>
         </span>
       </div>
 
