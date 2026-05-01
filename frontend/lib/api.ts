@@ -33,6 +33,22 @@ export type Alert = {
   time?: string // yalnız timeline kaynaklı (sigma) alarmlarda dolu
 }
 
+// Baseline anlık görüntüsü (internal/rules BaselineStatus).
+export type BaselineProcess = {
+  name: string
+  syscalls: string[] | null
+  approved?: string[] // kullanıcı onayıyla eklenenler
+}
+
+export type BaselineStatus = {
+  ready: boolean
+  learning_elapsed_sec: number
+  learning_total_sec: number
+  finalized_at?: string
+  persisted: boolean
+  processes: BaselineProcess[] | null
+}
+
 export type ThreatStatus = "clean" | "suspicious" | "malicious"
 
 export type Connection = {
@@ -254,6 +270,30 @@ export const getHardening = (refresh = false) =>
 
 export const getSystem = () => get<SystemReport>("/api/system")
 
+export const getBaseline = () => get<BaselineStatus>("/api/baseline")
+
+// Kullanıcı onayı: syscall'ları sürecin normal profiline işler. Tespit
+// davranışını değiştirdiği için kill/suspend ile aynı token'ı ister.
+export async function approveBaseline(
+  process: string,
+  syscalls: string[],
+  token: string,
+): Promise<ActionResult> {
+  const res = await fetch(`${API_BASE}/api/baseline/approve`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify({ process, syscalls }),
+  })
+  try {
+    return await res.json()
+  } catch {
+    return { success: false, pid: 0, action: "baseline_approve", message: `HTTP ${res.status}` }
+  }
+}
+
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; limit?: number } = {},
 ) => {
@@ -290,7 +330,9 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
         reason: ev.message ?? "kural eşleşti",
         severity: ev.severity ?? "medium",
         source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "baseline"),
-        syscalls: [],
+        // Baseline/lolbin alarmları tetikleyen syscall'ları fields'ta taşır —
+        // "Baseline'a ekle" onayı bu listeyi gönderir.
+        syscalls: ev.fields?.syscalls ? ev.fields.syscalls.split(",").filter(Boolean) : [],
         time: ev.time,
       },
     })

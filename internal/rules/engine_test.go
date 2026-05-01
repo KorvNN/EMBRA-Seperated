@@ -1,6 +1,9 @@
 package rules
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func testConfig() *Config {
 	return &Config{
@@ -97,6 +100,85 @@ func TestPoisonedBaselineRejected(t *testing.T) {
 	e.Evaluate([]ProcessProfile{{PID: 1, Name: "nginx", Syscalls: syscallSet("read", "execve")}})
 	if _, ok := e.baseline["nginx"]; ok {
 		t.Fatal("zehirli nginx profili baseline'a alınmamalıydı")
+	}
+}
+
+func TestApproveStopsDeviation(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
+	// execve sapması alarm üretir…
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "execve")}}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
+		t.Fatal("onay öncesi sapma alarmı bekleniyordu")
+	}
+	// …kullanıcı onaylayınca aynı sapma sessizleşir.
+	if err := e.Approve("myapp", []string{"execve"}); err != nil {
+		t.Fatalf("approve başarısız: %v", err)
+	}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("onaylı syscall alarm üretmemeliydi: %+v", a)
+	}
+	// Onay snapshot'ta "approved" olarak görünür.
+	for _, p := range e.BaselineSnapshot().Processes {
+		if p.Name == "myapp" {
+			if len(p.Approved) != 1 || p.Approved[0] != "execve" {
+				t.Fatalf("approved kümesi beklenen değil: %+v", p.Approved)
+			}
+			return
+		}
+	}
+	t.Fatal("myapp snapshot'ta bulunamadı")
+}
+
+func TestApproveDoesNotCreateProfile(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+	// Hiç öğrenilmemiş bir süreci onaylamak yeni profil AÇMAMALI —
+	// tek syscall'lık profil diğer tüm syscall'ları sapma yapar.
+	if err := e.Approve("ghost", []string{"read"}); err != nil {
+		t.Fatalf("approve başarısız: %v", err)
+	}
+	if _, ok := e.baseline["ghost"]; ok {
+		t.Fatal("onay, profili olmayan süreç için baseline girdisi açmamalıydı")
+	}
+	alerts := e.Evaluate([]ProcessProfile{{PID: 7, Name: "ghost", Syscalls: syscallSet("read", "write", "openat")}})
+	if a := findAlert(alerts, SourceBaseline, "ghost"); a != nil {
+		t.Fatalf("profilsiz süreç sapma alarmı üretmemeliydi: %+v", a)
+	}
+}
+
+func TestBaselinePersistRoundtrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baseline.json")
+
+	e1 := New(testConfig())
+	if _, err := e1.LoadBaseline(path); err != nil {
+		t.Fatalf("ilk yükleme (dosya yok) hata vermemeliydi: %v", err)
+	}
+	// Finalize → diske yazılır.
+	e1.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
+	if err := e1.Approve("myapp", []string{"execve"}); err != nil {
+		t.Fatalf("approve başarısız: %v", err)
+	}
+
+	// "Restart": yeni motor kayıtlı baseline'ı yükler, öğrenmeyi atlar.
+	cfg := testConfig()
+	cfg.Learning.MinUptimeMinutes = 999 // öğrenme normalde saatler sürecekti
+	e2 := New(cfg)
+	ready, err := e2.LoadBaseline(path)
+	if err != nil {
+		t.Fatalf("kayıtlı baseline yüklenemedi: %v", err)
+	}
+	if !ready || !e2.baselineReady {
+		t.Fatal("kayıtlı baseline ready olarak yüklenmeliydi (öğrenme atlanır)")
+	}
+	// Onaylı execve restart sonrası da alarm üretmez; yeni bir syscall üretir.
+	procs := []ProcessProfile{{PID: 5, Name: "myapp", Syscalls: syscallSet("read", "write", "execve", "ptrace")}}
+	a := findAlert(e2.Evaluate(procs), SourceBaseline, "myapp")
+	if a == nil {
+		t.Fatal("ptrace sapması alarm üretmeliydi")
+	}
+	if len(a.Syscalls) != 1 || a.Syscalls[0] != "ptrace" {
+		t.Fatalf("sapma yalnız ptrace olmalıydı (execve onaylı): %+v", a.Syscalls)
 	}
 }
 

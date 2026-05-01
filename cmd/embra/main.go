@@ -160,6 +160,14 @@ func main() {
 	}
 	engine := rules.New(cfg)
 	engine.SetPublisher(b.Publish)
+	// Baseline kalıcılığı: öğrenilen profil + kullanıcı onayları diske
+	// yazılır; restart 30 dakikalık öğrenmeyi sıfırlamaz.
+	blPath := filepath.Join(base, "baseline.json")
+	if ready, err := engine.LoadBaseline(blPath); err != nil {
+		clog.Warn("Rules", "baseline dosyası okunamadı (%s): %v — öğrenme sıfırdan başlıyor", blPath, err)
+	} else if ready {
+		clog.OK("Rules", "kalıcı baseline yüklendi (%s) — öğrenme atlandı", blPath)
+	}
 	engine.Start(10*time.Second, func() []rules.ProcessProfile {
 		nodes := collector.FlatList(objs)
 		profiles := make([]rules.ProcessProfile, 0, len(nodes))
@@ -227,6 +235,7 @@ func main() {
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))
+	r.Get("/api/baseline", api.BaselineHandler(engine))
 	r.Get("/api/events", api.EventsHandler(st))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
 	r.Get("/api/system", api.SystemHandler())
@@ -236,6 +245,8 @@ func main() {
 		pr.Use(api.RequireToken(token))
 		pr.Post("/api/kill", api.KillHandler())
 		pr.Post("/api/suspend", api.SuspendHandler())
+		// Baseline onayı tespit davranışını değiştirir — aynı korumada.
+		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
 	})
 
 	// Frontend statik dosyalarını (Next.js export çıktısı) kökte (/) yayınla.

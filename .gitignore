@@ -6,6 +6,9 @@ bin/
 *.db-wal
 *.db-shm
 
+# Öğrenilmiş baseline profili (çalışma anı verisi, makineye özel)
+baseline.json
+
 # TypeScript incremental build bilgisi
 *.tsbuildinfo
 

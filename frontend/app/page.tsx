@@ -15,8 +15,10 @@ import { ProcessDetailModal } from "@/components/soc/process-detail-modal"
 import { EventsFeed } from "@/components/soc/events-feed"
 import { SystemMonitor } from "@/components/soc/system-monitor"
 import { SettingsPanel } from "@/components/soc/settings-panel"
+import { BaselinePanel } from "@/components/soc/baseline-panel"
 import { PrefsProvider, useI18n } from "@/lib/i18n"
 import {
+  approveBaseline,
   flattenTree,
   getAlerts,
   getConnections,
@@ -154,6 +156,23 @@ function Console() {
     [token, refresh, t],
   )
 
+  // Baseline onayı: alarmın syscall'ları sürecin normal profiline işlenir.
+  // Token doğrulaması kill/suspend ile aynı; sonuç mesajı paneline döner.
+  const approve = useCallback(
+    async (a: Alert): Promise<{ ok: boolean; text: string }> => {
+      const tk = token.trim()
+      if (!tk) return { ok: false, text: t("page.noToken") }
+      if (!validToken(tk)) return { ok: false, text: t("page.badToken") }
+      try {
+        const r = await approveBaseline(a.process, a.syscalls, tk)
+        return { ok: r.success, text: r.message || t("page.noHttp") }
+      } catch (e) {
+        return { ok: false, text: `${t("page.reqFail")} ${e}` }
+      }
+    },
+    [token, t],
+  )
+
   const select = useCallback((pid: number) => {
     setSelectedPid(pid)
     setActionMsg(null)
@@ -209,9 +228,11 @@ function Console() {
                 nodes={pidMap}
                 onSelect={select}
                 onAction={act}
+                onApprove={approve}
                 search={search}
               />
             )}
+            {nav === "baseline" && <BaselinePanel />}
             {nav === "tree" && (
               <ProcessTree
                 roots={tree}

@@ -32,6 +32,10 @@ type Engine struct {
 	baselineReady bool
 	latest        []Alert             // en son değerlendirmenin sonucu (HTTP handler bunu okur)
 	prevKeys      map[string]struct{} // önceki turda görülen alarm anahtarları (tekrarları basmamak için)
+
+	approved    map[string]map[string]struct{} // kullanıcı onayıyla profile eklenen syscall'lar (UI'da ayrı gösterilir)
+	persistPath string                         // baseline.json yolu ("" = disk kalıcılığı kapalı)
+	finalizedAt time.Time                      // baseline'ın donduğu an (sıfır değer = henüz öğreniyor)
 }
 
 // New, verilen config ile bir Engine oluşturur. cfg nil ise yalnızca
@@ -46,6 +50,7 @@ func New(cfg *Config) *Engine {
 		candidate: make(map[string]map[string]struct{}),
 		baseline:  make(map[string]map[string]struct{}),
 		prevKeys:  make(map[string]struct{}),
+		approved:  make(map[string]map[string]struct{}),
 	}
 }
 
@@ -241,7 +246,17 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 		}
 		e.baseline[name] = set
 	}
+	// Öğrenme sırasında kullanıcı onayı verildiyse profillere işle.
+	for name, ap := range e.approved {
+		if set, ok := e.baseline[name]; ok {
+			for s := range ap {
+				set[s] = struct{}{}
+			}
+		}
+	}
 	e.baselineReady = true
+	e.finalizedAt = time.Now()
+	e.saveLocked() // restart öğrenmeyi sıfırlamasın
 	return e.detectDeviationsLocked(procs)
 }
 

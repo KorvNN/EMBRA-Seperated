@@ -1,7 +1,7 @@
 # EMBRA — İş Panosu
 
 > Kısa durum panosu. Faz detayları ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-> Son güncelleme: 2026-07-07.
+> Son güncelleme: 2026-07-08.
 
 ---
 
@@ -43,6 +43,16 @@
   duraklat/filtre, pastel severity paleti (tek kaynak), TR/EN dil altyapısı
   (`lib/i18n.tsx`), Ayarlar sayfası (dil, yenileme, baseline gizle, önem
   eşiği), İ-büyük-harf düzeltmesi, marka favicon
+
+- **Baseline yönetimi** — görünürlük + onay + kalıcılık:
+  - [x] `Engine.BaselineSnapshot()` (öğrenme durumu/kalan süre + profiller)
+        ve `Engine.Approve()` (onaylı syscall profile işlenir, alarm kesilir)
+  - [x] Disk kalıcılığı (`baseline.json`): restart 30 dk öğrenmeyi sıfırlamaz,
+        onaylar kalıcı
+  - [x] `GET /api/baseline` + `POST /api/baseline/approve` (token korumalı)
+  - [x] UI: Baseline sekmesi (öğrenme ilerleme barı, profil listesi + syscall
+        çipleri, onaylılar yeşil) + Anomaliler'de "Baseline'a ekle" butonu
+  - [ ] canlı doğrulama (sudo restart sonrası)
 
 ## ⬜ Sıradaki (öncelikli)
 

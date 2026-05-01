@@ -20,6 +20,7 @@ const dict = {
   /* --- Navigasyon / sayfa başlıkları --- */
   "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
   "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
+  "nav.baseline": { tr: "Baseline", en: "Baseline" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
   "nav.hardening": { tr: "Sıkılaştırma", en: "Hardening" },
@@ -61,6 +62,44 @@ const dict = {
   "alerts.empty": { tr: "Anomali tespit edilmedi.", en: "No anomalies detected." },
   "alerts.emptySearch": { tr: "Aramayla eşleşen anomali yok.", en: "No anomalies match the search." },
   "alerts.sortHint": { tr: "Sırala (azalan → artan → varsayılan)", en: "Sort (desc → asc → default)" },
+  "alerts.approve": { tr: "Baseline'a ekle", en: "Add to baseline" },
+  "alerts.approveTitle": {
+    tr: "Bu syscall'ları sürecin normal profiline ekle — aynı sapma bir daha alarm üretmez (token gerekir)",
+    en: "Add these syscalls to the process's normal profile — the same deviation will no longer alert (requires token)",
+  },
+  "alerts.approved": { tr: "✓ Profile eklendi", en: "✓ Added to profile" },
+
+  /* --- Baseline paneli --- */
+  "base.title": { tr: "Baseline Profilleri", en: "Baseline Profiles" },
+  "base.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
+  "base.ready": { tr: "HAZIR", en: "READY" },
+  "base.learningDesc": {
+    tr: "EMBRA ilk {min} dakika boyunca her sürecin kullandığı syscall'ları toplar ve 'normal' profilini çıkarır. Süre dolunca profiller dondurulur, diske yazılır (baseline.json) ve sapma tespiti başlar. Bu aşamada baseline alarmı üretilmez.",
+    en: "For the first {min} minutes EMBRA collects each process's syscalls to build its 'normal' profile. When the window closes, profiles are frozen, written to disk (baseline.json) and deviation detection starts. No baseline alerts are produced during this phase.",
+  },
+  "base.readyDesc": {
+    tr: "Profiller donduruldu. Öğrenilmiş bir süreç profil dışında YENİ bir syscall yaparsa orta önemli 'Baseline dışı syscall' alarmı üretilir; öğrenme sırasında hiç görülmeyen süreçler alarm üretmez. Meşru bir alarm için Anomaliler'deki 'Baseline'a ekle' ile syscall'ı profile işleyin — kalıcıdır, restart'ta korunur.",
+    en: "Profiles are frozen. If a learned process performs a NEW syscall outside its profile, a medium 'Baseline deviation' alert is raised; processes never seen during learning don't alert. For a legitimate alert, use 'Add to baseline' in Anomalies to record the syscall — it persists across restarts.",
+  },
+  "base.remaining": { tr: "{min} dk kaldı", en: "{min} min left" },
+  "base.procs": { tr: "süreç profili", en: "process profiles" },
+  "base.search": { tr: "Süreç ara…", en: "Search processes…" },
+  "base.syscallCount": { tr: "syscall", en: "syscalls" },
+  "base.approvedTag": { tr: "onaylı", en: "approved" },
+  "base.empty": {
+    tr: "Henüz profil yok — öğrenme yeni başlamış olabilir.",
+    en: "No profiles yet — learning may have just started.",
+  },
+  "base.noMatch": { tr: "Aramayla eşleşen profil yok.", en: "No matching profiles." },
+  "base.err": {
+    tr: "Baseline durumu alınamadı — backend erişilebilir mi?",
+    en: "Could not fetch baseline status — is the backend reachable?",
+  },
+  "base.rowTitle": { tr: "Syscall listesini aç/kapat", en: "Toggle syscall list" },
+  "base.persisted": {
+    tr: "diske kayıtlı — restart öğrenmeyi sıfırlamaz",
+    en: "persisted to disk — restarts don't reset learning",
+  },
 
   /* --- Kernel event akışı --- */
   "feed.title": { tr: "Kernel Event Akışı", en: "Kernel Event Feed" },

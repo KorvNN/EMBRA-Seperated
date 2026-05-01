@@ -4,10 +4,17 @@ import { Settings } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n, type TKey } from "@/lib/i18n"
 
-export type NavId = "dashboard" | "alerts" | "tree" | "network" | "hardening" | "settings"
+export type NavId =
+  | "dashboard"
+  | "alerts"
+  | "baseline"
+  | "tree"
+  | "network"
+  | "hardening"
+  | "settings"
 
 // Ayarlar en altta ayrı durur; diğerleri operasyon görünümleridir.
-const mainNav: NavId[] = ["dashboard", "alerts", "tree", "network", "hardening"]
+const mainNav: NavId[] = ["dashboard", "alerts", "baseline", "tree", "network", "hardening"]
 
 export function Sidebar({
   active,

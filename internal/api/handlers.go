@@ -49,6 +49,46 @@ func AlertsHandler(eng *rules.Engine) http.HandlerFunc {
 	}
 }
 
+// BaselineHandler, dinamik baseline'ın anlık görüntüsünü sunar: öğrenme
+// durumu (kalan süre), öğrenilen process→syscall profilleri ve onaylar.
+func BaselineHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(eng.BaselineSnapshot())
+	}
+}
+
+type baselineApproveRequest struct {
+	Process  string   `json:"process"`
+	Syscalls []string `json:"syscalls"`
+}
+
+// BaselineApproveHandler, kullanıcının "bu benim normalim" dediği
+// syscall'ları sürecin baseline profiline işler (POST, token korumalı —
+// tespit davranışını değiştirdiği için kill/suspend ile aynı seviyede
+// korunur).
+func BaselineApproveHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req baselineApproveRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_approve", Message: "geçersiz istek: gövde {\"process\":\"ad\",\"syscalls\":[...]} olmalı",
+			})
+			return
+		}
+		if err := eng.Approve(req.Process, req.Syscalls); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_approve", Message: err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "baseline_approve",
+			Message: fmt.Sprintf("'%s' profiline %d syscall eklendi", req.Process, len(req.Syscalls)),
+		})
+	}
+}
+
 // HardeningHandler, hardening scanner'ın en son raporunu sunar.
 // ?refresh=1 ile taramayı senkron olarak yeniden tetikler (yavaş olabilir).
 func HardeningHandler(sc *hardening.Scanner) http.HandlerFunc {
