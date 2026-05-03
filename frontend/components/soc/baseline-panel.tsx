@@ -1,14 +1,21 @@
 "use client"
 
-// Baseline görünürlük paneli: motor öğreniyor mu / hazır mı, ne kadar
-// kaldı, hangi süreç için hangi syscall'lar "normal" öğrenildi ve
-// kullanıcı onayıyla neler eklendi — hepsi tek yerde. Kullanıcı
-// "baseline çalışıyor mu?" sorusunu artık alarm yiyerek öğrenmez.
+// Davranış profilleri paneli: motor öğreniyor mu / hazır mı / kapalı mı,
+// ne kadar kaldı, hangi süreç için hangi syscall'lar "normal" öğrenildi ve
+// kullanıcı onayıyla neler eklendi — hepsi tek yerde. Profiller
+// baseline.json olarak dışa aktarılıp (yedek/taşıma) geri yüklenebilir;
+// içe aktarma tespit davranışını değiştirdiği için token ister.
 
-import { useEffect, useMemo, useState } from "react"
-import { Fingerprint, Search, ChevronRight, BadgeCheck } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fingerprint, Search, ChevronRight, BadgeCheck, Download, Upload } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { getBaseline, type BaselineStatus } from "@/lib/api"
+import {
+  baselineExportUrl,
+  getBaseline,
+  importBaseline,
+  validToken,
+  type BaselineStatus,
+} from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
 
 function fmtClock(sec: number) {
@@ -17,31 +24,32 @@ function fmtClock(sec: number) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
 }
 
-export function BaselinePanel() {
+export function BaselinePanel({ token }: { token: string }) {
   const { t, prefs } = useI18n()
   const [status, setStatus] = useState<BaselineStatus | null>(null)
   const [failed, setFailed] = useState(false)
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState<Set<string>>(new Set())
+  const [importMode, setImportMode] = useState<"replace" | "add">("replace")
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    let stop = false
-    const load = () =>
+  const load = useCallback(
+    () =>
       getBaseline()
         .then((s) => {
-          if (!stop) {
-            setStatus(s)
-            setFailed(false)
-          }
+          setStatus(s)
+          setFailed(false)
         })
-        .catch(() => !stop && setFailed(true))
+        .catch(() => setFailed(true)),
+    [],
+  )
+
+  useEffect(() => {
     load()
     const timer = setInterval(load, prefs.pollMs)
-    return () => {
-      stop = true
-      clearInterval(timer)
-    }
-  }, [prefs.pollMs])
+    return () => clearInterval(timer)
+  }, [load, prefs.pollMs])
 
   const procs = useMemo(() => {
     const all = status?.processes ?? []
@@ -57,10 +65,25 @@ export function BaselinePanel() {
       return next
     })
 
+  const onImportFile = async (file: File) => {
+    const tk = token.trim()
+    if (!tk) return setMsg({ ok: false, text: t("page.noToken") })
+    if (!validToken(tk)) return setMsg({ ok: false, text: t("page.badToken") })
+    try {
+      const text = await file.text()
+      const r = await importBaseline(text, importMode, tk)
+      setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+      if (r.success) load()
+    } catch (e) {
+      setMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+    }
+  }
+
   const total = status?.learning_total_sec ?? 0
   const elapsed = status?.learning_elapsed_sec ?? 0
   const pct = total > 0 ? Math.min(100, Math.round((elapsed / total) * 100)) : 0
   const remainingMin = Math.max(0, Math.ceil((total - elapsed) / 60))
+  const disabled = status ? !status.enabled : false
 
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-card p-4">
@@ -71,27 +94,93 @@ export function BaselinePanel() {
           <span
             className="rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide"
             style={
-              status.ready
-                ? { backgroundColor: "#dcfce7", color: "#15803d" }
-                : { backgroundColor: "#fef3c7", color: "#b45309" }
+              disabled
+                ? { backgroundColor: "#fee2e2", color: "#b91c1c" }
+                : status.ready
+                  ? { backgroundColor: "#dcfce7", color: "#15803d" }
+                  : { backgroundColor: "#fef3c7", color: "#b45309" }
             }
           >
-            {status.ready ? t("base.ready") : t("base.learning")}
+            {disabled ? t("base.disabled") : status.ready ? t("base.ready") : t("base.learning")}
           </span>
         )}
-        {status?.persisted && (
-          <span className="hidden text-[10px] text-muted-foreground sm:inline">
+        {status?.persisted && !disabled && (
+          <span className="hidden text-[10px] text-muted-foreground xl:inline">
             · {t("base.persisted")}
           </span>
         )}
-        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+
+        {/* Dışa / içe aktarma: profil taşınabilir bir varlıktır. */}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <a
+            href={baselineExportUrl()}
+            download="baseline.json"
+            title={t("base.exportTitle")}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Download className="size-3" aria-hidden />
+            {t("base.export")}
+          </a>
+          <div className="flex items-center overflow-hidden rounded-md border border-border text-[10px]">
+            {(["replace", "add"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setImportMode(m)}
+                title={m === "replace" ? t("base.importReplaceDesc") : t("base.importAddDesc")}
+                className={cn(
+                  "px-2 py-1 font-medium transition-colors",
+                  importMode === m
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:bg-muted/40",
+                )}
+              >
+                {m === "replace" ? t("base.importReplace") : t("base.importAdd")}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            title={t("base.importTitle")}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Upload className="size-3" aria-hidden />
+            {t("base.import")}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) onImportFile(f)
+              e.target.value = "" // aynı dosya tekrar seçilebilsin
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="mb-1 flex items-center gap-2">
+        <span className="font-mono text-[11px] text-muted-foreground">
           {procs.length} {t("base.procs")}
         </span>
+        {msg && (
+          <span className={cn("text-[11px]", msg.ok ? "text-[#15803d]" : "text-destructive")}>
+            {msg.text}
+          </span>
+        )}
       </div>
 
       {failed && <p className="mb-2 text-xs text-destructive">{t("base.err")}</p>}
 
-      {status && !status.ready && (
+      {disabled && (
+        <p className="mb-3 max-w-prose rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-[11px] leading-relaxed text-foreground/90">
+          {t("base.disabledDesc")}
+        </p>
+      )}
+      {status && !status.ready && !disabled && (
         <div className="mb-3 rounded-lg border border-border bg-background/60 p-3">
           <div className="mb-1.5 flex items-center justify-between font-mono text-[11px] text-muted-foreground">
             <span>
@@ -110,7 +199,7 @@ export function BaselinePanel() {
           </p>
         </div>
       )}
-      {status?.ready && (
+      {status?.ready && !disabled && (
         <p className="mb-3 max-w-prose text-[11px] leading-relaxed text-muted-foreground">
           {t("base.readyDesc")}
         </p>

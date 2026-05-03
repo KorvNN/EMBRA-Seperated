@@ -41,6 +41,7 @@ export type BaselineProcess = {
 }
 
 export type BaselineStatus = {
+  enabled: boolean
   ready: boolean
   learning_elapsed_sec: number
   learning_total_sec: number
@@ -272,27 +273,39 @@ export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getBaseline = () => get<BaselineStatus>("/api/baseline")
 
-// Kullanıcı onayı: syscall'ları sürecin normal profiline işler. Tespit
-// davranışını değiştirdiği için kill/suspend ile aynı token'ı ister.
-export async function approveBaseline(
-  process: string,
-  syscalls: string[],
-  token: string,
-): Promise<ActionResult> {
-  const res = await fetch(`${API_BASE}/api/baseline/approve`, {
+// Davranış profili yönetim uçları tespit davranışını değiştirdiği için
+// kill/suspend ile aynı token'ı ister.
+async function postBaseline(path: string, body: string, token: string): Promise<ActionResult> {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + token,
     },
-    body: JSON.stringify({ process, syscalls }),
+    body,
   })
   try {
     return await res.json()
   } catch {
-    return { success: false, pid: 0, action: "baseline_approve", message: `HTTP ${res.status}` }
+    return { success: false, pid: 0, action: path, message: `HTTP ${res.status}` }
   }
 }
+
+// Kullanıcı onayı: syscall'ları sürecin normal profiline işler.
+export const approveBaseline = (process: string, syscalls: string[], token: string) =>
+  postBaseline("/api/baseline/approve", JSON.stringify({ process, syscalls }), token)
+
+// Dışa aktarılmış baseline.json içeriğini yükler.
+// mode "replace": mevcut profiller değiştirilir; "add": yalnız olmayanlar eklenir.
+export const importBaseline = (fileText: string, mode: "replace" | "add", token: string) =>
+  postBaseline(`/api/baseline/import?mode=${mode}`, fileText, token)
+
+// Davranış profili motorunu açar/kapar (öğrenme + sapma tespiti).
+export const setBaselineEnabled = (enabled: boolean, token: string) =>
+  postBaseline("/api/baseline/enable", JSON.stringify({ enabled }), token)
+
+// Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
+export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; limit?: number } = {},

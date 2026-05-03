@@ -1,12 +1,15 @@
 "use client"
 
-// Ayarlar: arayüz tercihleri (dil, yenileme aralığı, anomali filtreleri).
-// Tümü client-side (localStorage) — backend'e hiçbir şey yazmaz.
+// Ayarlar: arayüz tercihleri (dil, yenileme aralığı, anomali filtreleri,
+// açılış görünümü…) client-side (localStorage) tutulur. "Sunucu ayarları"
+// bölümü tek istisnadır: davranış profili motoru aç/kapat backend'e gider
+// ve tespit davranışını değiştirdiği için aksiyon token'ı ister.
 
-import { Settings, RotateCcw } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
+import { Settings, RotateCcw, ServerCog } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { useI18n, type Lang, type TKey } from "@/lib/i18n"
-import type { Severity } from "@/lib/api"
+import { useI18n, type Lang, type NavPref, type TKey } from "@/lib/i18n"
+import { getBaseline, setBaselineEnabled, validToken, type Severity } from "@/lib/api"
 
 function Row({
   label,
@@ -59,6 +62,8 @@ const langs: { id: Lang; label: string }[] = [
 ]
 
 const polls = [2000, 5000, 10000]
+const feedLimits = [120, 250, 500]
+const navOptions: NavPref[] = ["dashboard", "alerts", "baseline", "tree", "network", "hardening"]
 
 const sevOptions: { id: Severity; key: TKey }[] = [
   { id: "low", key: "set.minSevAll" },
@@ -66,8 +71,44 @@ const sevOptions: { id: Severity; key: TKey }[] = [
   { id: "high", key: "set.minSevHigh" },
 ]
 
-export function SettingsPanel() {
+export function SettingsPanel({ token }: { token: string }) {
   const { t, prefs, setPref, resetPrefs } = useI18n()
+  // Sunucu tarafı durum: davranış profili motoru açık mı.
+  const [engineOn, setEngineOn] = useState<boolean | null>(null)
+  const [engineMsg, setEngineMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    getBaseline()
+      .then((s) => setEngineOn(s.enabled))
+      .catch(() => setEngineOn(null))
+  }, [])
+
+  const toggleEngine = useCallback(
+    async (on: boolean) => {
+      const tk = token.trim()
+      if (!tk) return setEngineMsg({ ok: false, text: t("page.noToken") })
+      if (!validToken(tk)) return setEngineMsg({ ok: false, text: t("page.badToken") })
+      try {
+        const r = await setBaselineEnabled(on, tk)
+        setEngineMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+        if (r.success) setEngineOn(on)
+      } catch (e) {
+        setEngineMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+      }
+    },
+    [token, t],
+  )
+
+  const onOff = (value: boolean, set: (v: boolean) => void) => (
+    <>
+      <Chip active={value} onClick={() => set(true)}>
+        {t("set.on")}
+      </Chip>
+      <Chip active={!value} onClick={() => set(false)}>
+        {t("set.off")}
+      </Chip>
+    </>
+  )
 
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-card p-4">
@@ -94,6 +135,14 @@ export function SettingsPanel() {
           ))}
         </Row>
 
+        <Row label={t("set.defaultNav")} desc={t("set.defaultNavDesc")}>
+          {navOptions.map((n) => (
+            <Chip key={n} active={prefs.defaultNav === n} onClick={() => setPref("defaultNav", n)}>
+              {t(`nav.${n}` as TKey)}
+            </Chip>
+          ))}
+        </Row>
+
         <Row label={t("set.poll")} desc={t("set.pollDesc")}>
           {polls.map((ms) => (
             <Chip key={ms} active={prefs.pollMs === ms} onClick={() => setPref("pollMs", ms)}>
@@ -102,13 +151,16 @@ export function SettingsPanel() {
           ))}
         </Row>
 
+        <Row label={t("set.feedLimit")} desc={t("set.feedLimitDesc")}>
+          {feedLimits.map((n) => (
+            <Chip key={n} active={prefs.feedLimit === n} onClick={() => setPref("feedLimit", n)}>
+              {n}
+            </Chip>
+          ))}
+        </Row>
+
         <Row label={t("set.baseline")} desc={t("set.baselineDesc")}>
-          <Chip active={prefs.showBaseline} onClick={() => setPref("showBaseline", true)}>
-            {t("set.on")}
-          </Chip>
-          <Chip active={!prefs.showBaseline} onClick={() => setPref("showBaseline", false)}>
-            {t("set.off")}
-          </Chip>
+          {onOff(prefs.showBaseline, (v) => setPref("showBaseline", v))}
         </Row>
 
         <Row label={t("set.minSev")} desc={t("set.minSevDesc")}>
@@ -118,6 +170,33 @@ export function SettingsPanel() {
             </Chip>
           ))}
         </Row>
+
+        <Row label={t("set.confirmKill")} desc={t("set.confirmKillDesc")}>
+          {onOff(prefs.confirmKill, (v) => setPref("confirmKill", v))}
+        </Row>
+
+        <Row label={t("set.titleAlert")} desc={t("set.titleAlertDesc")}>
+          {onOff(prefs.titleAlert, (v) => setPref("titleAlert", v))}
+        </Row>
+
+        {/* --- Sunucu ayarları: backend'e yazar, token ister --- */}
+        <div className="mt-4 flex items-center gap-2 border-t border-border pt-4">
+          <ServerCog className="size-4 text-primary" aria-hidden />
+          <h3 className="text-sm font-semibold text-foreground">{t("set.backendSection")}</h3>
+        </div>
+
+        <Row label={t("set.baselineEngine")} desc={t("set.baselineEngineDesc")}>
+          {engineOn === null ? (
+            <span className="text-xs text-muted-foreground">{t("common.loading")}</span>
+          ) : (
+            onOff(engineOn, toggleEngine)
+          )}
+        </Row>
+        {engineMsg && (
+          <p className={cn("pb-2 text-[11px]", engineMsg.ok ? "text-[#15803d]" : "text-destructive")}>
+            {engineMsg.text}
+          </p>
+        )}
 
         {/* Bilgi bölümü: sistem servisi tarayıcıdan yönetilemez (arayüz
             sisteme yazmaz) — hazır unit dosyası + kurulum komutları. */}

@@ -46,8 +46,17 @@ export default function Page() {
 }
 
 function Console() {
-  const { t, prefs } = useI18n()
+  const { t, prefs, hydrated } = useI18n()
   const [nav, setNav] = useState<NavId>("dashboard")
+  // Açılış görünümü tercihi: localStorage okunduktan sonra BİR KEZ
+  // uygulanır — sonrasında ayarı değiştirmek görünümü zıplatmaz.
+  const [navApplied, setNavApplied] = useState(false)
+  useEffect(() => {
+    if (hydrated && !navApplied) {
+      setNav(prefs.defaultNav)
+      setNavApplied(true)
+    }
+  }, [hydrated, navApplied, prefs.defaultNav])
   const [tree, setTree] = useState<ProcessNode[]>([])
   const [rawAlerts, setRawAlerts] = useState<Alert[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
@@ -144,7 +153,8 @@ function Console() {
         setActionMsg({ ok: false, text: t("page.badToken") })
         return
       }
-      if (action === "kill" && !window.confirm(t("page.confirmKill", { pid }))) return
+      if (action === "kill" && prefs.confirmKill && !window.confirm(t("page.confirmKill", { pid })))
+        return
       try {
         const r = await postAction(action, pid, tk)
         setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
@@ -153,8 +163,15 @@ function Console() {
         setActionMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
       }
     },
-    [token, refresh, t],
+    [token, refresh, t, prefs.confirmKill],
   )
+
+  // Kritik alarm varken sekme başlığına ⚠ — başka sekmedeyken de görünür.
+  useEffect(() => {
+    const hasCritical =
+      prefs.titleAlert && alerts.some((a) => normalizeSeverity(a.severity) === "critical")
+    document.title = hasCritical ? "⚠ EMBRA." : "EMBRA."
+  }, [alerts, prefs.titleAlert])
 
   // Baseline onayı: alarmın syscall'ları sürecin normal profiline işlenir.
   // Token doğrulaması kill/suspend ile aynı; sonuç mesajı paneline döner.
@@ -232,7 +249,7 @@ function Console() {
                 search={search}
               />
             )}
-            {nav === "baseline" && <BaselinePanel />}
+            {nav === "baseline" && <BaselinePanel token={token} />}
             {nav === "tree" && (
               <ProcessTree
                 roots={tree}
@@ -254,7 +271,7 @@ function Console() {
             {nav === "hardening" && (
               <HardeningPanel report={hardening} scanning={scanning} onRescan={rescan} />
             )}
-            {nav === "settings" && <SettingsPanel />}
+            {nav === "settings" && <SettingsPanel token={token} />}
           </div>
 
           {/* Sağ inceleme paneli */}

@@ -217,7 +217,11 @@ export function AlertsPanel({
                             a.source === "sigma" ? "var(--event-priv)" : "var(--muted-foreground)",
                         }}
                       >
-                        [{a.source.toUpperCase()}]
+                        {/* Kaynak etiketi sözlükten (baseline → PROFİL vb.);
+                            bilinmeyen kaynak olduğu gibi büyütülür. */}
+                        [{["sigma", "lolbin", "profile", "baseline"].includes(a.source)
+                          ? t(`src.${a.source}` as Parameters<typeof t>[0])
+                          : a.source.toUpperCase()}]
                       </span>
                       {/* Baseline sapmaları için onay: syscall'lar sürecin
                           normal profiline işlenir, aynı sapma sessizleşir.

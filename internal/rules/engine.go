@@ -36,6 +36,7 @@ type Engine struct {
 	approved    map[string]map[string]struct{} // kullanıcı onayıyla profile eklenen syscall'lar (UI'da ayrı gösterilir)
 	persistPath string                         // baseline.json yolu ("" = disk kalıcılığı kapalı)
 	finalizedAt time.Time                      // baseline'ın donduğu an (sıfır değer = henüz öğreniyor)
+	disabled    bool                           // davranış profili motoru kapalı (öğrenme + sapma tespiti durur)
 }
 
 // New, verilen config ile bir Engine oluşturur. cfg nil ise yalnızca
@@ -213,6 +214,9 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	if e.disabled {
+		return nil // motor kapalı: ne öğrenme ne sapma tespiti
+	}
 	if e.baselineReady {
 		return e.detectDeviationsLocked(procs)
 	}
@@ -306,7 +310,7 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 			PID:      p.PID,
 			Process:  p.Name,
 			User:     p.User,
-			Reason:   fmt.Sprintf("Baseline dışı syscall: %s", strings.Join(dev, ", ")),
+			Reason:   fmt.Sprintf("Davranış profili dışı syscall: %s", strings.Join(dev, ", ")),
 			Severity: "medium",
 			Source:   SourceBaseline,
 			Syscalls: dev,

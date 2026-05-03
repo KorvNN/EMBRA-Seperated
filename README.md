@@ -93,8 +93,9 @@ sudo systemctl enable --now embra    # log: journalctl -u embra -f
 ## HTTP API
 
 `GET /api/tree` · `/api/connections` · `/api/alerts` · `/api/baseline` ·
-`/api/events` · `/api/hardening` · `/api/system`  —  `POST /api/kill` ·
-`/api/suspend` · `/api/baseline/approve` (token korumalı).
+`/api/baseline/export` · `/api/events` · `/api/hardening` · `/api/system`
+—  `POST /api/kill` · `/api/suspend` · `/api/baseline/approve` ·
+`/api/baseline/import` · `/api/baseline/enable` (token korumalı).
 
 ## Test
 

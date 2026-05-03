@@ -44,14 +44,19 @@
   (`lib/i18n.tsx`), Ayarlar sayfası (dil, yenileme, baseline gizle, önem
   eşiği), İ-büyük-harf düzeltmesi, marka favicon
 
-- **Baseline yönetimi** — görünürlük + onay + kalıcılık:
+- **Davranış profilleri (baseline) yönetimi** — görünürlük + onay + kalıcılık:
   - [x] `Engine.BaselineSnapshot()` (öğrenme durumu/kalan süre + profiller)
         ve `Engine.Approve()` (onaylı syscall profile işlenir, alarm kesilir)
   - [x] Disk kalıcılığı (`baseline.json`): restart 30 dk öğrenmeyi sıfırlamaz,
-        onaylar kalıcı
-  - [x] `GET /api/baseline` + `POST /api/baseline/approve` (token korumalı)
-  - [x] UI: Baseline sekmesi (öğrenme ilerleme barı, profil listesi + syscall
-        çipleri, onaylılar yeşil) + Anomaliler'de "Baseline'a ekle" butonu
+        onaylar kalıcı; dışa/içe aktarma (replace / yalnız-yeni modları)
+  - [x] Motor aç/kapat (`/api/baseline/enable`, durumu diske yazılır)
+  - [x] API: GET `/api/baseline` + `/export` — POST `/approve` + `/import` +
+        `/enable` (token korumalı: tespit davranışını değiştirir)
+  - [x] UI: "Davranış Profilleri" sekmesi (öğrenme ilerleme barı, profil
+        listesi + syscall çipleri, onaylılar yeşil, dışa/içe aktar) +
+        Anomaliler'de "Profile ekle" butonu; TR terim "davranış profili"
+  - [x] Ayarlar genişledi: açılış görünümü, feed satır limiti, SONLANDIR
+        onayı, sekme başlığında ⚠, sunucu bölümü (motor aç/kapat)
   - [ ] canlı doğrulama (sudo restart sonrası)
 
 ## ⬜ Sıradaki (öncelikli)

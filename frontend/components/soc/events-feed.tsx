@@ -12,8 +12,6 @@ import { getEvents, type EmbraEvent } from "@/lib/api"
 import { eventColor, eventLine, fmtTime, metaFor } from "@/lib/events"
 import { useI18n, type TKey } from "@/lib/i18n"
 
-const LIMIT = 120
-
 // Satır metninin rengi: severity öne çıksın, info nötr kalsın.
 function messageColor(ev: EmbraEvent): string | undefined {
   const sev = (ev.severity ?? "").toLowerCase()
@@ -39,35 +37,37 @@ function isImportant(ev: EmbraEvent): boolean {
 }
 
 export function EventsFeed({ onInspect }: { onInspect: (pid: number) => void }) {
-  const { t } = useI18n()
+  const { t, prefs } = useI18n()
   const [events, setEvents] = useState<EmbraEvent[] | null>(null)
   const [paused, setPaused] = useState(false)
   const [filter, setFilter] = useState<FeedFilter>("all")
+  // Satır limiti + yenileme aralığı Ayarlar'dan gelir.
+  const limit = prefs.feedLimit
 
   useEffect(() => {
     if (paused) return // duraklatıldı: son liste ekranda donuk kalır
     let alive = true
     const load = () => {
       // "Alarm" backend'de filtrelenir (eski alarmlar da gelir); "Önemli"
-      // geniş çekip client'ta elenir ki gürültü LIMIT'i doldurmasın.
+      // geniş çekip client'ta elenir ki gürültü limiti doldurmasın.
       const params =
         filter === "alerts"
-          ? { type: "alert", limit: LIMIT }
-          : { limit: filter === "important" ? 500 : LIMIT }
+          ? { type: "alert", limit }
+          : { limit: filter === "important" ? Math.max(500, limit) : limit }
       getEvents(params)
         .then((e) => {
           if (!alive) return
-          setEvents(filter === "important" ? e.filter(isImportant).slice(0, LIMIT) : e)
+          setEvents(filter === "important" ? e.filter(isImportant).slice(0, limit) : e)
         })
         .catch(() => alive && setEvents([]))
     }
     load()
-    const t = setInterval(load, 5000)
+    const t = setInterval(load, prefs.pollMs)
     return () => {
       alive = false
       clearInterval(t)
     }
-  }, [paused, filter])
+  }, [paused, filter, limit, prefs.pollMs])
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-2xl border border-border bg-card p-4">

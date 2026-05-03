@@ -29,6 +29,7 @@ type BaselineProcess struct {
 
 // BaselineStatus, /api/baseline yanıtı: öğrenme durumu + profiller.
 type BaselineStatus struct {
+	Enabled            bool              `json:"enabled"`
 	Ready              bool              `json:"ready"`
 	LearningElapsedSec int               `json:"learning_elapsed_sec"`
 	LearningTotalSec   int               `json:"learning_total_sec"`
@@ -64,6 +65,7 @@ func (e *Engine) BaselineSnapshot() BaselineStatus {
 		elapsed = total
 	}
 	st := BaselineStatus{
+		Enabled:            !e.disabled,
 		Ready:              e.baselineReady,
 		LearningElapsedSec: elapsed,
 		LearningTotalSec:   total,
@@ -118,15 +120,94 @@ func (e *Engine) Approve(process string, syscalls []string) error {
 	return e.saveLocked()
 }
 
+// SetBaselineEnabled, davranış profili motorunu açar/kapar. Kapalıyken
+// ne öğrenme ne sapma tespiti çalışır; durum diske yazılır (restart'ta
+// korunur). Statik kurallar (profile/lolbin) ve Sigma etkilenmez.
+func (e *Engine) SetBaselineEnabled(on bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.disabled = !on
+	return e.saveLocked()
+}
+
+// Import, dışa aktarılmış bir baseline.json içeriğini yükler.
+//
+//	mode "replace": mevcut profiller tamamen dosyadakilerle değiştirilir.
+//	mode "add":     yalnız mevcut olmayan süreç profilleri eklenir; var
+//	                olanların üstüne yazılmaz.
+//
+// Dosyada hazır profil varsa motor "ready" kabul edilir (öğrenme atlanır).
+// Kaç süreç profilinin işlendiği döner.
+func (e *Engine) Import(data []byte, mode string) (int, error) {
+	var f baselineFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return 0, fmt.Errorf("baseline dosyası çözümlenemedi: %w", err)
+	}
+	if len(f.Baseline) == 0 {
+		return 0, errors.New("dosyada süreç profili yok (baseline alanı boş)")
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	switch mode {
+	case "replace":
+		e.baseline = toSets(f.Baseline)
+		e.approved = toSets(f.Approved)
+		e.finalizedAt = f.FinalizedAt
+		n = len(f.Baseline)
+	case "add":
+		for name, list := range f.Baseline {
+			if _, exists := e.baseline[name]; exists {
+				continue // var olanın üstüne yazma
+			}
+			e.baseline[name] = toSet(list)
+			if ap, ok := f.Approved[name]; ok {
+				e.approved[name] = toSet(ap)
+			}
+			n++
+		}
+	default:
+		return 0, fmt.Errorf("geçersiz mod %q (replace ya da add olmalı)", mode)
+	}
+	e.baselineReady = true
+	if e.finalizedAt.IsZero() {
+		e.finalizedAt = time.Now()
+	}
+	return n, e.saveLocked()
+}
+
+// ExportJSON, mevcut profil durumunu baseline.json biçiminde döndürür —
+// yedekleme ve başka makineye taşıma için.
+func (e *Engine) ExportJSON() ([]byte, error) {
+	e.mu.RLock()
+	f := e.fileLocked()
+	e.mu.RUnlock()
+	return json.MarshalIndent(f, "", "  ")
+}
+
 /* ---------- Disk kalıcılığı ---------- */
 
 // baselineFile, baseline.json şeması.
 type baselineFile struct {
 	SavedAt     time.Time           `json:"saved_at"`
 	Ready       bool                `json:"ready"`
+	Disabled    bool                `json:"disabled,omitempty"`
 	FinalizedAt time.Time           `json:"finalized_at,omitempty"`
 	Baseline    map[string][]string `json:"baseline"`
 	Approved    map[string][]string `json:"approved"`
+}
+
+// fileLocked, motor durumunu dosya şemasına çevirir. Çağıran e.mu tutmalı.
+func (e *Engine) fileLocked() baselineFile {
+	return baselineFile{
+		SavedAt:     time.Now(),
+		Ready:       e.baselineReady,
+		Disabled:    e.disabled,
+		FinalizedAt: e.finalizedAt,
+		Baseline:    toLists(e.baseline),
+		Approved:    toLists(e.approved),
+	}
 }
 
 // LoadBaseline, kalıcılık yolunu ayarlar ve varsa kayıtlı baseline'ı
@@ -152,6 +233,7 @@ func (e *Engine) LoadBaseline(path string) (ready bool, err error) {
 	e.approved = toSets(f.Approved)
 	e.baselineReady = f.Ready
 	e.finalizedAt = f.FinalizedAt
+	e.disabled = f.Disabled
 	return f.Ready, nil
 }
 
@@ -161,14 +243,7 @@ func (e *Engine) saveLocked() error {
 	if e.persistPath == "" {
 		return nil
 	}
-	f := baselineFile{
-		SavedAt:     time.Now(),
-		Ready:       e.baselineReady,
-		FinalizedAt: e.finalizedAt,
-		Baseline:    toLists(e.baseline),
-		Approved:    toLists(e.approved),
-	}
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := json.MarshalIndent(e.fileLocked(), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -201,14 +276,18 @@ func toLists(m map[string]map[string]struct{}) map[string][]string {
 	return out
 }
 
+func toSet(list []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(list))
+	for _, s := range list {
+		set[s] = struct{}{}
+	}
+	return set
+}
+
 func toSets(m map[string][]string) map[string]map[string]struct{} {
 	out := make(map[string]map[string]struct{}, len(m))
 	for name, list := range m {
-		set := make(map[string]struct{}, len(list))
-		for _, s := range list {
-			set[s] = struct{}{}
-		}
-		out[name] = set
+		out[name] = toSet(list)
 	}
 	return out
 }

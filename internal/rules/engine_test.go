@@ -182,6 +182,69 @@ func TestBaselinePersistRoundtrip(t *testing.T) {
 	}
 }
 
+func TestBaselineDisable(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+	if err := e.SetBaselineEnabled(false); err != nil {
+		t.Fatalf("kapatma başarısız: %v", err)
+	}
+	// Motor kapalıyken sapma alarmı üretilmez…
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "execve")}}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("motor kapalıyken alarm üretilmemeliydi: %+v", a)
+	}
+	// …açılınca tespit geri gelir.
+	if err := e.SetBaselineEnabled(true); err != nil {
+		t.Fatalf("açma başarısız: %v", err)
+	}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
+		t.Fatal("motor açılınca sapma alarmı beklenirdi")
+	}
+}
+
+func TestImportReplaceAndAdd(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+
+	exported := []byte(`{"ready":true,"baseline":{"myapp":["read","write","execve"],"other":["openat"]},"approved":{"myapp":["execve"]}}`)
+
+	// add: myapp zaten var → dokunulmaz, yalnız other eklenir.
+	n, err := e.Import(exported, "add")
+	if err != nil || n != 1 {
+		t.Fatalf("add modunda 1 profil eklenmeliydi: n=%d err=%v", n, err)
+	}
+	if _, hasWrite := e.baseline["myapp"]["write"]; hasWrite {
+		t.Fatal("add modu var olan myapp profilinin üstüne yazmamalıydı")
+	}
+	if _, ok := e.baseline["other"]; !ok {
+		t.Fatal("add modu olmayan other profilini eklemeliydi")
+	}
+
+	// replace: her şey dosyadakiyle değişir.
+	n, err = e.Import(exported, "replace")
+	if err != nil || n != 2 {
+		t.Fatalf("replace modunda 2 profil beklenirdi: n=%d err=%v", n, err)
+	}
+	if _, hasWrite := e.baseline["myapp"]["write"]; !hasWrite {
+		t.Fatal("replace modu myapp profilini dosyadakiyle değiştirmeliydi")
+	}
+	if !e.baselineReady {
+		t.Fatal("import sonrası motor ready olmalıydı")
+	}
+
+	// Export → Import roundtrip bozulmadan çalışmalı.
+	out, err := e.ExportJSON()
+	if err != nil {
+		t.Fatalf("export başarısız: %v", err)
+	}
+	if _, err := e.Import(out, "replace"); err != nil {
+		t.Fatalf("export edilen dosya geri yüklenemedi: %v", err)
+	}
+	if _, err := e.Import([]byte(`{"baseline":{}}`), "replace"); err == nil {
+		t.Fatal("boş baseline import hata vermeliydi")
+	}
+}
+
 func TestLolbinBlocksFinalize(t *testing.T) {
 	e := New(testConfig()) // reject_if_lolbin_active = true
 	// bash socket+connect → aktif LOLBin alarmı; baseline finalize edilmemeli.

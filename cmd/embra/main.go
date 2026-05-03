@@ -236,6 +236,7 @@ func main() {
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))
 	r.Get("/api/baseline", api.BaselineHandler(engine))
+	r.Get("/api/baseline/export", api.BaselineExportHandler(engine))
 	r.Get("/api/events", api.EventsHandler(st))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
 	r.Get("/api/system", api.SystemHandler())
@@ -245,8 +246,10 @@ func main() {
 		pr.Use(api.RequireToken(token))
 		pr.Post("/api/kill", api.KillHandler())
 		pr.Post("/api/suspend", api.SuspendHandler())
-		// Baseline onayı tespit davranışını değiştirir — aynı korumada.
+		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
+		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
+		pr.Post("/api/baseline/enable", api.BaselineEnableHandler(engine))
 	})
 
 	// Frontend statik dosyalarını (Next.js export çıktısı) kökte (/) yayınla.

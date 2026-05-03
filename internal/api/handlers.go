@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -86,6 +87,81 @@ func BaselineApproveHandler(eng *rules.Engine) http.HandlerFunc {
 			Success: true, Action: "baseline_approve",
 			Message: fmt.Sprintf("'%s' profiline %d syscall eklendi", req.Process, len(req.Syscalls)),
 		})
+	}
+}
+
+// BaselineExportHandler, mevcut profil durumunu indirilebilir baseline.json
+// olarak sunar (yedekleme / başka makineye taşıma).
+func BaselineExportHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := eng.ExportJSON()
+		if err != nil {
+			http.Error(w, `{"error":"baseline dışa aktarılamadı"}`, http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", `attachment; filename="baseline.json"`)
+		w.Write(data)
+	}
+}
+
+// BaselineImportHandler, dışa aktarılmış bir baseline.json'ı yükler
+// (POST, token korumalı). ?mode=replace → mevcut profiller değiştirilir;
+// ?mode=add → yalnız olmayan profiller eklenir, var olanlara dokunulmaz.
+func BaselineImportHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mode := r.URL.Query().Get("mode")
+		if mode == "" {
+			mode = "replace"
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20)) // 8 MB üst sınır
+		if err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_import", Message: "gövde okunamadı: " + err.Error(),
+			})
+			return
+		}
+		n, err := eng.Import(body, mode)
+		if err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_import", Message: err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "baseline_import",
+			Message: fmt.Sprintf("%d süreç profili yüklendi (%s modu)", n, mode),
+		})
+	}
+}
+
+type baselineEnableRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// BaselineEnableHandler, davranış profili motorunu açar/kapar (POST,
+// token korumalı). Kapalıyken öğrenme ve sapma tespiti durur; Sigma ve
+// statik kurallar etkilenmez.
+func BaselineEnableHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req baselineEnableRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_enable", Message: "geçersiz istek: gövde {\"enabled\":true|false} olmalı",
+			})
+			return
+		}
+		if err := eng.SetBaselineEnabled(req.Enabled); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "baseline_enable", Message: err.Error(),
+			})
+			return
+		}
+		msg := "davranış profili motoru kapatıldı"
+		if req.Enabled {
+			msg = "davranış profili motoru açıldı"
+		}
+		writeAction(w, http.StatusOK, actionResponse{Success: true, Action: "baseline_enable", Message: msg})
 	}
 }
 

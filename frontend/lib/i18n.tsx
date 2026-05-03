@@ -20,7 +20,7 @@ const dict = {
   /* --- Navigasyon / sayfa başlıkları --- */
   "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
   "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
-  "nav.baseline": { tr: "Baseline", en: "Baseline" },
+  "nav.baseline": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
   "nav.hardening": { tr: "Sıkılaştırma", en: "Hardening" },
@@ -62,24 +62,35 @@ const dict = {
   "alerts.empty": { tr: "Anomali tespit edilmedi.", en: "No anomalies detected." },
   "alerts.emptySearch": { tr: "Aramayla eşleşen anomali yok.", en: "No anomalies match the search." },
   "alerts.sortHint": { tr: "Sırala (azalan → artan → varsayılan)", en: "Sort (desc → asc → default)" },
-  "alerts.approve": { tr: "Baseline'a ekle", en: "Add to baseline" },
+  "alerts.approve": { tr: "Profile ekle", en: "Add to profile" },
   "alerts.approveTitle": {
-    tr: "Bu syscall'ları sürecin normal profiline ekle — aynı sapma bir daha alarm üretmez (token gerekir)",
-    en: "Add these syscalls to the process's normal profile — the same deviation will no longer alert (requires token)",
+    tr: "Bu syscall'ları sürecin davranış profiline ekle — aynı sapma bir daha alarm üretmez (token gerekir)",
+    en: "Add these syscalls to the process's behavior profile — the same deviation will no longer alert (requires token)",
   },
   "alerts.approved": { tr: "✓ Profile eklendi", en: "✓ Added to profile" },
 
-  /* --- Baseline paneli --- */
-  "base.title": { tr: "Baseline Profilleri", en: "Baseline Profiles" },
+  /* --- Alarm kaynak etiketleri (hazır büyük harf — İ tuzağı) --- */
+  "src.sigma": { tr: "SIGMA", en: "SIGMA" },
+  "src.lolbin": { tr: "LOLBIN", en: "LOLBIN" },
+  "src.profile": { tr: "KURAL", en: "RULE" },
+  "src.baseline": { tr: "PROFİL", en: "PROFILE" },
+
+  /* --- Davranış profilleri paneli --- */
+  "base.title": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
   "base.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
   "base.ready": { tr: "HAZIR", en: "READY" },
+  "base.disabled": { tr: "KAPALI", en: "DISABLED" },
+  "base.disabledDesc": {
+    tr: "Davranış profili motoru kapalı — öğrenme ve sapma tespiti durdu. Ayarlar'dan tekrar açabilirsiniz; Sigma ve statik kurallar çalışmaya devam eder.",
+    en: "The behavior profile engine is off — learning and deviation detection are stopped. Re-enable it in Settings; Sigma and static rules keep running.",
+  },
   "base.learningDesc": {
-    tr: "EMBRA ilk {min} dakika boyunca her sürecin kullandığı syscall'ları toplar ve 'normal' profilini çıkarır. Süre dolunca profiller dondurulur, diske yazılır (baseline.json) ve sapma tespiti başlar. Bu aşamada baseline alarmı üretilmez.",
-    en: "For the first {min} minutes EMBRA collects each process's syscalls to build its 'normal' profile. When the window closes, profiles are frozen, written to disk (baseline.json) and deviation detection starts. No baseline alerts are produced during this phase.",
+    tr: "EMBRA ilk {min} dakika boyunca her sürecin kullandığı syscall'ları toplar ve 'normal' davranış profilini çıkarır. Süre dolunca profiller dondurulur, diske yazılır (baseline.json) ve sapma tespiti başlar. Bu aşamada profil alarmı üretilmez.",
+    en: "For the first {min} minutes EMBRA collects each process's syscalls to build its 'normal' behavior profile. When the window closes, profiles are frozen, written to disk (baseline.json) and deviation detection starts. No profile alerts are produced during this phase.",
   },
   "base.readyDesc": {
-    tr: "Profiller donduruldu. Öğrenilmiş bir süreç profil dışında YENİ bir syscall yaparsa orta önemli 'Baseline dışı syscall' alarmı üretilir; öğrenme sırasında hiç görülmeyen süreçler alarm üretmez. Meşru bir alarm için Anomaliler'deki 'Baseline'a ekle' ile syscall'ı profile işleyin — kalıcıdır, restart'ta korunur.",
-    en: "Profiles are frozen. If a learned process performs a NEW syscall outside its profile, a medium 'Baseline deviation' alert is raised; processes never seen during learning don't alert. For a legitimate alert, use 'Add to baseline' in Anomalies to record the syscall — it persists across restarts.",
+    tr: "Profiller donduruldu. Öğrenilmiş bir süreç profili dışında YENİ bir syscall yaparsa orta önemli 'profil dışı syscall' alarmı üretilir; öğrenme sırasında hiç görülmeyen süreçler alarm üretmez. Meşru bir alarm için Anomaliler'deki 'Profile ekle' ile syscall'ı profile işleyin — kalıcıdır, restart'ta korunur.",
+    en: "Profiles are frozen. If a learned process performs a NEW syscall outside its profile, a medium 'profile deviation' alert is raised; processes never seen during learning don't alert. For a legitimate alert, use 'Add to profile' in Anomalies to record the syscall — it persists across restarts.",
   },
   "base.remaining": { tr: "{min} dk kaldı", en: "{min} min left" },
   "base.procs": { tr: "süreç profili", en: "process profiles" },
@@ -92,13 +103,33 @@ const dict = {
   },
   "base.noMatch": { tr: "Aramayla eşleşen profil yok.", en: "No matching profiles." },
   "base.err": {
-    tr: "Baseline durumu alınamadı — backend erişilebilir mi?",
-    en: "Could not fetch baseline status — is the backend reachable?",
+    tr: "Profil durumu alınamadı — backend erişilebilir mi?",
+    en: "Could not fetch profile status — is the backend reachable?",
   },
   "base.rowTitle": { tr: "Syscall listesini aç/kapat", en: "Toggle syscall list" },
   "base.persisted": {
     tr: "diske kayıtlı — restart öğrenmeyi sıfırlamaz",
     en: "persisted to disk — restarts don't reset learning",
+  },
+  "base.export": { tr: "Dışa aktar", en: "Export" },
+  "base.exportTitle": {
+    tr: "Mevcut profilleri baseline.json olarak indir (yedek / başka makineye taşıma)",
+    en: "Download current profiles as baseline.json (backup / move to another machine)",
+  },
+  "base.import": { tr: "İçe aktar", en: "Import" },
+  "base.importTitle": {
+    tr: "Dışa aktarılmış bir baseline.json yükle (token gerekir)",
+    en: "Load an exported baseline.json (requires token)",
+  },
+  "base.importReplace": { tr: "Değiştir", en: "Replace" },
+  "base.importReplaceDesc": {
+    tr: "mevcut profiller silinir, dosyadakiler yüklenir",
+    en: "current profiles are wiped and replaced by the file",
+  },
+  "base.importAdd": { tr: "Yalnız yeni", en: "Only new" },
+  "base.importAddDesc": {
+    tr: "yalnız olmayan profiller eklenir, var olanlara dokunulmaz",
+    en: "only missing profiles are added; existing ones are untouched",
   },
 
   /* --- Kernel event akışı --- */
@@ -327,10 +358,38 @@ const dict = {
     tr: "Panellerin backend'den veri çekme sıklığı.",
     en: "How often panels poll the backend for data.",
   },
-  "set.baseline": { tr: "Baseline anomalilerini göster", en: "Show baseline anomalies" },
+  "set.baseline": { tr: "Profil anomalilerini göster", en: "Show profile anomalies" },
   "set.baselineDesc": {
-    tr: "Baseline motoru, profil dışına çıkan her süreci işaretler; normal sistem süreçlerinde gürültülü olabilir. Kapatınca Anomaliler'de yalnız Sigma + LOLBin alarmları kalır.",
-    en: "The baseline engine flags any process that strays from its profile; it can be noisy for normal system processes. When off, only Sigma + LOLBin alerts remain in Anomalies.",
+    tr: "Davranış profili motoru, profil dışına çıkan her süreci işaretler; normal sistem süreçlerinde gürültülü olabilir. Kapatınca Anomaliler'de yalnız Sigma + LOLBin alarmları kalır (motor arka planda çalışmaya devam eder — yalnız görünüm filtresi).",
+    en: "The behavior profile engine flags any process that strays from its profile; it can be noisy for normal system processes. When off, only Sigma + LOLBin alerts remain in Anomalies (the engine keeps running — this is a display filter only).",
+  },
+  "set.defaultNav": { tr: "Açılış görünümü", en: "Startup view" },
+  "set.defaultNavDesc": {
+    tr: "Arayüz açıldığında gösterilecek ilk sekme.",
+    en: "The first tab shown when the console opens.",
+  },
+  "set.feedLimit": { tr: "Feed satır limiti", en: "Feed row limit" },
+  "set.feedLimitDesc": {
+    tr: "Kernel event akışında tutulacak satır sayısı — yüksek değer daha çok geçmiş, daha yoğun liste demek.",
+    en: "How many rows the kernel event feed keeps — higher means more history and a denser list.",
+  },
+  "set.confirmKill": { tr: "SONLANDIR onayı", en: "KILL confirmation" },
+  "set.confirmKillDesc": {
+    tr: "Süreç sonlandırmadan önce 'emin misiniz?' penceresi sorulsun mu. Kapatmak hızlıdır ama yanlış tıklamada telafisi yoktur.",
+    en: "Ask 'are you sure?' before killing a process. Turning it off is faster but a misclick is irreversible.",
+  },
+  "set.titleAlert": { tr: "Sekme başlığında kritik uyarı", en: "Critical alert in tab title" },
+  "set.titleAlertDesc": {
+    tr: "Kritik alarm varken tarayıcı sekme başlığına ⚠ eklenir — başka sekmedeyken de fark edersiniz.",
+    en: "Adds ⚠ to the browser tab title while a critical alert is active — visible even from another tab.",
+  },
+
+  /* --- Ayarlar: backend (token gerektirir) --- */
+  "set.backendSection": { tr: "Sunucu ayarları (token gerekir)", en: "Server settings (token required)" },
+  "set.baselineEngine": { tr: "Davranış profili motoru", en: "Behavior profile engine" },
+  "set.baselineEngineDesc": {
+    tr: "Kapatınca öğrenme ve sapma tespiti tamamen durur (Sigma ve statik kurallar çalışmaya devam eder). Tespit davranışını değiştirdiği için üst çubuktaki aksiyon token'ı gerekir; durum sunucuda saklanır, restart'ta korunur.",
+    en: "Turning this off fully stops learning and deviation detection (Sigma and static rules keep running). It changes detection behavior, so the action token from the top bar is required; the state is stored server-side and survives restarts.",
   },
   "set.minSev": { tr: "Minimum önem eşiği", en: "Minimum severity threshold" },
   "set.minSevDesc": {
@@ -354,11 +413,19 @@ export type TKey = keyof typeof dict
 
 /* ---------- Tercihler ---------- */
 
+// Açılış görünümü tercihi — sidebar NavId'siyle aynı değerler (settings
+// açılış sekmesi olarak anlamsız, o yüzden burada yok).
+export type NavPref = "dashboard" | "alerts" | "baseline" | "tree" | "network" | "hardening"
+
 export type Prefs = {
   lang: Lang
   pollMs: number
   showBaseline: boolean
   minSev: Severity // Anomaliler panelinde gösterilecek en düşük önem
+  defaultNav: NavPref
+  feedLimit: number // kernel event akışındaki satır sayısı
+  confirmKill: boolean // SONLANDIR öncesi onay penceresi
+  titleAlert: boolean // kritik alarmda sekme başlığına ⚠
 }
 
 export const defaultPrefs: Prefs = {
@@ -366,12 +433,17 @@ export const defaultPrefs: Prefs = {
   pollMs: 5000,
   showBaseline: true,
   minSev: "low",
+  defaultNav: "dashboard",
+  feedLimit: 120,
+  confirmKill: true,
+  titleAlert: true,
 }
 
 const STORAGE_KEY = "embra_prefs"
 
 type Ctx = {
   prefs: Prefs
+  hydrated: boolean // localStorage okundu mu (açılış görünümü bunu bekler)
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void
   resetPrefs: () => void
   t: (key: TKey, vars?: Record<string, string | number>) => string
@@ -381,6 +453,7 @@ const PrefsContext = createContext<Ctx | null>(null)
 
 export function PrefsProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs)
+  const [hydrated, setHydrated] = useState(false)
 
   // Hydration sonrası localStorage'dan oku (SSR/statik export uyumu).
   useEffect(() => {
@@ -390,6 +463,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* bozuk kayıt: varsayılanlarla devam */
     }
+    setHydrated(true)
   }, [])
 
   const value = useMemo<Ctx>(() => {
@@ -403,6 +477,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     }
     return {
       prefs,
+      hydrated,
       setPref: (key, v) => persist({ ...prefs, [key]: v }),
       resetPrefs: () => persist(defaultPrefs),
       t: (key, vars) => {
@@ -411,7 +486,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
         return s
       },
     }
-  }, [prefs])
+  }, [prefs, hydrated])
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>
 }
