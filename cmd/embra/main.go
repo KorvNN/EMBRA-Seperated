@@ -21,6 +21,7 @@ import (
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
+	"embra/internal/noise"
 	"embra/internal/rules"
 	"embra/internal/store"
 	"embra/internal/threat"
@@ -118,8 +119,35 @@ func main() {
 	}()
 	clog.OK("Timeline", "%s %s", dbPath, "(SQLite/WAL, retention 7 gün / 500K satır)")
 
+	// 2.6. Kural config'i erken yüklenir: hem rules engine (adım 4) hem
+	// de gürültü bastırıcının penceresi (2.7) buradan okur.
+	cfg, err := rules.Load(filepath.Join(base, "configs", "rules.yaml"))
+	if err != nil {
+		clog.Warn("Rules", "kural dosyası yüklenemedi, statik kurallar devre dışı: %v", err)
+		cfg = nil
+	}
+
+	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
+	// filtreden geçerek yazar (hp-manager'ın 2 saniyede bir nvidia-smi
+	// spawn'ı gibi desenler timeline'ı boğmasın). Alarmlar bastırılmaz;
+	// pencere configs/rules.yaml → noise.window_seconds ile ayarlanır.
+	noiseWindow := 60 * time.Second
+	if cfg != nil {
+		if s := cfg.Noise.WindowSeconds; s < 0 {
+			noiseWindow = 0 // negatif = filtre kapalı
+		} else if s > 0 {
+			noiseWindow = time.Duration(s) * time.Second
+		}
+	}
+	sup := noise.New(noiseWindow, b.Publish)
+	if noiseWindow > 0 {
+		clog.OK("Noise", "tekrar bastırıcı devrede (pencere %s)", noiseWindow)
+	} else {
+		clog.Info("Noise", "tekrar bastırıcı kapalı (noise.window_seconds < 0)")
+	}
+
 	// 3. Network monitor'ü başlat (ring buffer okuyucusu)
-	nm, err := netmon.New(objs.ConnEvents, threats, b.Publish)
+	nm, err := netmon.New(objs.ConnEvents, threats, sup.Publish)
 	if err != nil {
 		clog.Fatal("Netmon", err)
 	}
@@ -128,7 +156,7 @@ func main() {
 	clog.OK("Netmon", "connect olayları izleniyor")
 
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
-	em, err := execmon.New(objs.ProcEvents, b.Publish)
+	em, err := execmon.New(objs.ProcEvents, sup.Publish)
 	if err != nil {
 		clog.Fatal("Execmon", err)
 	}
@@ -143,7 +171,7 @@ func main() {
 	if tetraLog == "" {
 		tetraLog = tetragon.DefaultExportPath
 	}
-	tg := tetragon.New(tetraLog, b.Publish)
+	tg := tetragon.New(tetraLog, sup.Publish)
 	tg.Start()
 	defer tg.Close()
 	if _, err := os.Stat(tetraLog); err == nil {
@@ -153,11 +181,7 @@ func main() {
 	}
 
 	// 4. Rules engine'i başlat (statik kurallar + dinamik baseline)
-	cfg, err := rules.Load(filepath.Join(base, "configs", "rules.yaml"))
-	if err != nil {
-		clog.Warn("Rules", "kural dosyası yüklenemedi, statik kurallar devre dışı: %v", err)
-		cfg = nil
-	}
+	// (cfg adım 2.6'da yüklendi)
 	engine := rules.New(cfg)
 	engine.SetPublisher(b.Publish)
 	// Baseline kalıcılığı: öğrenilen profil + kullanıcı onayları diske

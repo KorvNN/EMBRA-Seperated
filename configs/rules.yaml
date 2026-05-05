@@ -6,6 +6,14 @@ learning:
   min_uptime_minutes: 30
   reject_if_lolbin_active: true
 
+# Tekrarlayan telemetri bastırıcısı: pencere içinde aynı olayın (aynı
+# ebeveynin aynı binary'yi spawn etmesi, aynı hedefe tekrar connect…)
+# yalnız ilki timeline'a düşer; tekrar sayısı bir sonraki geçen olayda
+# "suppressed" alanıyla taşınır. Alarmlar asla bastırılmaz.
+# 0/eksik = varsayılan (60), negatif = kapalı.
+noise:
+  window_seconds: 60
+
 profiles:
   nginx:
     expected: [read, write, openat, accept, connect, epoll_wait, sendto, recvfrom]

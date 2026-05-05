@@ -90,7 +90,12 @@ function Console() {
         getTimelineAlerts().catch(() => []),
       ])
       setTree(t)
-      setRawAlerts([...sig, ...a])
+      // Çift listeleme düzeltmesi: rules engine'in canlı alarmları timeline'a
+      // da basılır — aynı alarm (sebep+PID) iki satır olmasın. Timeline
+      // sürümü kalır (zaman damgası taşır); ×N eki karşılaştırmadan atılır.
+      const seen = new Set(sig.map((s) => `${s.pid}:${s.reason.replace(/ \(×\d+\)$/, "")}`))
+      const live = a.filter((x) => !seen.has(`${x.pid}:${x.reason}`))
+      setRawAlerts([...sig, ...live])
       setConnections(c)
       setBackendOk(true)
     } catch {

@@ -86,9 +86,14 @@ export function metaFor(type: string) {
 }
 
 export function eventLine(ev: EmbraEvent): string {
-  if (ev.type === "net_connect" && ev.fields?.dst_ip)
-    return `${ev.fields.dst_ip}:${ev.fields.dst_port ?? "?"} (${ev.fields.threat_status ?? "?"})`
-  return ev.message || ev.binary || ev.comm || "—"
+  let line =
+    ev.type === "net_connect" && ev.fields?.dst_ip
+      ? `${ev.fields.dst_ip}:${ev.fields.dst_port ?? "?"} (${ev.fields.threat_status ?? "?"})`
+      : ev.message || ev.binary || ev.comm || "—"
+  // Gürültü bastırıcı (internal/noise) pencerede yutulan tekrar sayısını
+  // bir sonraki geçen olaya işler — feed'de görünür kalsın.
+  if (ev.fields?.suppressed) line += `  (+${ev.fields.suppressed} tekrar bastırıldı)`
+  return line
 }
 
 // Severity taşıyan event'lerde rozet rengi tipin sabit rengi yerine

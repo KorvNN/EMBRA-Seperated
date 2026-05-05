@@ -8,8 +8,15 @@ package rules
 // Config, configs/rules.yaml dosyasının tamamını temsil eder.
 type Config struct {
 	Learning Learning           `yaml:"learning"`
+	Noise    Noise              `yaml:"noise"`
 	Profiles map[string]Profile `yaml:"profiles"`
 	Lolbins  []Lolbin           `yaml:"lolbins"`
+}
+
+// Noise, tekrarlayan telemetri bastırıcısının (internal/noise) ayarı.
+// WindowSeconds: 0/eksik = varsayılan kullanılır, negatif = filtre kapalı.
+type Noise struct {
+	WindowSeconds int `yaml:"window_seconds"`
 }
 
 // Learning, dinamik baseline öğrenme parametreleri.

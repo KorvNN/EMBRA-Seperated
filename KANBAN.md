@@ -57,7 +57,19 @@
         Anomaliler'de "Profile ekle" butonu; TR terim "davranış profili"
   - [x] Ayarlar genişledi: açılış görünümü, feed satır limiti, SONLANDIR
         onayı, sekme başlığında ⚠, sunucu bölümü (motor aç/kapat)
-  - [ ] canlı doğrulama (sudo restart sonrası)
+  - [x] canlı doğrulama yapıldı (2026-07-08)
+
+- **Gürültü bastırıcı (duplicate/tekrar eden event'ler)** — `internal/noise`:
+  - [x] Canlı analizle kök neden bulundu: 2000 event'in 818'i hp-manager'ın
+        2 sn'de bir spawn ettiği nvidia-smi; ayrıca aynı hedefe tekrar
+        connect (systemd-resolve ×30), memfd/rawsock tekrarları
+  - [x] Suppressor: pencere içinde aynı olayın (exec/exit: ebeveyn+binary;
+        diğerleri: pid+mesaj) yalnız ilki geçer; tekrar sayısı sonraki geçen
+        olayda `suppressed` alanı olarak taşınır, feed'de gösterilir;
+        alarmlar asla bastırılmaz; ayar: rules.yaml `noise.window_seconds`
+  - [x] Anomaliler çift listeleme düzeltildi (canlı motor + timeline aynı
+        alarmı iki satır basıyordu)
+  - [ ] canlı doğrulama (sudo restart sonrası feed yoğunluğu karşılaştır)
 
 ## ⬜ Sıradaki (öncelikli)
 
@@ -73,9 +85,10 @@
 
 kernel event akışı anlaşılır hale gelmeli
 
-bazı eventlar farklı yerlerden izlendiği için duplicate oluyo o düzeltilecek.
-
-gereksiz syscallar da var izlediğimiz.
+- **Ağ & Tehdit UI: süreç bazlı gruplama + timestamp**: DNS çözümlemeleri
+  gibi çok-bağlantılı süreçler tabloyu kalabalıklaştırıyor — bağlantılar
+  süreç altında gruplansın (dropdown aç/kapa), her bağlantıya zaman damgası
+  eklensin (backend `Connection`'a zaman alanı gerekir)
 
 Wireshark gibi process izleme kaydetme şeyi eklenicek. çıktısını import etme de eklenir.
 
