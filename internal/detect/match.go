@@ -7,15 +7,19 @@ import (
 	"strings"
 )
 
-// Kapsanan Sigma alt kümesi (skeleton):
+// Kapsanan Sigma alt kümesi:
 //   - selection: alan→değer map'i; birden çok alan AND'lenir, liste-değer OR'lanır
 //   - selection listesi (list-of-maps): OR
 //   - modifier'lar: contains, startswith, endswith, re, all
+//   - düz değerlerde joker: * (herhangi dizi) ve ? (tek karakter);
+//     \* \? \\ kaçışları literal'dir (Sigma spec)
+//   - null değer: alan event'te hiç yoksa eşleşir (filtrelerde yaygın)
 //   - string karşılaştırması büyük/küçük harf duyarsız (Sigma varsayılanı)
 //   - condition: and / or / not / parantez, "all of them", "N of them",
 //     "all of <pattern*>", "N of <pattern*>"
 // Kapsam dışı (tam spec gerekirse sigma-go'ya devredilir): base64/cidr/lt/gt
-// modifier'ları, null değer, alan-koleksiyon (|all list dışı), aggregation.
+// modifier'ları, alan-koleksiyon (|all list dışı), aggregation. Bilinmeyen
+// modifier taşıyan kurallar YÜKLENMEZ (sessiz yanlış semantik yerine ret).
 
 // matcher, tek bir "Alan|mod: değer(ler)" eşleşmesi.
 type matcher struct {
@@ -23,18 +27,25 @@ type matcher struct {
 	mods   []string
 	values []string
 	re     []*regexp.Regexp // 're' modifier'ında değer başına derlenmiş regexp
+	glob   []*regexp.Regexp // joker içeren düz değerler için derlenmiş desen (nil = joker yok)
+	null   bool             // değerlerden biri null: alan yoksa eşleşir
 	all    bool             // '|all' — değerlerin hepsi eşleşmeli (OR yerine AND)
 }
 
 func (m matcher) match(f map[string]string) bool {
 	v, ok := f[m.field]
 	if !ok {
-		return false
+		// Sigma null semantiği: "Alan: null" alanın event'te olmamasını
+		// bekler (özellikle "not filter" kalıbında kullanılır).
+		return m.null
 	}
 	lv := strings.ToLower(v)
 	test := func(i int, want string) bool {
 		if len(m.re) > 0 {
 			return m.re[i].MatchString(v)
+		}
+		if m.glob != nil && m.glob[i] != nil {
+			return m.glob[i].MatchString(v)
 		}
 		lw := strings.ToLower(want)
 		switch {
@@ -62,6 +73,56 @@ func (m matcher) match(f map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// sigmaGlob, joker içeren bir Sigma değerini derlenmiş regexp'e çevirir.
+// mode, anchoring'i belirler: plain ^...$, startswith ^..., endswith ...$,
+// contains anchorsuz. Değerde kaçışsız joker yoksa (nil, false) döner ve
+// çağıran hızlı string karşılaştırmasını kullanır.
+func sigmaGlob(value, mode string) (*regexp.Regexp, bool, error) {
+	hasWild := false
+	hadEscape := false
+	var sb strings.Builder
+	sb.WriteString("(?is)")
+	if mode == "plain" || mode == "startswith" {
+		sb.WriteString("^")
+	}
+	esc := false
+	for _, r := range value {
+		switch {
+		case esc:
+			// Yalnız \* \? \\ kaçıştır; diğerlerinde backslash literal'dir.
+			if r != '*' && r != '?' && r != '\\' {
+				sb.WriteString(regexp.QuoteMeta("\\"))
+			}
+			sb.WriteString(regexp.QuoteMeta(string(r)))
+			esc = false
+		case r == '\\':
+			esc = true
+			hadEscape = true
+		case r == '*':
+			hasWild = true
+			sb.WriteString(".*")
+		case r == '?':
+			hasWild = true
+			sb.WriteString(".")
+		default:
+			sb.WriteString(regexp.QuoteMeta(string(r)))
+		}
+	}
+	if esc {
+		sb.WriteString(regexp.QuoteMeta("\\"))
+	}
+	if mode == "plain" || mode == "endswith" {
+		sb.WriteString("$")
+	}
+	// Kaçış varsa (\* → literal *) düz karşılaştırma ham değeri kullanamaz;
+	// regex yolu her iki durumda da doğrudur.
+	if !hasWild && !hadEscape {
+		return nil, false, nil
+	}
+	re, err := regexp.Compile(sb.String())
+	return re, true, err
 }
 
 // andGroup, hepsi eşleşmesi gereken matcher kümesi.

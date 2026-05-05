@@ -5,9 +5,14 @@ EMBRA tespit motoru (`internal/detect`) **yalnız Sigma** parse eder
 `detect.LoadDir` ile yüklenir.
 
 ## Kural kaynağı
-- **SigmaHQ Linux ruleset** (`rules/linux/` — `process_creation`,
-  `network_connection`, `file_event`, `auditd`) birincil içerik. Faz 5 content
-  updater ile sürümlenip buraya akacak; attribution korunur (DRL — yazar alanı).
+- **SigmaHQ Linux ruleset** → `linux/` altında gömülü (2026-07-08 snapshot'ı):
+  `process_creation` + `network_connection` + `file_event` kategorilerinden,
+  motorun desteklediği alan/modifier kümesine uyan **118 kural**. Elenenler
+  (17): `ParentImage`/`ParentCommandLine` (event modeli ebeveyn binary'sini
+  taşımıyor — aday iş), `DestinationHostname`, `LogonId`, `Initiated` alanları.
+  `auditd`/`builtin` dizinleri alınmadı (o log kaynakları bizde yok).
+  Lisans: DRL 1.1 (`LICENSE-SigmaHQ`) — dosyalar olduğu gibi kopyalanır,
+  attribution (author/id) korunur. Faz 5 content updater ile sürümlenecek.
 - Falco/Tracee/Kunai bir aracın kural DSL'i değil; kodladıkları TTP'nin
   Sigma-native karşılığını buraya yazarız (format değil, fikir devralınır).
 
@@ -21,6 +26,9 @@ içindedir. Kendi kurallarımız yerel alanlara `embra.` ön ekiyle erişebilir
 ## Kapsanan Sigma alt kümesi
 Şu an gömülü değerlendirici bir alt küme destekler (bkz. `match.go` başı):
 selection map/list, `contains|startswith|endswith|re|all` modifier'ları,
-`and/or/not/(...)` ve `N of them` / `N of sel_*` nicelik belirteçleri. Tam
-spec (base64/cidr/lt/gt, aggregation) gerekirse motor sigma-go ile
-değiştirilir; `Rule`/`Engine` arayüzü sabit kalır.
+düz değerlerde `*`/`?` joker'leri (`\*` kaçışı literal), `null` (alan-yok)
+semantiği, `and/or/not/(...)` ve `N of them` / `N of sel_*` nicelik
+belirteçleri. **Bilinmeyen modifier taşıyan kural yüklenmez** (sessiz yanlış
+sonuç yerine ret; dosya atlanır, kalanlar çalışır). Tam spec
+(base64/cidr/lt/gt, aggregation) gerekirse motor sigma-go ile değiştirilir;
+`Rule`/`Engine` arayüzü sabit kalır.

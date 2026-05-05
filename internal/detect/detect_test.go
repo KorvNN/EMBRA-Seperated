@@ -199,3 +199,128 @@ func TestNormalizeLevel(t *testing.T) {
 		t.Error("boş seviye medium'a düşmeli")
 	}
 }
+
+// --- Joker (*/?), null ve modifier reddi -------------------------------------
+
+func matchRule(t *testing.T, yml string, fields map[string]string) bool {
+	t.Helper()
+	rules, err := ParseRules([]byte(yml))
+	if err != nil {
+		t.Fatalf("kural derlenemedi: %v", err)
+	}
+	return rules[0].matches(fields)
+}
+
+func TestPlainValueWildcard(t *testing.T) {
+	yml := `
+title: joker testi
+id: t-1
+level: high
+logsource: {category: process_creation}
+detection:
+  sel:
+    CommandLine: '* if=/dev/sd*'
+  condition: sel
+`
+	if !matchRule(t, yml, map[string]string{"CommandLine": "dd if=/dev/sda of=/tmp/x"}) {
+		t.Fatal("joker deseni eşleşmeliydi")
+	}
+	if matchRule(t, yml, map[string]string{"CommandLine": "dd if=/tmp/disk.img"}) {
+		t.Fatal("desen dışı komut eşleşmemeliydi")
+	}
+}
+
+func TestQuestionMarkWildcard(t *testing.T) {
+	yml := `
+title: soru işareti
+id: t-2
+level: low
+logsource: {category: process_creation}
+detection:
+  sel:
+    Image: '/usr/bin/nc?'
+  condition: sel
+`
+	if !matchRule(t, yml, map[string]string{"Image": "/usr/bin/ncx"}) {
+		t.Fatal("? tek karakteri eşlemeliydi")
+	}
+	if matchRule(t, yml, map[string]string{"Image": "/usr/bin/nc"}) {
+		t.Fatal("? karaktersiz eşleşmemeliydi")
+	}
+}
+
+func TestEscapedWildcardLiteral(t *testing.T) {
+	yml := `
+title: kaçışlı yıldız
+id: t-3
+level: low
+logsource: {category: process_creation}
+detection:
+  sel:
+    CommandLine: 'echo \*'
+  condition: sel
+`
+	if !matchRule(t, yml, map[string]string{"CommandLine": "echo *"}) {
+		t.Fatal("kaçışlı * literal eşlemeliydi")
+	}
+	if matchRule(t, yml, map[string]string{"CommandLine": "echo abc"}) {
+		t.Fatal("kaçışlı * joker gibi davranmamalıydı")
+	}
+}
+
+func TestNullMeansFieldAbsent(t *testing.T) {
+	yml := `
+title: null filtresi
+id: t-4
+level: medium
+logsource: {category: process_creation}
+detection:
+  sel:
+    Image|contains: 'wget'
+  filter:
+    User: null
+  condition: sel and not filter
+`
+	// User alanı VAR → filter eşleşmez → kural tetiklenir.
+	if !matchRule(t, yml, map[string]string{"Image": "/usr/bin/wget", "User": "root"}) {
+		t.Fatal("alan mevcutken null filtresi kuralı engellememeliydi")
+	}
+	// User alanı YOK → filter eşleşir → kural bastırılır.
+	if matchRule(t, yml, map[string]string{"Image": "/usr/bin/wget"}) {
+		t.Fatal("alan yokken null filtresi kuralı bastırmalıydı")
+	}
+}
+
+func TestUnknownModifierRejected(t *testing.T) {
+	yml := `
+title: base64 modifier
+id: t-5
+level: high
+logsource: {category: process_creation}
+detection:
+  sel:
+    CommandLine|base64offset|contains: 'x'
+  condition: sel
+`
+	if _, err := ParseRules([]byte(yml)); err == nil {
+		t.Fatal("bilinmeyen modifier reddedilmeliydi")
+	}
+}
+
+func TestLoadDirSkipsBadFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "good.yml"), []byte(reverseShellRule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bad := "title: bozuk\nid: b-1\ndetection:\n  sel:\n    X|cidr: '10.0.0.0/8'\n  condition: sel\n"
+	if err := os.WriteFile(filepath.Join(dir, "bad.yml"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := LoadDir(dir)
+	if err == nil {
+		t.Fatal("atlanan dosya hata olarak raporlanmalıydı")
+	}
+	if len(rules) != 1 {
+		t.Fatalf("bozuk dosya kalan kuralları düşürmemeliydi: %d kural", len(rules))
+	}
+}

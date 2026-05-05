@@ -34,9 +34,18 @@
         paneline birleşti (`/api/events?type=alert`, SIGMA rozeti + zaman,
         kural+PID dedup); kernel feed'e duraklat + Tümü/Önemli/Alarm filtresi +
         kalıcı alarm vurgusu
-  - [ ] SigmaHQ Linux ruleset'i getir (process_creation/network/file_event)
-        ⬅ **sıradaki**
-  - [ ] Field-mapping'i gerçek kurallarla genişlet/doğrula
+  - [x] **SigmaHQ Linux ruleset gömüldü** (2026-07-08): 135 adaydan 118 kural
+        (process_creation/network_connection/file_event) `configs/sigma/linux/`
+        altında, DRL lisansı + attribution korunarak. Elenen 17: ParentImage/
+        ParentCommandLine/DestinationHostname/LogonId/Initiated alanları
+  - [x] Motor SigmaHQ için güçlendirildi: düz değerde `*`/`?` joker desteği
+        (kaçış dahil), `null` (alan-yok) semantiği, bilinmeyen modifier reddi,
+        LoadDir bozuk dosyayı atlar (kalanlar çalışır)
+  - [x] Field-mapping canlı veriyle doğrulandı: son 2000 event replay →
+        8 kural / 29 alarm (sel yok, seviyeler makul); örnek ncat kuralı
+        SigmaHQ karşılığıyla çakıştığı için kaldırıldı
+  - [ ] `ParentImage`/`ParentCommandLine` eşlemesi (event modeline ebeveyn
+        binary'si eklenirse elenen 11 kural daha girer)
 
 - **UI: alarm görünürlüğü + i18n + ayarlar** — Anomaliler paneli (Sigma+
   baseline birleşik, sıralanabilir kolonlar, ölü süreçte aksiyon yok), feed

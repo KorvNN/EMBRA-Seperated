@@ -105,9 +105,11 @@ Tek kural formatı Sigma (İlke 2).
 **Durum:** `internal/detect` testli (taxonomy + rule + match + engine + detector)
 ve **`cmd/embra/main.go`'ya BAĞLI** — açılışta `configs/sigma/` yüklenir, detector
 bus'a abone olur, eşleşmeler alarm event'i olarak timeline'a düşer (uçtan uca
-duman testiyle doğrulandı). Kural yoksa motor sessizce devre dışı kalır. Sıradaki
-iş: SigmaHQ Linux ruleset'ini getir + field-mapping'i gerçek kurallarla doğrula →
-sonra korelasyon.
+duman testiyle doğrulandı). **SigmaHQ Linux ruleset gömülü (2026-07-08):**
+118 kural (`configs/sigma/linux/`, DRL + attribution); motor bunun için joker
+(`*`/`?`), null semantiği ve bilinmeyen-modifier reddiyle güçlendirildi;
+field-mapping canlı 2000-event replay ile doğrulandı. Sıradaki iş: korelasyon
+(memfd→exec zinciri, soyağacı + zaman penceresi) + ParentImage eşlemesi.
 
 Bileşenler:
 - **Sigma değerlendirici**: şu an gömülü alt-küme değerlendirici (`internal/detect`

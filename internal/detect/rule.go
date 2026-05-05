@@ -32,10 +32,13 @@ type Rule struct {
 	cond       expr
 }
 
-// LoadDir, bir dizindeki tüm *.yml/*.yaml Sigma kurallarını yükler ve derler.
-// Tek dosya birden çok YAML dokümanı (--- ile ayrık) içerebilir.
+// LoadDir, bir dizindeki (alt dizinler dahil) tüm *.yml/*.yaml Sigma
+// kurallarını yükler ve derler. Tek dosya birden çok YAML dokümanı (--- ile
+// ayrık) içerebilir. Derlenemeyen dosyalar TÜM yüklemeyi düşürmez: atlanır
+// ve birleşik hata olarak raporlanır — kalan kurallar çalışmaya devam eder.
 func LoadDir(dir string) ([]*Rule, error) {
 	var rules []*Rule
+	var bad []string
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -50,11 +53,15 @@ func LoadDir(dir string) ([]*Rule, error) {
 		}
 		rs, err := ParseRules(data)
 		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(path), err)
+			bad = append(bad, fmt.Sprintf("%s: %v", filepath.Base(path), err))
+			return nil // dosyayı atla, yüklemeye devam
 		}
 		rules = append(rules, rs...)
 		return nil
 	})
+	if err == nil && len(bad) > 0 {
+		err = fmt.Errorf("%d dosya atlandı: %s", len(bad), strings.Join(bad, " · "))
+	}
 	return rules, err
 }
 
@@ -172,7 +179,17 @@ func buildGroup(m map[string]any) (andGroup, error) {
 func buildMatcher(key string, val any) (matcher, error) {
 	parts := strings.Split(key, "|")
 	m := matcher{field: parts[0], mods: parts[1:]}
+	// Bilinmeyen modifier = bilinmeyen semantik: kuralı sessizce yanlış
+	// değerlendirmek yerine yüklemeyi reddederiz (base64offset, cidr, lt…).
+	for _, mod := range m.mods {
+		switch mod {
+		case "contains", "startswith", "endswith", "re", "all":
+		default:
+			return m, fmt.Errorf("desteklenmeyen modifier %q (alan %s)", mod, m.field)
+		}
+	}
 	m.values = toStrings(val)
+	m.null = hasNull(val)
 	m.all = m.has("all")
 	if m.has("re") {
 		for _, v := range m.values {
@@ -182,8 +199,46 @@ func buildMatcher(key string, val any) (matcher, error) {
 			}
 			m.re = append(m.re, re)
 		}
+		return m, nil
+	}
+	// Joker (*/?) içeren değerler mod'a uygun anchoring'le derlenir.
+	mode := "plain"
+	switch {
+	case m.has("contains"):
+		mode = "contains"
+	case m.has("startswith"):
+		mode = "startswith"
+	case m.has("endswith"):
+		mode = "endswith"
+	}
+	for i, v := range m.values {
+		re, wild, err := sigmaGlob(v, mode)
+		if err != nil {
+			return m, fmt.Errorf("joker deseni %q: %w", v, err)
+		}
+		if wild {
+			if m.glob == nil {
+				m.glob = make([]*regexp.Regexp, len(m.values))
+			}
+			m.glob[i] = re
+		}
 	}
 	return m, nil
+}
+
+// hasNull, ham YAML değerinde null (alan-yok beklentisi) olup olmadığını söyler.
+func hasNull(val any) bool {
+	switch t := val.(type) {
+	case nil:
+		return true
+	case []any:
+		for _, x := range t {
+			if x == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m matcher) has(mod string) bool {
