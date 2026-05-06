@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -197,6 +198,15 @@ func toEvent(pe *procEvent, username string) *event.Event {
 		if args := readCmdline(pe.PID); args != "" {
 			ev.Message = args
 		}
+		// Ebeveyn kimliği (Sigma ParentImage/ParentCommandLine eşlemesi):
+		// comm spoofing'e karşı asıl kimlik binary path'tir. En iyi çaba —
+		// ebeveyn çoktan bittiyse alanlar boş kalır, kural eşleşmez.
+		if pb := readExe(pe.PPID); pb != "" {
+			ev.Fields = map[string]string{"parent_binary": pb}
+			if pc := readCmdline(pe.PPID); pc != "" {
+				ev.Fields["parent_cmdline"] = pc
+			}
+		}
 	case kindExit:
 		ev = event.New(event.SourceEmbra, event.TypeProcessExit)
 		ev.Severity = "info"
@@ -269,6 +279,17 @@ func exitReason(code uint32) string {
 		return " (kod " + strconv.FormatUint(uint64(status), 10) + ")"
 	}
 	return ""
+}
+
+// readExe, /proc/<pid>/exe sembolik bağını çözer (sürecin gerçek binary
+// yolu). Süreç bittiyse ya da erişilemiyorsa boş döner.
+func readExe(pid uint32) string {
+	p, err := os.Readlink("/proc/" + strconv.FormatUint(uint64(pid), 10) + "/exe")
+	if err != nil {
+		return ""
+	}
+	// Silinmiş binary'lerde kernel " (deleted)" ekler — yol kısmı yeter.
+	return strings.TrimSuffix(p, " (deleted)")
 }
 
 // readCmdline, /proc/<pid>/cmdline'ı okuyup NUL ayraçlarını boşluğa çevirir.

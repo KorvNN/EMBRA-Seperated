@@ -34,18 +34,25 @@
         paneline birleşti (`/api/events?type=alert`, SIGMA rozeti + zaman,
         kural+PID dedup); kernel feed'e duraklat + Tümü/Önemli/Alarm filtresi +
         kalıcı alarm vurgusu
-  - [x] **SigmaHQ Linux ruleset gömüldü** (2026-07-08): 135 adaydan 118 kural
-        (process_creation/network_connection/file_event) `configs/sigma/linux/`
-        altında, DRL lisansı + attribution korunarak. Elenen 17: ParentImage/
-        ParentCommandLine/DestinationHostname/LogonId/Initiated alanları
+  - [x] **SigmaHQ Linux ruleset gömüldü** (2026-07-08): **133 kural**
+        (process_creation/network_connection/file_event + threat-hunting)
+        `configs/sigma/linux*/` altında, DRL lisansı + attribution korunarak.
+        Elenen yalnız 6 (DestinationHostname/Initiated/LogonId). SigmaHQ'nun
+        Linux içeriği toplamda ~214: kalan auditd(53)+builtin(22) bizde
+        olmayan log kaynaklarına yazılmış
   - [x] Motor SigmaHQ için güçlendirildi: düz değerde `*`/`?` joker desteği
         (kaçış dahil), `null` (alan-yok) semantiği, bilinmeyen modifier reddi,
         LoadDir bozuk dosyayı atlar (kalanlar çalışır)
   - [x] Field-mapping canlı veriyle doğrulandı: son 2000 event replay →
         8 kural / 29 alarm (sel yok, seviyeler makul); örnek ncat kuralı
         SigmaHQ karşılığıyla çakıştığı için kaldırıldı
-  - [ ] `ParentImage`/`ParentCommandLine` eşlemesi (event modeline ebeveyn
-        binary'si eklenirse elenen 11 kural daha girer)
+  - [x] `ParentImage`/`ParentCommandLine` eşlemesi: execmon exec'te
+        /proc/<ppid>/exe + cmdline okur (en iyi çaba) → 11 ebeveyn-bazlı
+        kural + 4 threat-hunting + 1 diğer girdi (118 → 133)
+  - [ ] Kural kapsamını büyütme adayları: auditd/execve kurallarını a0..aN
+        senteziyle eşlemek (~30-40 kural), builtin için syslog collector'ı
+        (yeni event kaynağı), kendi Sigma kurallarımız (Falco/Tracee
+        fikirlerinden — İlke 2)
 
 - **UI: alarm görünürlüğü + i18n + ayarlar** — Anomaliler paneli (Sigma+
   baseline birleşik, sıralanabilir kolonlar, ölü süreçte aksiyon yok), feed

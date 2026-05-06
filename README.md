@@ -8,7 +8,7 @@ EMBRA **izler ve önerir, sistemi değiştirmez.** Kendi hafif eBPF collector'ı
 birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedir.
 
 > **Durum (2026-07):** Collector + güvenlik telemetrisi + SOC arayüzü çalışıyor.
-> Sigma tespit motoru devrede; **SigmaHQ Linux ruleset'inden 118 kural gömülü**
+> Sigma tespit motoru devrede; **SigmaHQ Linux ruleset'inden 133 kural gömülü**
 > (`configs/sigma/linux/`, DRL lisansı + attribution korunur).
 > Kalınan yer ve yol haritası: [`docs/ROADMAP.md`](docs/ROADMAP.md) ·
 > güncel iş panosu: [`KANBAN.md`](KANBAN.md).

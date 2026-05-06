@@ -63,6 +63,10 @@ func Fields(ev *event.Event) map[string]string {
 			set("DestinationIp", v)
 		case "dst_port":
 			set("DestinationPort", v)
+		case "parent_binary":
+			set("ParentImage", v)
+		case "parent_cmdline":
+			set("ParentCommandLine", v)
 		}
 		set("embra."+k, v)
 	}

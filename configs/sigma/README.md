@@ -5,12 +5,14 @@ EMBRA tespit motoru (`internal/detect`) **yalnız Sigma** parse eder
 `detect.LoadDir` ile yüklenir.
 
 ## Kural kaynağı
-- **SigmaHQ Linux ruleset** → `linux/` altında gömülü (2026-07-08 snapshot'ı):
-  `process_creation` + `network_connection` + `file_event` kategorilerinden,
-  motorun desteklediği alan/modifier kümesine uyan **118 kural**. Elenenler
-  (17): `ParentImage`/`ParentCommandLine` (event modeli ebeveyn binary'sini
-  taşımıyor — aday iş), `DestinationHostname`, `LogonId`, `Initiated` alanları.
-  `auditd`/`builtin` dizinleri alınmadı (o log kaynakları bizde yok).
+- **SigmaHQ Linux ruleset** → `linux/` + `linux-threat-hunting/` altında
+  gömülü (2026-07-08 snapshot'ı): `process_creation` + `network_connection` +
+  `file_event` kategorilerinden, motorun desteklediği alan/modifier kümesine
+  uyan **133 kural** (`ParentImage`/`ParentCommandLine` eşlemesi execmon'un
+  `/proc/<ppid>/exe` okumasıyla desteklenir). Elenen 6: `DestinationHostname`
+  (ters DNS yok), `Initiated`, `LogonId` alanları. `auditd`/`builtin`
+  dizinleri alınmadı (o log kaynakları bizde yok) — SigmaHQ'daki Linux
+  içeriğinin geri kalanı budur; ekosistem Windows'a göre küçüktür (~214 kural).
   Lisans: DRL 1.1 (`LICENSE-SigmaHQ`) — dosyalar olduğu gibi kopyalanır,
   attribution (author/id) korunur. Faz 5 content updater ile sürümlenecek.
 - Falco/Tracee/Kunai bir aracın kural DSL'i değil; kodladıkları TTP'nin
