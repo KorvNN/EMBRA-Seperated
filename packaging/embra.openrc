@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# EMBRA OpenRC servisi (Alpine / Gentoo / Artix-OpenRC).
+#
+# Kurulum (repo yolunu kendi yolunla değiştir):
+#   sudo cp packaging/embra.openrc /etc/init.d/embra
+#   sudo chmod +x /etc/init.d/embra
+#   sudo rc-update add embra default
+#   sudo rc-service embra start
+#
+# eBPF yüklediği için root olarak çalışır. EMBRA yalnız izler ve önerir;
+# sistemde değişiklik yapmaz (kill/suspend uçları token korumalıdır).
+
+name="embra"
+description="EMBRA — Linux runtime observability + hardening"
+
+# DİKKAT: iki yolu da kurulumuna göre düzenle.
+: "${EMBRA_HOME:=/home/kroven/EMBRA-Seperated}"
+export EMBRA_HOME
+command="${EMBRA_HOME}/bin/embra"
+command_background="yes"
+pidfile="/run/embra.pid"
+output_log="/var/log/embra.log"
+error_log="/var/log/embra.log"
+
+depend() {
+	need net
+	after bootmisc
+}

@@ -68,15 +68,27 @@ cd frontend && npm run dev     # :3000, API'yi otomatik :8080'e yönlendirir
 
 BPF wrapper kodunu yeniden üret: `go generate ./internal/ebpf/` (clang gerektirir).
 
-### Açılışta otomatik başlatma (systemd)
+### Açılışta otomatik başlatma
 
 eBPF sayaçları EMBRA başlayınca sıfırdan sayar; boot'tan itibaren izlemek
-için servis olarak kur (`packaging/embra.service` içindeki yolları düzenle):
+için servis olarak kur (dosyalardaki yolları kendi kurulumuna göre düzenle).
+Arayüzde Ayarlar → "Açılışta otomatik başlat" bölümü aynı komutları init
+sistemine göre gösterir.
 
 ```bash
+# systemd (packaging/embra.service)
 sudo cp packaging/embra.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now embra    # log: journalctl -u embra -f
+
+# OpenRC (packaging/embra.openrc)
+sudo cp packaging/embra.openrc /etc/init.d/embra && sudo chmod +x /etc/init.d/embra
+sudo rc-update add embra default && sudo rc-service embra start
+
+# runit (packaging/runit/embra/)
+sudo cp -r packaging/runit/embra /etc/sv/ && sudo ln -s /etc/sv/embra /var/service/
+
+# cron (evrensel): sudo crontab -e → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 ```
 
 ### Ortam değişkenleri

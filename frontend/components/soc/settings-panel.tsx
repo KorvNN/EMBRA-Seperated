@@ -61,6 +61,43 @@ const langs: { id: Lang; label: string }[] = [
   { id: "en", label: "English" },
 ]
 
+// Açılışta otomatik başlatma: init sistemine göre kurulum komutları.
+// Komutlar çevrilmez (kabuk komutu); dropdown etiketi init adının kendisidir.
+const initSystems: { id: string; label: string; cmds: string }[] = [
+  {
+    id: "systemd",
+    label: "systemd (Arch, Debian, Fedora…)",
+    cmds: `sudo cp packaging/embra.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now embra
+# log: journalctl -u embra -f`,
+  },
+  {
+    id: "openrc",
+    label: "OpenRC (Alpine, Gentoo, Artix)",
+    cmds: `sudo cp packaging/embra.openrc /etc/init.d/embra
+sudo chmod +x /etc/init.d/embra
+sudo rc-update add embra default
+sudo rc-service embra start
+# log: /var/log/embra.log`,
+  },
+  {
+    id: "runit",
+    label: "runit (Void, Artix)",
+    cmds: `sudo cp -r packaging/runit/embra /etc/sv/
+sudo ln -s /etc/sv/embra /var/service/    # Void
+# Artix: sudo ln -s /etc/sv/embra /run/runit/service/
+sudo sv status embra`,
+  },
+  {
+    id: "cron",
+    label: "cron @reboot (evrensel)",
+    cmds: `sudo crontab -e
+# şu satırı ekle (yolları düzenle):
+@reboot EMBRA_HOME=/home/kroven/EMBRA-Seperated /home/kroven/EMBRA-Seperated/bin/embra`,
+  },
+]
+
 const polls = [2000, 5000, 10000]
 const feedLimits = [120, 250, 500]
 const navOptions: NavPref[] = ["dashboard", "alerts", "baseline", "tree", "network", "hardening"]
@@ -76,6 +113,7 @@ export function SettingsPanel({ token }: { token: string }) {
   // Sunucu tarafı durum: davranış profili motoru açık mı.
   const [engineOn, setEngineOn] = useState<boolean | null>(null)
   const [engineMsg, setEngineMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [initSys, setInitSys] = useState(initSystems[0].id)
 
   useEffect(() => {
     getBaseline()
@@ -199,16 +237,31 @@ export function SettingsPanel({ token }: { token: string }) {
         )}
 
         {/* Bilgi bölümü: sistem servisi tarayıcıdan yönetilemez (arayüz
-            sisteme yazmaz) — hazır unit dosyası + kurulum komutları. */}
+            sisteme yazmaz) — init sistemine göre hazır servis dosyası +
+            kurulum komutları. */}
         <div className="py-4">
-          <p className="text-sm font-medium text-foreground">{t("set.autostart")}</p>
-          <p className="mt-0.5 max-w-prose text-xs leading-relaxed text-muted-foreground">
-            {t("set.autostartDesc")}
-          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-6">
+            <div className="min-w-0 sm:w-1/2">
+              <p className="text-sm font-medium text-foreground">{t("set.autostart")}</p>
+              <p className="mt-0.5 max-w-prose text-xs leading-relaxed text-muted-foreground">
+                {t("set.autostartDesc")}
+              </p>
+            </div>
+            <select
+              value={initSys}
+              onChange={(e) => setInitSys(e.target.value)}
+              aria-label={t("set.initSystem")}
+              className="rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted/40 sm:ml-auto"
+            >
+              {initSystems.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-background/60 p-3 font-mono text-[11px] leading-relaxed text-foreground">
-{`sudo cp packaging/embra.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now embra`}
+            {initSystems.find((s) => s.id === initSys)?.cmds}
           </pre>
         </div>
       </div>

@@ -1,0 +1,14 @@
+#!/bin/sh
+# EMBRA runit servisi (Void / Artix-runit).
+#
+# Kurulum (repo yolunu kendi yolunla değiştir):
+#   sudo cp -r packaging/runit/embra /etc/sv/
+#   sudo ln -s /etc/sv/embra /var/service/          # Void
+#   sudo ln -s /etc/sv/embra /run/runit/service/    # Artix
+#
+# eBPF yüklediği için root olarak çalışır (runit servisleri zaten root
+# başlatır). EMBRA yalnız izler ve önerir; sistemde değişiklik yapmaz.
+
+# DİKKAT: iki yolu da kurulumuna göre düzenle.
+export EMBRA_HOME=/home/kroven/EMBRA-Seperated
+exec "$EMBRA_HOME/bin/embra" 2>&1

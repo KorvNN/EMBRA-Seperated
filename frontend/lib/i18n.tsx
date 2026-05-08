@@ -404,9 +404,10 @@ const dict = {
   "set.reset": { tr: "Varsayılanlara dön", en: "Reset to defaults" },
   "set.autostart": { tr: "Açılışta otomatik başlat", en: "Auto-start at boot" },
   "set.autostartDesc": {
-    tr: "eBPF sayaçları EMBRA başlayınca sıfırdan sayar — boot'tan itibaren izlemek için EMBRA'yı systemd servisi olarak kur. Bu, sistem düzeyinde bir işlem olduğu için buradan tek tıkla yapılamaz (arayüz sisteme yazmaz); repo'daki hazır unit dosyasıyla kurulur:",
-    en: "eBPF counters start from zero when EMBRA starts — to monitor from boot, install EMBRA as a systemd service. This is a system-level operation and can't be a one-click toggle here (the UI never writes to the system); use the ready-made unit file in the repo:",
+    tr: "eBPF sayaçları EMBRA başlayınca sıfırdan sayar — boot'tan itibaren izlemek için EMBRA'yı sistem servisi olarak kur. Bu, sistem düzeyinde bir işlem olduğu için buradan tek tıkla yapılamaz (arayüz sisteme yazmaz); init sistemini seç, repo'daki hazır servis dosyasıyla kur:",
+    en: "eBPF counters start from zero when EMBRA starts — to monitor from boot, install EMBRA as a system service. This is a system-level operation and can't be a one-click toggle here (the UI never writes to the system); pick your init system and use the ready-made service file in the repo:",
   },
+  "set.initSystem": { tr: "Servis yöneticisi", en: "Service manager" },
 } satisfies Record<string, Record<Lang, string>>
 
 export type TKey = keyof typeof dict
