@@ -59,6 +59,8 @@ export type Connection = {
   dst_port: number
   threat_status: ThreatStatus
   count: number
+  first_seen: string
+  last_seen: string
 }
 
 export type SuidFile = {

@@ -87,6 +87,13 @@
         alarmı iki satır basıyordu)
   - [ ] canlı doğrulama (sudo restart sonrası feed yoğunluğu karşılaştır)
 
+- **Ağ & Tehdit UI: süreç bazlı gruplama + timestamp** — bağlantılar süreç
+  (pid+comm) altında gruplu, ok ile açılır/kapanır; grup satırında hedef
+  sayısı, toplam connect, en kötü tehdit durumu; her bağlantıda ilk/son
+  görülme saati (backend `Connection`'a `first_seen`/`last_seen` eklendi)
+  - [ ] canlı doğrulama (zaman alanları için sudo restart gerekir; eski
+        binary'de saat sütunları "—" gösterir)
+
 ## ⬜ Sıradaki (öncelikli)
 
 - **Faz 1.6 canlı doğrulama** — yeni 7 event'i bilerek tetikleyip feed'de doğru
@@ -100,11 +107,6 @@
 ## ⬜ Backlog
 
 kernel event akışı anlaşılır hale gelmeli
-
-- **Ağ & Tehdit UI: süreç bazlı gruplama + timestamp**: DNS çözümlemeleri
-  gibi çok-bağlantılı süreçler tabloyu kalabalıklaştırıyor — bağlantılar
-  süreç altında gruplansın (dropdown aç/kapa), her bağlantıya zaman damgası
-  eklensin (backend `Connection`'a zaman alanı gerekir)
 
 Wireshark gibi process izleme kaydetme şeyi eklenicek. çıktısını import etme de eklenir.
 

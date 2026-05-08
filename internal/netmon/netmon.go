@@ -12,6 +12,7 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
@@ -32,12 +33,14 @@ type connEvent struct {
 
 // Connection, frontend'e sunulan tek bir ağ bağlantısı kaydıdır.
 type Connection struct {
-	PID          uint32 `json:"pid"`
-	Comm         string `json:"comm"`
-	DstIP        string `json:"dst_ip"`
-	DstPort      uint16 `json:"dst_port"`
-	ThreatStatus string `json:"threat_status"` // "clean", "suspicious", "malicious"
-	Count        uint64 `json:"count"`         // aynı (pid,ip,port) için connect sayısı
+	PID          uint32    `json:"pid"`
+	Comm         string    `json:"comm"`
+	DstIP        string    `json:"dst_ip"`
+	DstPort      uint16    `json:"dst_port"`
+	ThreatStatus string    `json:"threat_status"` // "clean", "suspicious", "malicious"
+	Count        uint64    `json:"count"`         // aynı (pid,ip,port) için connect sayısı
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
 }
 
 // Monitor, ring buffer okuyucusunu ve bağlantı tablosunu yönetir.
@@ -96,9 +99,11 @@ func (m *Monitor) handle(ev *connEvent) {
 	key := fmt.Sprintf("%d|%s|%d", ev.PID, ip, ev.DstPort)
 	status := m.threats.Lookup(ip)
 
+	now := time.Now()
 	m.mu.Lock()
 	if c, ok := m.table[key]; ok {
 		c.Count++
+		c.LastSeen = now
 	} else {
 		m.table[key] = &Connection{
 			PID:          ev.PID,
@@ -107,6 +112,8 @@ func (m *Monitor) handle(ev *connEvent) {
 			DstPort:      ev.DstPort,
 			ThreatStatus: status,
 			Count:        1,
+			FirstSeen:    now,
+			LastSeen:     now,
 		}
 	}
 	m.mu.Unlock()

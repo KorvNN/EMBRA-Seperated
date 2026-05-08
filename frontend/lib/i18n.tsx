@@ -285,6 +285,10 @@ const dict = {
   "net.cellMalicious": { tr: "Zararlı", en: "Malicious" },
   "net.cellSuspicious": { tr: "Şüpheli", en: "Suspicious" },
   "net.cellClean": { tr: "Temiz", en: "Clean" },
+  "net.targets": { tr: "hedef", en: "targets" },
+  "net.firstSeen": { tr: "İlk", en: "First" },
+  "net.lastSeen": { tr: "Son", en: "Last" },
+  "net.procCount": { tr: "süreç", en: "processes" },
 
   /* --- Sıkılaştırma --- */
   "hard.title": { tr: "Sistem Sıkılaştırma Denetimi", en: "System Hardening Audit" },
