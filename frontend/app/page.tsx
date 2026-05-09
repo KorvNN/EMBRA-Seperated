@@ -37,6 +37,17 @@ import {
 
 const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
 
+// URL hash'inde taşınabilen görünümler (refresh aynı sekmede kalsın diye).
+const navIds: NavId[] = [
+  "dashboard",
+  "alerts",
+  "baseline",
+  "tree",
+  "network",
+  "hardening",
+  "settings",
+]
+
 export default function Page() {
   return (
     <PrefsProvider>
@@ -48,15 +59,22 @@ export default function Page() {
 function Console() {
   const { t, prefs, hydrated } = useI18n()
   const [nav, setNav] = useState<NavId>("dashboard")
-  // Açılış görünümü tercihi: localStorage okunduktan sonra BİR KEZ
+  // Açılış görünümü: URL hash'i (#network gibi) varsa o kazanır — refresh
+  // aynı sekmede kalır. Hash yoksa açılış görünümü tercihi BİR KEZ
   // uygulanır — sonrasında ayarı değiştirmek görünümü zıplatmaz.
   const [navApplied, setNavApplied] = useState(false)
   useEffect(() => {
     if (hydrated && !navApplied) {
-      setNav(prefs.defaultNav)
+      const fromHash = window.location.hash.slice(1) as NavId
+      setNav(navIds.includes(fromHash) ? fromHash : prefs.defaultNav)
       setNavApplied(true)
     }
   }, [hydrated, navApplied, prefs.defaultNav])
+  // Sekme değişince hash'i güncelle (replaceState: geri tuşu kirlenmez).
+  const goNav = useCallback((id: NavId) => {
+    setNav(id)
+    window.history.replaceState(null, "", `#${id}`)
+  }, [])
   const [tree, setTree] = useState<ProcessNode[]>([])
   const [rawAlerts, setRawAlerts] = useState<Alert[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
@@ -217,7 +235,7 @@ function Console() {
     <div className="flex h-dvh overflow-hidden bg-background text-foreground">
       <Sidebar
         active={nav}
-        onSelect={setNav}
+        onSelect={goNav}
         badges={{ alerts: alerts.length, network: maliciousCount }}
       />
 
