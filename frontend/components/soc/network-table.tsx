@@ -1,8 +1,11 @@
 "use client"
 
-// Aktif bağlantı tablosu: bağlantılar süreç (pid+comm) altında gruplanır —
+// Aktif bağlantı tablosu: bağlantılar SÜREÇ (PID) altında gruplanır —
 // DNS çözen gibi çok-hedefli süreçler tek satıra iner, ok ile açılır.
-// Her bağlantının ilk/son görülme zamanı gösterilir.
+// eBPF'in comm alanı thread adıdır ("DNS Res~ver #22" gibi); aynı PID'in
+// thread'leri ayrı grup olmasın diye anahtar yalnız PID'dir, süreç adı
+// process tree'den gelir (yoksa en yoğun bağlantının comm'u). Thread adı
+// detay satırında korunur. Her bağlantının ilk/son görülme zamanı gösterilir.
 
 import { useState } from "react"
 import { Waves, ShieldX, ShieldAlert, ShieldCheck, ChevronRight } from "lucide-react"
@@ -53,14 +56,13 @@ type Group = {
   lastSeen: string
 }
 
-function groupConnections(conns: Connection[]): Group[] {
-  const byProc = new Map<string, Group>()
+function groupConnections(conns: Connection[], names?: Map<number, string>): Group[] {
+  const byProc = new Map<number, Group>()
   for (const c of conns) {
-    const key = `${c.pid}|${c.comm}`
-    let g = byProc.get(key)
+    let g = byProc.get(c.pid)
     if (!g) {
       g = {
-        key,
+        key: String(c.pid),
         pid: c.pid,
         comm: c.comm,
         conns: [],
@@ -69,7 +71,7 @@ function groupConnections(conns: Connection[]): Group[] {
         firstSeen: c.first_seen,
         lastSeen: c.last_seen,
       }
-      byProc.set(key, g)
+      byProc.set(c.pid, g)
     }
     g.conns.push(c)
     g.total += c.count
@@ -78,10 +80,13 @@ function groupConnections(conns: Connection[]): Group[] {
     if (c.last_seen && (!g.lastSeen || c.last_seen > g.lastSeen)) g.lastSeen = c.last_seen
   }
   const groups = [...byProc.values()]
-  for (const g of groups)
+  for (const g of groups) {
     g.conns.sort(
       (a, b) => statusRank[b.threat_status] - statusRank[a.threat_status] || b.count - a.count,
     )
+    // Süreç adı: tree'deki gerçek ad > en yoğun bağlantının thread adı.
+    g.comm = names?.get(g.pid) ?? g.conns[0].comm
+  }
   groups.sort((a, b) => statusRank[b.worst] - statusRank[a.worst] || b.total - a.total)
   return groups
 }
@@ -89,9 +94,11 @@ function groupConnections(conns: Connection[]): Group[] {
 export function NetworkTable({
   connections,
   search,
+  names,
 }: {
   connections: Connection[]
   search: string
+  names?: Map<number, string>
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -104,7 +111,7 @@ export function NetworkTable({
           .includes(term),
       )
     : connections
-  const groups = groupConnections(visible)
+  const groups = groupConnections(visible, names)
 
   const toggle = (key: string) =>
     setOpen((prev) => {
@@ -202,7 +209,9 @@ export function NetworkTable({
                             c.threat_status === "malicious" && "bg-destructive/10",
                           )}
                         >
-                          <td className="px-2.5 py-1.5" />
+                          <td className="px-2.5 py-1.5 pl-7 font-mono text-[10px] text-muted-foreground">
+                            {c.comm !== g.comm ? c.comm : ""}
+                          </td>
                           <td className="px-2.5 py-1.5" />
                           <td className="px-2.5 py-1.5">
                             <code className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-foreground">

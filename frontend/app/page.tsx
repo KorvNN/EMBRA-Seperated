@@ -152,6 +152,12 @@ function Console() {
   }, [])
 
   const pidMap = useMemo(() => flattenTree(tree), [tree])
+  // Ağ tablosu için PID → gerçek süreç adı (eBPF comm'u thread adıdır).
+  const procNames = useMemo(() => {
+    const m = new Map<number, string>()
+    for (const [pid, n] of pidMap) m.set(pid, n.name)
+    return m
+  }, [pidMap])
   const selectedNode = selectedPid != null ? (pidMap.get(selectedPid) ?? null) : null
   const selectedAlerts = useMemo(
     () => alerts.filter((a) => a.pid === selectedPid),
@@ -288,7 +294,7 @@ function Console() {
             {nav === "network" && (
               <>
                 <NetworkFlow connections={connections} />
-                <NetworkTable connections={connections} search={search} />
+                <NetworkTable connections={connections} search={search} names={procNames} />
               </>
             )}
             {nav === "hardening" && (
