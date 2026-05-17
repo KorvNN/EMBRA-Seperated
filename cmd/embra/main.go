@@ -128,6 +128,32 @@ func main() {
 		cfg = nil
 	}
 
+	// 2.65. Threat-intel feed: binary kendi kendini besler — açılışta önce
+	// disk cache'i (threatfeed.json) yüklenir, arka planda abuse.ch Feodo
+	// Tracker'dan (JSON) tazesi iner ve periyodik yenilenir. Lookup'lar
+	// lokaldir; hiçbir bağlantı hedefi dışarı gönderilmez.
+	feedInterval := time.Duration(0) // 0 → NewUpdater varsayılanı (6 saat)
+	feedURL := ""
+	feedOn := true
+	if cfg != nil {
+		if h := cfg.ThreatFeed.IntervalHours; h < 0 {
+			feedOn = false
+		} else if h > 0 {
+			feedInterval = time.Duration(h) * time.Hour
+		}
+		feedURL = cfg.ThreatFeed.URL
+	}
+	var feed *threat.Updater
+	if feedOn {
+		feed = threat.NewUpdater(threats, feedURL, feedInterval,
+			filepath.Join(base, "threatfeed.json"),
+			func(format string, args ...any) { clog.Info("Threat", format, args...) })
+		feed.Start()
+		clog.OK("Threat", "feed güncelleyici devrede (%s)", strings.Join(feed.Status().URLs, ", "))
+	} else {
+		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — gömülü liste kullanılır")
+	}
+
 	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
 	// filtreden geçerek yazar (hp-manager'ın 2 saniyede bir nvidia-smi
 	// spawn'ı gibi desenler timeline'ı boğmasın). Alarmlar bastırılmaz;
@@ -272,6 +298,7 @@ func main() {
 	r.Get("/api/events", api.EventsHandler(st))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
 	r.Get("/api/system", api.SystemHandler())
+	r.Get("/api/threat", api.ThreatHandler(threats, feed))
 
 	// Aksiyon (Kısıtla) katmanı — POST, token korumalı
 	r.Group(func(pr chi.Router) {

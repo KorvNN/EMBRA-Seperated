@@ -20,6 +20,7 @@ import (
 	"embra/internal/rules"
 	"embra/internal/store"
 	"embra/internal/sysinfo"
+	"embra/internal/threat"
 )
 
 func TreeHandler(objs *ebpf.SyscallCounterObjects) http.HandlerFunc {
@@ -37,6 +38,25 @@ func ConnectionsHandler(nm *netmon.Monitor) http.HandlerFunc {
 		conns := nm.Snapshot()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(conns)
+	}
+}
+
+// ThreatHandler, threat-intel feed'inin anlık durumunu sunar (toplam IP,
+// feed sayısı, son indirme zamanı, varsa son hata). Updater nil olabilir
+// (feed kapalı) — o durumda yalnız toplam sayı döner.
+func ThreatHandler(db *threat.DB, feed *threat.Updater) http.HandlerFunc {
+	type resp struct {
+		Total int                `json:"total"`
+		Feed  *threat.FeedStatus `json:"feed,omitempty"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		out := resp{Total: db.Count()}
+		if feed != nil {
+			s := feed.Status()
+			out.Feed = &s
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(out)
 	}
 }
 

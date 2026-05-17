@@ -33,6 +33,11 @@ birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedi
   göremediği çok-adımlı desenler — memfd→exec dosyasız yürütme, ters kabuk
   zinciri — zaman penceresi + süreç soyağacıyla; alarm mesajında
   "bash → nc → sh" zinciri.
+- **Threat-intel feed** (`internal/threat`): abuse.ch ThreatFox + Feodo
+  Tracker'dan binlerce güncel botnet C2 IP'si — binary içindeki updater
+  açılışta + 6 saatte bir indirir, `threatfeed.json`'a cache'ler (offline
+  başlar). Lookup'lar lokaldir; bağlantı hedefleri asla dışarı gönderilmez.
+  Zararlı eşleşmede malware ailesi gösterilir ("ThreatFox: Cobalt Strike").
 
 ## Mimari
 
@@ -105,11 +110,14 @@ sudo cp -r packaging/runit/embra /etc/sv/ && sudo ln -s /etc/sv/embra /var/servi
 | `EMBRA_TOKEN` | oturumluk üretilir | kill/suspend aksiyon uçları için |
 | `EMBRA_EVENT_LOG` | — | `1` ise `-events` ile aynı (canlı akış) |
 | `EMBRA_TETRAGON_LOG` | — | opsiyonel Tetragon getevents JSON akış yolu |
+| `EMBRA_ABUSECH_KEY` | — | abuse.ch Auth-Key (feed indirmesi kimlik isterse) |
+| `EMBRA_THREATLIST` | — | ek zararlı IP listesi dosyası (satır başına IP) |
 
 ## HTTP API
 
 `GET /api/tree` · `/api/connections` · `/api/alerts` · `/api/baseline` ·
-`/api/baseline/export` · `/api/events` · `/api/hardening` · `/api/system`
+`/api/baseline/export` · `/api/events` · `/api/hardening` · `/api/system` ·
+`/api/threat`
 —  `POST /api/kill` · `/api/suspend` · `/api/baseline/approve` ·
 `/api/baseline/import` · `/api/baseline/enable` (token korumalı).
 

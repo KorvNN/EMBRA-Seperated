@@ -58,6 +58,7 @@ export type Connection = {
   dst_ip: string
   dst_port: number
   threat_status: ThreatStatus
+  threat_note?: string
   count: number
   first_seen: string
   last_seen: string

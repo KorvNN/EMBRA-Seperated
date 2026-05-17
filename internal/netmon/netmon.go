@@ -37,8 +37,9 @@ type Connection struct {
 	Comm         string    `json:"comm"`
 	DstIP        string    `json:"dst_ip"`
 	DstPort      uint16    `json:"dst_port"`
-	ThreatStatus string    `json:"threat_status"` // "clean", "suspicious", "malicious"
-	Count        uint64    `json:"count"`         // aynı (pid,ip,port) için connect sayısı
+	ThreatStatus string    `json:"threat_status"`         // "clean", "suspicious", "malicious"
+	ThreatNote   string    `json:"threat_note,omitempty"` // feed bağlamı ("ThreatFox: Cobalt Strike" gibi)
+	Count        uint64    `json:"count"`                 // aynı (pid,ip,port) için connect sayısı
 	FirstSeen    time.Time `json:"first_seen"`
 	LastSeen     time.Time `json:"last_seen"`
 }
@@ -98,6 +99,10 @@ func (m *Monitor) handle(ev *connEvent) {
 	comm := string(bytes.TrimRight(ev.Comm[:], "\x00"))
 	key := fmt.Sprintf("%d|%s|%d", ev.PID, ip, ev.DstPort)
 	status := m.threats.Lookup(ip)
+	note := ""
+	if status != threat.StatusClean {
+		note = m.threats.Note(ip)
+	}
 
 	now := time.Now()
 	m.mu.Lock()
@@ -111,6 +116,7 @@ func (m *Monitor) handle(ev *connEvent) {
 			DstIP:        ip,
 			DstPort:      ev.DstPort,
 			ThreatStatus: status,
+			ThreatNote:   note,
 			Count:        1,
 			FirstSeen:    now,
 			LastSeen:     now,
@@ -129,6 +135,10 @@ func (m *Monitor) handle(ev *connEvent) {
 			"dst_ip":        ip,
 			"dst_port":      fmt.Sprintf("%d", ev.DstPort),
 			"threat_status": status,
+		}
+		if note != "" {
+			e.Fields["threat_note"] = note
+			e.Message += " — " + note
 		}
 		m.publish(e)
 	}

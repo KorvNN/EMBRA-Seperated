@@ -13,18 +13,26 @@ import { cn } from "@/lib/utils"
 import type { Connection, ThreatStatus } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
 
-function StatusCell({ status }: { status: ThreatStatus }) {
+function StatusCell({ status, note }: { status: ThreatStatus; note?: string }) {
   const { t } = useI18n()
+  // Feed bağlamı ("ThreatFox: Cobalt Strike" gibi) durumun yanında görünür.
+  const noteEl = note ? (
+    <span className="ml-1 font-normal text-muted-foreground" title={note}>
+      · {note}
+    </span>
+  ) : null
   if (status === "malicious")
     return (
       <span className="inline-flex items-center gap-1 font-semibold text-destructive">
         <ShieldX className="size-3.5" aria-hidden /> {t("net.cellMalicious")}
+        {noteEl}
       </span>
     )
   if (status === "suspicious")
     return (
       <span className="inline-flex items-center gap-1" style={{ color: "var(--gold)" }}>
         <ShieldAlert className="size-3.5" aria-hidden /> {t("net.cellSuspicious")}
+        {noteEl}
       </span>
     )
   return (
@@ -190,7 +198,10 @@ export function NetworkTable({
                       {g.conns.length === 1 ? g.conns[0].dst_port : ""}
                     </td>
                     <td className="px-2.5 py-2">
-                      <StatusCell status={g.worst} />
+                      <StatusCell
+                        status={g.worst}
+                        note={g.conns.length === 1 ? g.conns[0].threat_note : undefined}
+                      />
                     </td>
                     <td className="px-2.5 py-2 font-mono text-foreground/90">{g.total}</td>
                     <td className="px-2.5 py-2 font-mono text-muted-foreground">
@@ -222,7 +233,7 @@ export function NetworkTable({
                             {c.dst_port}
                           </td>
                           <td className="px-2.5 py-1.5">
-                            <StatusCell status={c.threat_status} />
+                            <StatusCell status={c.threat_status} note={c.threat_note} />
                           </td>
                           <td className="px-2.5 py-1.5 font-mono text-foreground/90">{c.count}</td>
                           <td className="px-2.5 py-1.5 font-mono text-muted-foreground">

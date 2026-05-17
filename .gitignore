@@ -9,6 +9,9 @@ bin/
 # Öğrenilmiş baseline profili (çalışma anı verisi, makineye özel)
 baseline.json
 
+# Threat-intel feed disk cache'i (çalışma anı verisi)
+threatfeed.json
+
 # TypeScript incremental build bilgisi
 *.tsbuildinfo
 

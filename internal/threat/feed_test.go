@@ -1,0 +1,184 @@
+package threat
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const sampleFeed = `[
+  {"ip_address":"203.0.113.10","port":443,"status":"online","malware":"QakBot","first_seen_utc":"2026-07-01 10:00:00"},
+  {"ip_address":"203.0.113.11","port":447,"status":"offline","malware":"Emotet","first_seen_utc":"2026-06-01 09:00:00"},
+  {"ip_address":"not-an-ip","port":1,"status":"online","malware":"X","first_seen_utc":""}
+]`
+
+func newFeedServer(t *testing.T, body string, status int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestFeedFetchAndStatus(t *testing.T) {
+	srv := newFeedServer(t, sampleFeed, http.StatusOK)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+
+	u.refresh()
+
+	if got := db.Lookup("203.0.113.10"); got != StatusMalicious {
+		t.Fatalf("online C2 malicious olmalıydı: %s", got)
+	}
+	if got := db.Lookup("203.0.113.11"); got != StatusSuspicious {
+		t.Fatalf("offline C2 suspicious olmalıydı: %s", got)
+	}
+	if note := db.Note("203.0.113.10"); note != "Feodo C2: QakBot" {
+		t.Fatalf("beklenmeyen not: %q", note)
+	}
+	s := u.Status()
+	if s.Count != 2 || s.LastError != "" {
+		t.Fatalf("beklenmeyen durum: %+v", s)
+	}
+}
+
+const sampleThreatFox = `{
+  "1847818": [{"ioc_value":"78.17.212.136:443","ioc_type":"ip:port","threat_type":"botnet_cc","malware_printable":"Cobalt Strike","confidence_level":75}],
+  "1847817": [{"ioc_value":"59.110.23.216:8181","ioc_type":"ip:port","threat_type":"botnet_cc","malware_printable":"Sliver","confidence_level":40}],
+  "1847816": [{"ioc_value":"evil.example.com","ioc_type":"domain","threat_type":"botnet_cc","malware_printable":"X","confidence_level":90}]
+}`
+
+func TestThreatFoxParse(t *testing.T) {
+	srv := newFeedServer(t, sampleThreatFox, http.StatusOK)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("78.17.212.136"); got != StatusMalicious {
+		t.Fatalf("yüksek güvenli IOC malicious olmalıydı: %s", got)
+	}
+	if got := db.Lookup("59.110.23.216"); got != StatusSuspicious {
+		t.Fatalf("düşük güvenli IOC suspicious olmalıydı: %s", got)
+	}
+	if note := db.Note("78.17.212.136"); note != "ThreatFox: Cobalt Strike (botnet_cc)" {
+		t.Fatalf("beklenmeyen not: %q", note)
+	}
+	if s := u.Status(); s.Count != 2 {
+		t.Fatalf("domain tipli IOC atlanmalıydı: %+v", s)
+	}
+}
+
+func TestMultiFeedMergePartialFailure(t *testing.T) {
+	good := newFeedServer(t, sampleFeed, http.StatusOK)
+	bad := newFeedServer(t, "", http.StatusInternalServerError)
+	db := New()
+	u := NewUpdater(db, "", time.Hour, "", nil)
+	u.urls = []string{bad.URL, good.URL} // biri çöker, diğeri çalışır
+
+	u.refresh()
+
+	if got := db.Lookup("203.0.113.10"); got != StatusMalicious {
+		t.Fatalf("sağlam feed işlenmeliydi: %s", got)
+	}
+	s := u.Status()
+	if s.Count != 2 || s.LastError == "" {
+		t.Fatalf("kısmi başarı: sayı + hata birlikte beklenirdi: %+v", s)
+	}
+}
+
+func TestFeedReplaceDropsStaleEntries(t *testing.T) {
+	srv := newFeedServer(t, sampleFeed, http.StatusOK)
+	db := New()
+	// Önceki feed turundan kalan, artık listede olmayan IP.
+	db.ReplaceSource(SourceFeed, map[string]Entry{
+		"198.51.100.99": {Status: StatusMalicious, Note: "eski C2"},
+	})
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("198.51.100.99"); got != StatusClean {
+		t.Fatalf("feed'den düşen IP temizlenmeliydi: %s", got)
+	}
+	if got := db.Lookup("203.0.113.10"); got != StatusMalicious {
+		t.Fatalf("yeni feed girdisi kaybolmuş: %s", got)
+	}
+}
+
+func TestFeedErrorKeepsExisting(t *testing.T) {
+	srv := newFeedServer(t, "sunucu hatası", http.StatusInternalServerError)
+	db := New()
+	db.ReplaceSource(SourceFeed, map[string]Entry{
+		"198.51.100.5": {Status: StatusMalicious},
+	})
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("198.51.100.5"); got != StatusMalicious {
+		t.Fatalf("hata durumunda mevcut liste korunmalıydı: %s", got)
+	}
+	if s := u.Status(); s.LastError == "" {
+		t.Fatal("durumda hata mesajı bekleniyordu")
+	}
+}
+
+func TestFeedAuthErrorMessage(t *testing.T) {
+	srv := newFeedServer(t, "", http.StatusUnauthorized)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+	s := u.Status()
+	if !strings.Contains(s.LastError, "Auth-Key") || !strings.Contains(s.LastError, EnvAuthKey) {
+		t.Fatalf("auth hatası yönlendirme içermeli: %q", s.LastError)
+	}
+}
+
+func TestFeedCacheRoundtrip(t *testing.T) {
+	srv := newFeedServer(t, sampleFeed, http.StatusOK)
+	cache := filepath.Join(t.TempDir(), "threatfeed.json")
+
+	// İlk süreç: indir + cache'e yaz.
+	db1 := New()
+	u1 := NewUpdater(db1, srv.URL, time.Hour, cache, nil)
+	u1.refresh()
+	if _, err := os.Stat(cache); err != nil {
+		t.Fatalf("cache yazılmamış: %v", err)
+	}
+
+	// "Restart": yeni DB, ağ yokken cache'ten yükle.
+	db2 := New()
+	u2 := NewUpdater(db2, "http://127.0.0.1:1/olmayan", time.Hour, cache, nil)
+	n, at, err := u2.loadCache()
+	if err != nil || n != 2 {
+		t.Fatalf("cache yüklenemedi: n=%d err=%v", n, err)
+	}
+	if at.IsZero() {
+		t.Fatal("cache zaman damgası boş")
+	}
+	if got := db2.Lookup("203.0.113.10"); got != StatusMalicious {
+		t.Fatalf("cache'ten yüklenen IP malicious olmalıydı: %s", got)
+	}
+	if note := db2.Note("203.0.113.11"); note != "Feodo C2: Emotet (offline)" {
+		t.Fatalf("cache notu bozulmuş: %q", note)
+	}
+}
+
+func TestStaticListSurvivesFeedReplace(t *testing.T) {
+	db := New()
+	static := db.Count()
+	if static == 0 {
+		t.Skip("gömülü liste boş")
+	}
+	db.ReplaceSource(SourceFeed, map[string]Entry{
+		"203.0.113.50": {Status: StatusMalicious},
+	})
+	db.ReplaceSource(SourceFeed, map[string]Entry{}) // feed boşaldı
+	if db.Count() != static {
+		t.Fatalf("statik kayıtlar feed değişiminden etkilenmemeliydi: %d != %d", db.Count(), static)
+	}
+}

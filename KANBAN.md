@@ -107,6 +107,22 @@
   - [ ] canlı doğrulama (sudo restart + sahte ters kabuk / memfd exec tetikle)
   - [ ] LOLBin sıralı event zinciri (yaşam boyu syscall kümesinden diziye)
 
+- **Threat-intel feed** (Faz 5 öne çekildi) — `internal/threat/feed.go`:
+  - [x] Binary içi updater: açılışta + 6 saatte bir abuse.ch ThreatFox
+        (ip:port, ~2600 IOC) + Feodo Tracker (JSON) indirir, biçim otomatik
+        algılanır, kaynaklar birleşir; kısmi hata mevcut listeyi bozmaz
+  - [x] Disk cache (`threatfeed.json`, atomik yazım): restart offline başlar,
+        arkada tazesi iner; gömülü liste + EMBRA_THREATLIST ayrı kaynak olarak
+        korunur (feed yenilenince yalnız feed kayıtları değişir)
+  - [x] Güven düzeyi eşlemesi: online C2 / confidence≥50 → malicious;
+        offline / düşük güven → suspicious; not alanı malware ailesini taşır
+        ve ağ tablosu + connect event mesajında görünür
+  - [x] `GET /api/threat` durum ucu; ayar rules.yaml `threat_feed`
+        (interval_hours, url; negatif = kapalı); Auth-Key: EMBRA_ABUSECH_KEY
+  - [ ] canlı doğrulama (sudo restart → log "feed güncellendi: N C2 IP'si")
+  - [ ] VirusTotal isteğe bağlı zenginleştirme (analist tıklayınca tek IP
+        sorgusu, token korumalı — feed değil; kota 4/dk zaten feed'e uymaz)
+
 ## ⬜ Sıradaki (öncelikli)
 
 - **Faz 1.6 canlı doğrulama** — yeni 7 event'i bilerek tetikleyip feed'de doğru

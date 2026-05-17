@@ -14,6 +14,16 @@ learning:
 noise:
   window_seconds: 60
 
+# Threat-intel feed: binary açılışta + her interval_hours'ta abuse.ch Feodo
+# Tracker'dan (JSON) aktif botnet C2 IP listesini indirir, threatfeed.json
+# olarak cache'ler (restart offline çalışır). Lookup'lar lokaldir; hiçbir
+# bağlantı hedefi dış servise gönderilmez. abuse.ch Auth-Key isterse
+# EMBRA_ABUSECH_KEY ortam değişkenine koy (ücretsiz: https://auth.abuse.ch/).
+# interval_hours: 0/eksik = varsayılan (6), negatif = feed kapalı.
+# url: boş = varsayılan Feodo Tracker.
+threat_feed:
+  interval_hours: 6
+
 profiles:
   nginx:
     expected: [read, write, openat, accept, connect, epoll_wait, sendto, recvfrom]

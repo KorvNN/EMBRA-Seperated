@@ -7,10 +7,19 @@ package rules
 
 // Config, configs/rules.yaml dosyasının tamamını temsil eder.
 type Config struct {
-	Learning Learning           `yaml:"learning"`
-	Noise    Noise              `yaml:"noise"`
-	Profiles map[string]Profile `yaml:"profiles"`
-	Lolbins  []Lolbin           `yaml:"lolbins"`
+	Learning   Learning           `yaml:"learning"`
+	Noise      Noise              `yaml:"noise"`
+	ThreatFeed ThreatFeed         `yaml:"threat_feed"`
+	Profiles   map[string]Profile `yaml:"profiles"`
+	Lolbins    []Lolbin           `yaml:"lolbins"`
+}
+
+// ThreatFeed, threat-intel feed güncelleyicisinin (internal/threat) ayarı.
+// IntervalHours: 0/eksik = varsayılan (6 saat), negatif = feed kapalı.
+// URL boşsa varsayılan feed (abuse.ch Feodo Tracker) kullanılır.
+type ThreatFeed struct {
+	IntervalHours int    `yaml:"interval_hours"`
+	URL           string `yaml:"url"`
 }
 
 // Noise, tekrarlayan telemetri bastırıcısının (internal/noise) ayarı.
