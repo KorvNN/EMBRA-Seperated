@@ -94,13 +94,24 @@
   - [ ] canlı doğrulama (zaman alanları için sudo restart gerekir; eski
         binary'de saat sütunları "—" gösterir)
 
+- **Korelasyon katmanı** (`internal/correlate`) — Sigma tek-event ötesi:
+  - [x] memfd→exec dosyasız yürütme zinciri (critical): "memfd:" yolu tek
+        başına; /proc/*/fd yolu ancak pencere içi memfd_create ile
+  - [x] Ters kabuk zinciri (high): kabuk exec'i → aynı sürecin dış bağlantısı
+        (bash /dev/tcp) VE dışa bağlanan ağ aracının (nc/socat/python...)
+        kabuk çocuğu (nc -e); soyağacı zinciri alarm mesajında ("bash → nc → sh")
+  - [x] Yanlış-pozitif korumaları canlı veriyle bulundu: systemd-executor
+        (memfd "sd-executor-state" + /proc/self/fd exec), sh -c "exec node"
+        (aynı PID'de görüntü değişimi), loopback muaf — 2000-event replay 0 FP
+  - [x] UI: [KORELASYON] kaynak rozeti; dedup 2 dk/zincir
+  - [ ] canlı doğrulama (sudo restart + sahte ters kabuk / memfd exec tetikle)
+  - [ ] LOLBin sıralı event zinciri (yaşam boyu syscall kümesinden diziye)
+
 ## ⬜ Sıradaki (öncelikli)
 
 - **Faz 1.6 canlı doğrulama** — yeni 7 event'i bilerek tetikleyip feed'de doğru
   tag+severity teyidi (sudo restart gerektirir): unshare --user, sahte insmod,
   /var/log altında silme, ham soket, mount denemesi
-- **Kendi korelasyon** (Sigma tek-event ötesi): exec soyağacı + zaman penceresi;
-  **memfd→exec fileless zinciri**; LOLBin sıralı event zinciri
 - **Faz 1.7 adayı — rootkit/entegrite tarayıcısı** (Tracee derive fikri):
   gizli kernel modülü, hooked syscall/seq_ops; periyodik kernel-state taraması
 

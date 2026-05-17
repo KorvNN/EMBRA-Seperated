@@ -17,6 +17,7 @@ import (
 	"embra/internal/collector"
 	"embra/internal/collector/execmon"
 	"embra/internal/collector/tetragon"
+	"embra/internal/correlate"
 	"embra/internal/detect"
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
@@ -227,6 +228,13 @@ func main() {
 	} else {
 		clog.Info("Detect", "Sigma kuralı yok (%s) — tespit motoru devre dışı", sigmaDir)
 	}
+
+	// 4.6. Korelasyon katmanı: tek-event Sigma'nın göremediği çok-adımlı
+	// desenler (memfd→exec dosyasız yürütme, ters kabuk zinciri) — zaman
+	// penceresi + süreç soyağacıyla. Alarmlar aynı akışa (bus) düşer.
+	cor := correlate.New(0, b.Publish)
+	go cor.Run(b.Subscribe(1024))
+	clog.OK("Correlate", "korelasyon katmanı devrede (dosyasız yürütme + ters kabuk zinciri)")
 
 	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)
 	scanner := hardening.New()

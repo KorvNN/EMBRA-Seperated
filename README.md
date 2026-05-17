@@ -29,6 +29,10 @@ birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedi
 - **Sigma tespit motoru** (`internal/detect`): tek kural formatı Sigma;
   event'leri Sigma taksonomisine eşleyip `configs/sigma/` kurallarına karşı
   değerlendirir, eşleşmeleri alarm olarak timeline'a basar.
+- **Korelasyon katmanı** (`internal/correlate`): tek-event kuralların
+  göremediği çok-adımlı desenler — memfd→exec dosyasız yürütme, ters kabuk
+  zinciri — zaman penceresi + süreç soyağacıyla; alarm mesajında
+  "bash → nc → sh" zinciri.
 
 ## Mimari
 

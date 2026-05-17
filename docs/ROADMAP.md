@@ -106,10 +106,14 @@ Tek kural formatı Sigma (İlke 2).
 ve **`cmd/embra/main.go`'ya BAĞLI** — açılışta `configs/sigma/` yüklenir, detector
 bus'a abone olur, eşleşmeler alarm event'i olarak timeline'a düşer (uçtan uca
 duman testiyle doğrulandı). **SigmaHQ Linux ruleset gömülü (2026-07-08):**
-118 kural (`configs/sigma/linux/`, DRL + attribution); motor bunun için joker
+133 kural (`configs/sigma/linux*/`, DRL + attribution); motor bunun için joker
 (`*`/`?`), null semantiği ve bilinmeyen-modifier reddiyle güçlendirildi;
-field-mapping canlı 2000-event replay ile doğrulandı. Sıradaki iş: korelasyon
-(memfd→exec zinciri, soyağacı + zaman penceresi) + ParentImage eşlemesi.
+field-mapping canlı 2000-event replay ile doğrulandı; ParentImage eşlemesi tamam.
+**Korelasyon katmanı devrede (2026-07-10):** `internal/correlate` — memfd→exec
+dosyasız yürütme zinciri (critical) + ters kabuk zinciri (kabuk→dış bağlantı /
+ağ aracı→kabuk çocuğu, high), exec soyağacıyla ("bash → nc → sh") zincir metni;
+systemd-executor ve `sh -c "exec ..."` desenlerine karşı yanlış-pozitif
+korumalı, canlı 2000-event replay'de 0 FP. Sıradaki: LOLBin sıralı event zinciri.
 
 Bileşenler:
 - **Sigma değerlendirici**: şu an gömülü alt-küme değerlendirici (`internal/detect`

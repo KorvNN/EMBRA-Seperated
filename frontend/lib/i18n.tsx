@@ -74,6 +74,7 @@ const dict = {
   "src.lolbin": { tr: "LOLBIN", en: "LOLBIN" },
   "src.profile": { tr: "KURAL", en: "RULE" },
   "src.baseline": { tr: "PROFİL", en: "PROFILE" },
+  "src.correlation": { tr: "KORELASYON", en: "CORRELATION" },
 
   /* --- Davranış profilleri paneli --- */
   "base.title": { tr: "Davranış Profilleri", en: "Behavior Profiles" },

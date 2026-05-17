@@ -219,7 +219,7 @@ export function AlertsPanel({
                       >
                         {/* Kaynak etiketi sözlükten (baseline → PROFİL vb.);
                             bilinmeyen kaynak olduğu gibi büyütülür. */}
-                        [{["sigma", "lolbin", "profile", "baseline"].includes(a.source)
+                        [{["sigma", "lolbin", "profile", "baseline", "correlation"].includes(a.source)
                           ? t(`src.${a.source}` as Parameters<typeof t>[0])
                           : a.source.toUpperCase()}]
                       </span>
