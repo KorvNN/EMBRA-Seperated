@@ -70,7 +70,7 @@ type Correlator struct {
 	now     func() time.Time // testlerde sahte saat
 
 	mu        sync.Mutex
-	memfd     map[uint32]memfdRec // pid → son memfd_create (adıyla)
+	memfd     map[uint32]memfdRec  // pid → son memfd_create (adıyla)
 	shellExec map[uint32]time.Time // pid → kabuk exec zamanı
 	conn      map[uint32]connRec   // pid → son dış (loopback olmayan) bağlantı
 	lineage   map[uint32]procRec   // pid → exec kimliği (soyağacı)

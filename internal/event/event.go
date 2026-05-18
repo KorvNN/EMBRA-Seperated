@@ -1,12 +1,8 @@
 // internal/event/event.go
 //
 // Ortak event modeli. Kaynağı ne olursa olsun (kendi eBPF collector'ımız,
-// Tetragon, Falco, hardening scanner...) her olay bu şablona normalize
-// edilir; store ve korelasyon katmanı yalnızca bu tipi tanır.
-//
-// Alanların bir kısmı bugün boş kalır (Binary, Container gibi) — bunlar
-// Tetragon/Falco entegrasyonuyla dolmaya başlayacağı için şablon baştan
-// geniş tutulmuştur.
+// Tetragon, hardening scanner...) her olay bu şablona normalize edilir;
+// store ve tespit/korelasyon katmanları yalnızca bu tipi tanır.
 package event
 
 import "time"
@@ -14,8 +10,8 @@ import "time"
 // Kaynak sabitleri (Event.Source).
 const (
 	SourceEmbra     = "embra"     // kendi eBPF collector'ımız + rules engine
-	SourceTetragon  = "tetragon"  // Tetragon export (Faz 1)
-	SourceFalco     = "falco"     // Falco alert çıkışı (Faz 2)
+	SourceTetragon  = "tetragon"  // opsiyonel Tetragon export akışı
+	SourceFalco     = "falco"     // opsiyonel Falco alert çıkışı
 	SourceHardening = "hardening" // hardening scanner bulguları
 )
 
@@ -23,8 +19,8 @@ const (
 const (
 	TypeNetConnect  = "net_connect"  // dışa doğru bağlantı denemesi
 	TypeAlert       = "alert"        // kural/korelasyon motorunun ürettiği alarm
-	TypeProcessExec = "process_exec" // process başlangıcı (Tetragon ile)
-	TypeProcessExit = "process_exit" // process bitişi (Tetragon ile)
+	TypeProcessExec = "process_exec" // process başlangıcı
+	TypeProcessExit = "process_exit" // process bitişi
 	TypeFileOpen    = "file_open"    // hassas dosyaya erişim (izleme listesi)
 	TypePtrace      = "ptrace"       // müdahaleci ptrace (injection/debug)
 	TypeSetID       = "setid"        // kimlik değiştirme (setuid ailesi)

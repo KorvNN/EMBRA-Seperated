@@ -59,9 +59,8 @@ export default function Page() {
 function Console() {
   const { t, prefs, hydrated } = useI18n()
   const [nav, setNav] = useState<NavId>("dashboard")
-  // Açılış görünümü: URL hash'i (#network gibi) varsa o kazanır — refresh
-  // aynı sekmede kalır. Hash yoksa açılış görünümü tercihi BİR KEZ
-  // uygulanır — sonrasında ayarı değiştirmek görünümü zıplatmaz.
+  // Açılış görünümü: URL hash'i (#network gibi) varsa o kazanır; yoksa
+  // açılış tercihi hydration sonrası bir kez uygulanır.
   const [navApplied, setNavApplied] = useState(false)
   useEffect(() => {
     if (hydrated && !navApplied) {
@@ -70,7 +69,7 @@ function Console() {
       setNavApplied(true)
     }
   }, [hydrated, navApplied, prefs.defaultNav])
-  // Sekme değişince hash'i güncelle (replaceState: geri tuşu kirlenmez).
+  // Sekme değişince hash replaceState ile güncellenir (geçmişe yazmaz).
   const goNav = useCallback((id: NavId) => {
     setNav(id)
     window.history.replaceState(null, "", `#${id}`)
@@ -82,7 +81,6 @@ function Console() {
   const [scanning, setScanning] = useState(false)
   const [backendOk, setBackendOk] = useState(true)
   const [selectedPid, setSelectedPid] = useState<number | null>(null)
-  // Arama kutusu topbar'dan kaldırıldı; panellerin filtre prop'u boş kalır.
   const search = ""
   const [token, setToken] = useState("")
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -233,8 +231,8 @@ function Console() {
     [select],
   )
 
-  // Dashboard'da inceleme paneli yok: oradaki panellerden seçim popup
-  // ile açılır; sabit boş panel yer kaplıyordu.
+  // İnceleme paneli yalnız Anomaliler ve Süreç Ağacı'nda; dashboard'da
+  // seçim popup ile açılır.
   const showInspector = nav === "alerts" || nav === "tree"
 
   return (
@@ -316,9 +314,8 @@ function Console() {
           )}
         </div>
 
-        {/* Aksiyon barı yalnız Süreç Ağacı'nda: orada satır içi buton yok,
-            tek aksiyon yolu bu bar. Anomaliler'de her satırda buton zaten
-            var — bar orada mükerrerdi. */}
+        {/* Aksiyon barı yalnız Süreç Ağacı'nda; Anomaliler'de aksiyon
+            butonları satır içindedir. */}
         {nav === "tree" && (
           <ActionBar
             pid={selectedPid}

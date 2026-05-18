@@ -75,8 +75,7 @@ func main() {
 	threats := threat.New()
 	clog.OK("Threat", "%d zararlı IP yüklendi", threats.Count())
 
-	// 2.5. Event bus + kalıcı timeline store'u başlat.
-	// Tüm kaynaklar (netmon, rules engine, ileride tetragon/falco) bus'a
+	// 2.5. Event bus + kalıcı timeline store'u başlat. Tüm kaynaklar bus'a
 	// yazar; store aboneliği event'leri SQLite'a kalıcılar.
 	b := bus.New()
 	dbPath := os.Getenv("EMBRA_DB")
@@ -155,9 +154,8 @@ func main() {
 	}
 
 	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
-	// filtreden geçerek yazar (hp-manager'ın 2 saniyede bir nvidia-smi
-	// spawn'ı gibi desenler timeline'ı boğmasın). Alarmlar bastırılmaz;
-	// pencere configs/rules.yaml → noise.window_seconds ile ayarlanır.
+	// filtreden geçerek yazar. Alarmlar bastırılmaz; pencere
+	// configs/rules.yaml → noise.window_seconds ile ayarlanır.
 	noiseWindow := 60 * time.Second
 	if cfg != nil {
 		if s := cfg.Noise.WindowSeconds; s < 0 {
@@ -238,7 +236,7 @@ func main() {
 		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
 	}
 
-	// 4.5. Sigma tespit motoru (Faz 3): configs/sigma altındaki kuralları
+	// 4.5. Sigma tespit motoru: configs/sigma altındaki kuralları
 	// yükler, bus'a abone olur ve eşleşmeleri alarm event'i olarak geri
 	// yayınlar (timeline + UI aynı akıştan görür). Kural yoksa motor
 	// sessizce devre dışı kalır — collector'ları etkilemez.

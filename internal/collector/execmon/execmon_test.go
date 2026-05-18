@@ -57,9 +57,9 @@ func TestExitReason(t *testing.T) {
 		code uint32
 		want string
 	}{
-		{0, ""},               // temiz çıkış — ek yok
-		{1 << 8, " (kod 1)"},  // exit(1)
-		{9, " (sinyal 9)"},    // SIGKILL
+		{0, ""},                // temiz çıkış — ek yok
+		{1 << 8, " (kod 1)"},   // exit(1)
+		{9, " (sinyal 9)"},     // SIGKILL
 		{0x8b, " (sinyal 11)"}, // SIGSEGV + core dump biti
 	}
 	for _, c := range cases {
@@ -76,15 +76,15 @@ func TestClassifyOpen(t *testing.T) {
 		sev   string
 		ok    bool
 	}{
-		{"/etc/shadow", oRdonly, "critical", true},           // gizli veri okuması bile kritik
-		{"/etc/passwd", oRdonly, "", false},                  // NSS okuması gürültü
-		{"/etc/passwd", oWronly, "high", true},               // ama yazma önemli
-		{"/etc/sudoers", oRdonly, "high", true},              // her sudo'da görünür
+		{"/etc/shadow", oRdonly, "critical", true}, // gizli veri okuması bile kritik
+		{"/etc/passwd", oRdonly, "", false},        // NSS okuması gürültü
+		{"/etc/passwd", oWronly, "high", true},     // ama yazma önemli
+		{"/etc/sudoers", oRdonly, "high", true},    // her sudo'da görünür
 		{"/etc/sudoers.d/evil", oWronly | oCreat, "critical", true},
-		{"/home/kroven/.ssh/id_rsa", oRdonly, "high", true},  // anahtar hırsızlığı
+		{"/home/kroven/.ssh/id_rsa", oRdonly, "high", true}, // anahtar hırsızlığı
 		{"/home/kroven/.ssh/authorized_keys", oWronly, "critical", true},
-		{"/etc/ld.so.cache", oRdonly, "", false},             // liste dışı okuma
-		{"/etc/hosts", oWronly | oTrunc, "medium", true},     // liste dışı ama /etc yazması
+		{"/etc/ld.so.cache", oRdonly, "", false},         // liste dışı okuma
+		{"/etc/hosts", oWronly | oTrunc, "medium", true}, // liste dışı ama /etc yazması
 		{"/etc/cron.d/job", oRdonly, "medium", true},
 	}
 	for _, c := range cases {

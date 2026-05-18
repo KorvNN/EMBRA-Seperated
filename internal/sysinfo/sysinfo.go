@@ -17,24 +17,24 @@ import (
 // Specs, oturum boyunca değişmeyen statik künye (bir kez okunur).
 type Specs struct {
 	Hostname   string `json:"hostname"`
-	Kernel     string `json:"kernel"`      // uname -r
-	Arch       string `json:"arch"`        // amd64, arm64…
-	CPUModel   string `json:"cpu_model"`   // /proc/cpuinfo model name
-	CPUCores   int    `json:"cpu_cores"`   // mantıksal çekirdek sayısı
+	Kernel     string `json:"kernel"`    // uname -r
+	Arch       string `json:"arch"`      // amd64, arm64…
+	CPUModel   string `json:"cpu_model"` // /proc/cpuinfo model name
+	CPUCores   int    `json:"cpu_cores"` // mantıksal çekirdek sayısı
 	MemTotalKB uint64 `json:"mem_total_kb"`
-	OS         string `json:"os"`          // /etc/os-release PRETTY_NAME
+	OS         string `json:"os"` // /etc/os-release PRETTY_NAME
 }
 
 // Metrics, her istekte yeniden hesaplanan anlık kullanım.
 type Metrics struct {
-	CPUPercent  float64 `json:"cpu_percent"` // tüm çekirdekler toplamı, 0-100
-	CPUTempC    float64 `json:"cpu_temp_c"`  // paket sıcaklığı (°C), 0 = okunamadı
-	CPUFreqMHz  float64 `json:"cpu_freq_mhz"`
-	MemUsedKB   uint64  `json:"mem_used_kb"`
-	MemTotalKB  uint64  `json:"mem_total_kb"`
-	MemPercent  float64 `json:"mem_percent"`
-	SwapUsedKB  uint64  `json:"swap_used_kb"`
-	SwapTotalKB uint64  `json:"swap_total_kb"`
+	CPUPercent   float64 `json:"cpu_percent"` // tüm çekirdekler toplamı, 0-100
+	CPUTempC     float64 `json:"cpu_temp_c"`  // paket sıcaklığı (°C), 0 = okunamadı
+	CPUFreqMHz   float64 `json:"cpu_freq_mhz"`
+	MemUsedKB    uint64  `json:"mem_used_kb"`
+	MemTotalKB   uint64  `json:"mem_total_kb"`
+	MemPercent   float64 `json:"mem_percent"`
+	SwapUsedKB   uint64  `json:"swap_used_kb"`
+	SwapTotalKB  uint64  `json:"swap_total_kb"`
 	Load1        float64 `json:"load1"`
 	Load5        float64 `json:"load5"`
 	Load15       float64 `json:"load15"`

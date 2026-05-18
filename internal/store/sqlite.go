@@ -38,8 +38,8 @@ func OpenSQLite(path string) (*SQLite, error) {
 	db.SetMaxOpenConns(1)
 
 	pragmas := []string{
-		"PRAGMA journal_mode=WAL",     // yazar okuyucuyu bloklamasın
-		"PRAGMA synchronous=NORMAL",   // WAL ile güvenli, belirgin hızlı
+		"PRAGMA journal_mode=WAL",   // yazar okuyucuyu bloklamasın
+		"PRAGMA synchronous=NORMAL", // WAL ile güvenli, belirgin hızlı
 		"PRAGMA busy_timeout=5000",
 	}
 	for _, p := range pragmas {

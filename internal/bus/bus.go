@@ -1,8 +1,7 @@
 // internal/bus/bus.go
 //
-// Basit in-process pub/sub. Collector'lar (netmon, rules engine, ileride
-// tetragon/falco adapter'ları) Publish ile event basar; aboneler (store,
-// korelasyon) kendi kanallarından okur.
+// Basit in-process pub/sub. Collector'lar Publish ile event basar;
+// aboneler (store, tespit, korelasyon) kendi kanallarından okur.
 //
 // Publish asla bloklamaz: abonenin buffer'ı doluysa event o abone için
 // düşürülür ve sayaç artar. Yavaş bir tüketici hiçbir collector'ı

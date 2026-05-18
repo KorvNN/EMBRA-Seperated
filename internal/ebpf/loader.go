@@ -77,7 +77,6 @@ func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
 		{"syscalls", "sys_enter_finit_module", objs.TpFinitModule},
 		{"syscalls", "sys_enter_delete_module", objs.TpDeleteModule},
 		{"syscalls", "sys_enter_memfd_create", objs.TpMemfd},
-		// Faz 1.6 — genişletilmiş collector matrisi
 		{"syscalls", "sys_enter_bpf", objs.TpBpf},
 		{"syscalls", "sys_enter_setgid", objs.TpSetgid},
 		{"syscalls", "sys_enter_setregid", objs.TpSetregid},

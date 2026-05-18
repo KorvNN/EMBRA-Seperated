@@ -1,9 +1,8 @@
 // internal/noise — tekrarlayan telemetri bastırıcısı.
 //
-// Aynı olayın kısa aralıkla yüzlerce kez timeline'a düşmesi (hp-manager'ın
-// her 2 saniyede nvidia-smi spawn etmesi, aynı hedefe tekrar tekrar
-// connect, tarayıcının memfd seli…) feed'i okunmaz yapar ve veritabanını
-// şişirir. Suppressor, collector'larla bus arasına girer: pencere içinde
+// Aynı olayın kısa aralıkla yüzlerce kez timeline'a düşmesi (bir servisin
+// aynı komutu saniyeler arayla spawn etmesi, aynı hedefe tekrarlanan
+// connect…) feed'i okunmaz yapar ve veritabanını şişirir. Suppressor, collector'larla bus arasına girer: pencere içinde
 // aynı anahtarla gelen olaylardan yalnız İLKİ geçer, gerisi sayılır.
 // Pencere kapanıp olay yeniden geçtiğinde bastırılan tekrar sayısı
 // Fields["suppressed"] ile taşınır — bilgi kaybolmaz, sıkışır.

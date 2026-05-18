@@ -3,9 +3,9 @@
 // Hardening Scanner — sistemin güvenlik sıkılaştırma durumunu pasif olarak
 // denetler. Hiçbir şeyi değiştirmez; yalnızca rapor üretir.
 //
-//	1) SUID/SGID dosyaları       (find / -perm -4000 / -2000)
-//	2) SSH konfigürasyonu        (/etc/ssh/sshd_config analizi)
-//	3) Dinlenen TCP portları     (ss -tlnp)
+//  1. SUID/SGID dosyaları       (find / -perm -4000 / -2000)
+//  2. SSH konfigürasyonu        (/etc/ssh/sshd_config analizi)
+//  3. Dinlenen TCP portları     (ss -tlnp)
 //
 // Tarama maliyetli olduğundan (özellikle find), sonuç önbelleğe alınır ve
 // arka planda periyodik olarak yenilenir; HTTP handler önbelleği okur.

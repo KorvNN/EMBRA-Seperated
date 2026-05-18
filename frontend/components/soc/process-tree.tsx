@@ -270,7 +270,7 @@ export function ProcessTree({
     })
 
   // Kernel thread ağacı (kthreadd + altı) soluk gösterilir ve varsayılan
-  // katlanır — kworker'lar tree'yi kalabalıklaştırıp sürekli kaydırıyordu.
+  // olarak katlanır.
   const kernelPids = useMemo(() => collectKernelPids(snapshot), [snapshot])
   const kthreaddCollapsed = useRef(false)
   useEffect(() => {
