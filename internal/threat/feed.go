@@ -31,6 +31,23 @@ import (
 var DefaultFeedURLs = []string{
 	"https://threatfox.abuse.ch/export/json/ip-port/recent/",
 	"https://feodotracker.abuse.ch/downloads/ipblocklist.json",
+	"https://siberguvenlik.gov.tr/api/address/index?type=ip&per-page=1000",
+	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+	"https://cinsscore.com/list/ci-badguys.txt",
+	"https://lists.blocklist.de/lists/all.txt",
+}
+
+// txtFeedMeta, düz metin feed'lerin (satır başına bir IP; metin meta veri
+// taşımaz) host'a göre etiketi ve tehdit durumudur. C2/ele geçirilmiş sunucu
+// listeleri malicious; saldırgan/tarayıcı listeleri suspicious'tur (dışa
+// giden bir bağlantının hedefi olmaları C2 kadar kesin bir gösterge değildir).
+var txtFeedMeta = map[string]struct {
+	note   string
+	status string
+}{
+	"rules.emergingthreats.net": {"Emerging Threats: ele geçirilmiş sunucu", StatusMalicious},
+	"cinsscore.com":             {"CINS Army: aktif saldırgan IP", StatusSuspicious},
+	"lists.blocklist.de":        {"blocklist.de: saldırgan IP", StatusSuspicious},
 }
 
 const (
@@ -56,6 +73,18 @@ type tfEntry struct {
 	ThreatType      string `json:"threat_type"`
 	MalwarePrint    string `json:"malware_printable"`
 	ConfidenceLevel int    `json:"confidence_level"`
+}
+
+// usomPage, USOM (siberguvenlik.gov.tr) address API'sinin tek sayfasıdır.
+// API sayfalıdır: totalCount doluncaya dek ?page=N ile devam edilir.
+type usomPage struct {
+	TotalCount int `json:"totalCount"`
+	Count      int `json:"count"`
+	Models     []struct {
+		URL         string `json:"url"` // type=ip için düz IP
+		Type        string `json:"type"`
+		Criticality int    `json:"criticality_level"` // 1 en yüksek — 10 en düşük
+	} `json:"models"`
 }
 
 // cacheFile, diskteki feed kopyasının biçimidir (threatfeed.json).
@@ -171,8 +200,39 @@ func (u *Updater) refresh() {
 }
 
 // fetch, tek bir feed'i indirir ve biçimini otomatik algılayarak çözer:
-// JSON dizisi → Feodo, JSON nesnesi → ThreatFox.
+// JSON dizisi → Feodo; JSON nesnesi → USOM (sayfalı, "models" alanı) ya da
+// ThreatFox export'u.
 func (u *Updater) fetch(url string) (map[string]Entry, error) {
+	data, err := u.fetchBody(url)
+	if err != nil {
+		return nil, err
+	}
+
+	var entries map[string]Entry
+	switch firstByte(data) {
+	case '[':
+		entries, err = parseFeodo(data)
+	case '{':
+		var up usomPage
+		if json.Unmarshal(data, &up) == nil && len(up.Models) > 0 {
+			entries, err = u.fetchUSOMPages(url, up)
+		} else {
+			entries, err = parseThreatFox(data)
+		}
+	default:
+		entries, err = parsePlainText(data, url)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("feed boş döndü — biçim değişmiş olabilir")
+	}
+	return entries, nil
+}
+
+// fetchBody, tek bir HTTP GET yapıp gövdeyi sınırlı okur.
+func (u *Updater) fetchBody(url string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -193,27 +253,46 @@ func (u *Updater) fetch(url string) (map[string]Entry, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("feed HTTP %d döndü", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
-	if err != nil {
-		return nil, err
-	}
+	return io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
+}
 
-	var entries map[string]Entry
-	switch firstByte(data) {
-	case '[':
-		entries, err = parseFeodo(data)
-	case '{':
-		entries, err = parseThreatFox(data)
-	default:
-		err = fmt.Errorf("tanınmayan feed biçimi (JSON değil)")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("feed boş döndü — biçim değişmiş olabilir")
+// fetchUSOMPages, ilk sayfası çözülmüş USOM feed'inin kalan sayfalarını
+// indirir. Sayfa hatasında o ana kadarki kısmi sonuç kullanılır.
+func (u *Updater) fetchUSOMPages(url string, first usomPage) (map[string]Entry, error) {
+	const maxPages = 50 // güvenlik üst sınırı (per-page=1000 → 50K IP)
+	entries := map[string]Entry{}
+	addUSOM(entries, first)
+	for page := 2; page <= maxPages && len(entries) < first.TotalCount; page++ {
+		data, err := u.fetchBody(fmt.Sprintf("%s&page=%d", url, page))
+		if err != nil {
+			break
+		}
+		var p usomPage
+		if json.Unmarshal(data, &p) != nil || len(p.Models) == 0 {
+			break
+		}
+		addUSOM(entries, p)
 	}
 	return entries, nil
+}
+
+// addUSOM, bir USOM sayfasının IP kayıtlarını Entry haritasına işler.
+// Kritiklik 1 (en yüksek) — 10 (en düşük): 8 ve üstü önem malicious,
+// gerisi suspicious olarak eşlenir.
+func addUSOM(entries map[string]Entry, p usomPage) {
+	for _, m := range p.Models {
+		if m.Type != "ip" || m.URL == "" {
+			continue
+		}
+		status := StatusMalicious
+		if m.Criticality > 8 {
+			status = StatusSuspicious
+		}
+		entries[m.URL] = Entry{
+			Status: status,
+			Note:   fmt.Sprintf("USOM zararlı adres (kritiklik %d)", m.Criticality),
+		}
+	}
 }
 
 // parseFeodo, Feodo Tracker ipblocklist.json dizisini çözer.
@@ -273,6 +352,35 @@ func parseThreatFox(data []byte) (map[string]Entry, error) {
 			}
 			entries[ip] = Entry{Status: status, Note: note}
 		}
+	}
+	return entries, nil
+}
+
+// parsePlainText, satır başına bir IP taşıyan düz metin feed'i çözer
+// ('#' yorum satırları atlanır). Etiket/durum txtFeedMeta'dan gelir;
+// bilinmeyen host için suspicious + host adı kullanılır.
+func parsePlainText(data []byte, feedURL string) (map[string]Entry, error) {
+	meta := struct {
+		note   string
+		status string
+	}{"", StatusSuspicious}
+	if parsed, err := neturl.Parse(feedURL); err == nil {
+		if m, ok := txtFeedMeta[parsed.Hostname()]; ok {
+			meta = m
+		} else {
+			meta.note = parsed.Hostname()
+		}
+	}
+	entries := map[string]Entry{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if net.ParseIP(line) == nil {
+			continue
+		}
+		entries[line] = Entry{Status: meta.status, Note: meta.note}
 	}
 	return entries, nil
 }

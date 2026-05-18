@@ -10,11 +10,20 @@ export type NavId =
   | "baseline"
   | "tree"
   | "network"
+  | "intel"
   | "hardening"
   | "settings"
 
 // Ayarlar en altta ayrı durur; diğerleri operasyon görünümleridir.
-const mainNav: NavId[] = ["dashboard", "alerts", "baseline", "tree", "network", "hardening"]
+const mainNav: NavId[] = [
+  "dashboard",
+  "alerts",
+  "baseline",
+  "tree",
+  "network",
+  "intel",
+  "hardening",
+]
 
 export function Sidebar({
   active,

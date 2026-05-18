@@ -182,3 +182,29 @@ func TestStaticListSurvivesFeedReplace(t *testing.T) {
 		t.Fatalf("statik kayıtlar feed değişiminden etkilenmemeliydi: %d != %d", db.Count(), static)
 	}
 }
+
+const sampleUSOM = `{"totalCount":3,"count":3,"models":[
+  {"id":1,"url":"212.8.248.104","type":"ip","criticality_level":8},
+  {"id":2,"url":"91.92.40.118","type":"ip","criticality_level":9},
+  {"id":3,"url":"kotu.example.com","type":"domain","criticality_level":5}
+]}`
+
+func TestUSOMParse(t *testing.T) {
+	srv := newFeedServer(t, sampleUSOM, http.StatusOK)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("212.8.248.104"); got != StatusMalicious {
+		t.Fatalf("kritiklik 8 malicious olmalıydı: %s", got)
+	}
+	if got := db.Lookup("91.92.40.118"); got != StatusSuspicious {
+		t.Fatalf("kritiklik 9 suspicious olmalıydı: %s", got)
+	}
+	if s := u.Status(); s.Count != 2 {
+		t.Fatalf("domain kaydı atlanmalıydı: %+v", s)
+	}
+	if note := db.Note("212.8.248.104"); !strings.Contains(note, "USOM") {
+		t.Fatalf("beklenmeyen not: %q", note)
+	}
+}

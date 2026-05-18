@@ -16,6 +16,8 @@ import { EventsFeed } from "@/components/soc/events-feed"
 import { SystemMonitor } from "@/components/soc/system-monitor"
 import { SettingsPanel } from "@/components/soc/settings-panel"
 import { BaselinePanel } from "@/components/soc/baseline-panel"
+import { ThreatIntelPanel } from "@/components/soc/threat-intel-panel"
+import { ConfirmDialog } from "@/components/soc/confirm-dialog"
 import { PrefsProvider, useI18n } from "@/lib/i18n"
 import {
   approveBaseline,
@@ -44,6 +46,7 @@ const navIds: NavId[] = [
   "baseline",
   "tree",
   "network",
+  "intel",
   "hardening",
   "settings",
 ]
@@ -106,12 +109,15 @@ function Console() {
         getTimelineAlerts().catch(() => []),
       ])
       setTree(t)
-      // Çift listeleme düzeltmesi: rules engine'in canlı alarmları timeline'a
-      // da basılır — aynı alarm (sebep+PID) iki satır olmasın. Timeline
-      // sürümü kalır (zaman damgası taşır); ×N eki karşılaştırmadan atılır.
-      const seen = new Set(sig.map((s) => `${s.pid}:${s.reason.replace(/ \(×\d+\)$/, "")}`))
+      // Davranış profili sapmaları YALNIZ canlı motordan gelir: "Profile
+      // ekle" onayından sonraki değerlendirmede kendiliğinden düşerler.
+      // Timeline'daki baseline kayıtları tarihçedir (event akışında durur),
+      // paneli doldurmaz. Diğer kaynaklarda timeline sürümü önceliklidir
+      // (zaman damgası taşır); ×N eki karşılaştırmadan atılır.
+      const hist = sig.filter((s) => s.source !== "baseline")
+      const seen = new Set(hist.map((s) => `${s.pid}:${s.reason.replace(/ \(×\d+\)$/, "")}`))
       const live = a.filter((x) => !seen.has(`${x.pid}:${x.reason}`))
-      setRawAlerts([...sig, ...live])
+      setRawAlerts([...hist, ...live])
       setConnections(c)
       setBackendOk(true)
     } catch {
@@ -169,6 +175,20 @@ function Console() {
   }, [pidMap])
   const maliciousCount = connections.filter((c) => c.threat_status === "malicious").length
 
+  // SONLANDIR onayı stilli diyalogla sorulur (window.confirm değil).
+  const [pendingKill, setPendingKill] = useState<number | null>(null)
+  const doAct = useCallback(
+    async (action: "kill" | "suspend", pid: number) => {
+      try {
+        const r = await postAction(action, pid, token.trim())
+        setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+        if (r.success) refresh()
+      } catch (e) {
+        setActionMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+      }
+    },
+    [token, refresh, t],
+  )
   const act = useCallback(
     async (action: "kill" | "suspend", pid: number) => {
       const tk = token.trim()
@@ -180,17 +200,13 @@ function Console() {
         setActionMsg({ ok: false, text: t("page.badToken") })
         return
       }
-      if (action === "kill" && prefs.confirmKill && !window.confirm(t("page.confirmKill", { pid })))
+      if (action === "kill" && prefs.confirmKill) {
+        setPendingKill(pid)
         return
-      try {
-        const r = await postAction(action, pid, tk)
-        setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
-        if (r.success) refresh()
-      } catch (e) {
-        setActionMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
       }
+      doAct(action, pid)
     },
-    [token, refresh, t, prefs.confirmKill],
+    [token, t, prefs.confirmKill, doAct],
   )
 
   // Kritik alarm varken sekme başlığına ⚠ — başka sekmedeyken de görünür.
@@ -295,6 +311,7 @@ function Console() {
                 <NetworkTable connections={connections} search={search} names={procNames} />
               </>
             )}
+            {nav === "intel" && <ThreatIntelPanel />}
             {nav === "hardening" && (
               <HardeningPanel report={hardening} scanning={scanning} onRescan={rescan} />
             )}
@@ -326,6 +343,19 @@ function Console() {
           />
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingKill != null}
+        title={t("act.kill")}
+        text={pendingKill != null ? t("page.confirmKill", { pid: pendingKill }) : ""}
+        confirmLabel={t("act.kill")}
+        danger
+        onConfirm={() => {
+          if (pendingKill != null) doAct("kill", pendingKill)
+          setPendingKill(null)
+        }}
+        onCancel={() => setPendingKill(null)}
+      />
 
       {detailOpen && selectedPid != null && (
         <ProcessDetailModal

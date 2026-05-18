@@ -120,6 +120,22 @@ func (e *Engine) Approve(process string, syscalls []string) error {
 	return e.saveLocked()
 }
 
+// ResetBaseline, öğrenilmiş tüm profilleri siler ve öğrenmeyi sıfırdan
+// başlatır (min_uptime penceresi yeniden işler). Kullanıcı onayları
+// (approved) korunur — finalize sırasında yeni profillere tekrar işlenir.
+// Yeni durum diske yazılır.
+func (e *Engine) ResetBaseline() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.candidate = make(map[string]map[string]struct{})
+	e.baseline = make(map[string]map[string]struct{})
+	e.prevKeys = make(map[string]struct{})
+	e.baselineReady = false
+	e.finalizedAt = time.Time{}
+	e.startTime = time.Now()
+	return e.saveLocked()
+}
+
 // SetBaselineEnabled, davranış profili motorunu açar/kapar. Kapalıyken
 // ne öğrenme ne sapma tespiti çalışır; durum diske yazılır (restart'ta
 // korunur). Statik kurallar (profile/lolbin) ve Sigma etkilenmez.

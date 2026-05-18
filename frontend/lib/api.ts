@@ -276,6 +276,27 @@ export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getBaseline = () => get<BaselineStatus>("/api/baseline")
 
+// Threat-intel feed durumu + lokal IP sorgusu.
+export type ThreatFeedStatus = {
+  enabled: boolean
+  urls: string[]
+  count: number
+  fetched_at?: string
+  last_error?: string
+}
+export type ThreatReport = {
+  total: number
+  feed?: ThreatFeedStatus | null
+}
+export type ThreatLookup = {
+  ip: string
+  status: ThreatStatus | "error"
+  note?: string
+}
+export const getThreat = () => get<ThreatReport>("/api/threat")
+export const lookupThreat = (ip: string) =>
+  get<ThreatLookup>(`/api/threat/lookup?ip=${encodeURIComponent(ip)}`)
+
 // Davranış profili yönetim uçları tespit davranışını değiştirdiği için
 // kill/suspend ile aynı token'ı ister.
 async function postBaseline(path: string, body: string, token: string): Promise<ActionResult> {
@@ -306,6 +327,9 @@ export const importBaseline = (fileText: string, mode: "replace" | "add", token:
 // Davranış profili motorunu açar/kapar (öğrenme + sapma tespiti).
 export const setBaselineEnabled = (enabled: boolean, token: string) =>
   postBaseline("/api/baseline/enable", JSON.stringify({ enabled }), token)
+
+// Öğrenilmiş profilleri siler, öğrenmeyi yeniden başlatır (onaylar korunur).
+export const resetBaseline = (token: string) => postBaseline("/api/baseline/reset", "{}", token)
 
 // Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
 export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`

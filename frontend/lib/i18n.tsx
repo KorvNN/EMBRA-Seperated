@@ -23,6 +23,7 @@ const dict = {
   "nav.baseline": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
+  "nav.intel": { tr: "Tehdit İstihbaratı", en: "Threat Intel" },
   "nav.hardening": { tr: "Sıkılaştırma", en: "Hardening" },
   "nav.settings": { tr: "Ayarlar", en: "Settings" },
 
@@ -33,6 +34,8 @@ const dict = {
   "common.status": { tr: "Durum", en: "Status" },
   "common.time": { tr: "Zaman", en: "Time" },
   "common.records": { tr: "kayıt", en: "records" },
+  "common.cancel": { tr: "Vazgeç", en: "Cancel" },
+  "common.confirmTitle": { tr: "Onay gerekli", en: "Confirmation required" },
 
   /* --- Severity rozetleri (hazır büyük harf) --- */
   "sev.critical": { tr: "KRİTİK", en: "CRITICAL" },
@@ -118,6 +121,15 @@ const dict = {
     en: "Download current profiles as baseline.json (backup / move to another machine)",
   },
   "base.import": { tr: "İçe aktar", en: "Import" },
+  "base.relearn": { tr: "Yeniden öğren", en: "Relearn" },
+  "base.relearnTitle": {
+    tr: "Tüm profilleri sil ve öğrenmeyi baştan başlat (onaylar korunur)",
+    en: "Delete all profiles and restart learning (approvals are kept)",
+  },
+  "base.relearnConfirm": {
+    tr: "Tüm öğrenilmiş profiller silinecek ve öğrenme penceresi baştan işleyecek. Onaylı syscall'lar korunur. Devam edilsin mi?",
+    en: "All learned profiles will be deleted and the learning window restarts. Approved syscalls are kept. Continue?",
+  },
   "base.importTitle": {
     tr: "Dışa aktarılmış bir baseline.json yükle (token gerekir)",
     en: "Load an exported baseline.json (requires token)",
@@ -290,6 +302,20 @@ const dict = {
   "net.firstSeen": { tr: "İlk", en: "First" },
   "net.lastSeen": { tr: "Son", en: "Last" },
   "net.procCount": { tr: "süreç", en: "processes" },
+
+  /* --- Tehdit istihbaratı --- */
+  "intel.title": { tr: "Tehdit İstihbaratı (IOC / C2)", en: "Threat Intelligence (IOC / C2)" },
+  "intel.active": { tr: "GÜNCEL", en: "LIVE" },
+  "intel.degraded": { tr: "KISMİ", en: "DEGRADED" },
+  "intel.err": { tr: "Feed durumu alınamadı — backend çalışıyor mu?", en: "Could not fetch feed status — is the backend running?" },
+  "intel.total": { tr: "Toplam zararlı IP", en: "Total malicious IPs" },
+  "intel.fromFeed": { tr: "Feed kaynaklı", en: "From feeds" },
+  "intel.sources": { tr: "Kaynak sayısı", en: "Sources" },
+  "intel.lastFetch": { tr: "Son indirme", en: "Last fetch" },
+  "intel.sourceList": { tr: "Feed kaynakları (açılışta + periyodik indirilir, sorgular lokaldir)", en: "Feed sources (fetched on start + periodically; lookups stay local)" },
+  "intel.lookupDesc": { tr: "IP sorgula — sorgu tamamen lokaldir, hiçbir hedef dış servise gönderilmez.", en: "Look up an IP — fully local, nothing is sent to external services." },
+  "intel.lookup": { tr: "Sorgula", en: "Look up" },
+  "intel.lookupFail": { tr: "sorgu başarısız", en: "lookup failed" },
 
   /* --- Sıkılaştırma --- */
   "hard.title": { tr: "Sistem Sıkılaştırma Denetimi", en: "System Hardening Audit" },

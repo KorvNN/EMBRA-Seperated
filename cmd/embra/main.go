@@ -297,6 +297,7 @@ func main() {
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
 	r.Get("/api/system", api.SystemHandler())
 	r.Get("/api/threat", api.ThreatHandler(threats, feed))
+	r.Get("/api/threat/lookup", api.ThreatLookupHandler(threats))
 
 	// Aksiyon (Kısıtla) katmanı — POST, token korumalı
 	r.Group(func(pr chi.Router) {
@@ -307,6 +308,7 @@ func main() {
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
 		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
 		pr.Post("/api/baseline/enable", api.BaselineEnableHandler(engine))
+		pr.Post("/api/baseline/reset", api.BaselineResetHandler(engine))
 	})
 
 	// Frontend statik dosyalarını (Next.js export çıktısı) kökte (/) yayınla.

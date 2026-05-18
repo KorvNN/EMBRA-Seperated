@@ -253,3 +253,25 @@ func TestLolbinBlocksFinalize(t *testing.T) {
 		t.Fatal("aktif LOLBin varken baseline finalize edilmemeliydi")
 	}
 }
+
+func TestBaselineReset(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+
+	// Profil donduruldu: yeni syscall sapma üretir.
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "execve")}}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
+		t.Fatal("reset öncesi sapma alarmı bekleniyordu")
+	}
+
+	if err := e.ResetBaseline(); err != nil {
+		t.Fatalf("reset başarısız: %v", err)
+	}
+	if s := e.BaselineSnapshot(); s.Ready {
+		t.Fatal("reset sonrası öğrenme yeniden başlamalıydı (ready=false)")
+	}
+	// Yeniden öğrenme mevcut davranışı (execve dahil) normal olarak alır.
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("yeniden öğrenme sonrası eski sapma alarmı kalmamalıydı: %+v", a)
+	}
+}

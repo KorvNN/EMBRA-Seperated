@@ -60,6 +60,26 @@ func ThreatHandler(db *threat.DB, feed *threat.Updater) http.HandlerFunc {
 	}
 }
 
+// ThreatLookupHandler, tek bir IP'nin tehdit durumunu sorgular (?ip=...).
+// Lookup lokaldir; hiçbir şey dış servise gitmez.
+func ThreatLookupHandler(db *threat.DB) http.HandlerFunc {
+	type resp struct {
+		IP     string `json:"ip"`
+		Status string `json:"status"`
+		Note   string `json:"note,omitempty"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+		w.Header().Set("Content-Type", "application/json")
+		if ip == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(resp{Status: "error", Note: "?ip= parametresi gerekli"})
+			return
+		}
+		json.NewEncoder(w).Encode(resp{IP: ip, Status: db.Lookup(ip), Note: db.Note(ip)})
+	}
+}
+
 // AlertsHandler, rules engine'in en son ürettiği anomali alarmlarını JSON
 // olarak sunar.
 func AlertsHandler(eng *rules.Engine) http.HandlerFunc {
@@ -106,6 +126,24 @@ func BaselineApproveHandler(eng *rules.Engine) http.HandlerFunc {
 		writeAction(w, http.StatusOK, actionResponse{
 			Success: true, Action: "baseline_approve",
 			Message: fmt.Sprintf("'%s' profiline %d syscall eklendi", req.Process, len(req.Syscalls)),
+		})
+	}
+}
+
+// BaselineResetHandler, öğrenilmiş profilleri silip öğrenmeyi yeniden
+// başlatır (POST, token korumalı — geri alınamaz, tespit davranışını
+// değiştirir). Kullanıcı onayları korunur.
+func BaselineResetHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := eng.ResetBaseline(); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "baseline_reset", Message: err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "baseline_reset",
+			Message: "profiller silindi, öğrenme yeniden başladı",
 		})
 	}
 }

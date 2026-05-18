@@ -7,16 +7,26 @@
 // içe aktarma tespit davranışını değiştirdiği için token ister.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Fingerprint, Search, ChevronRight, BadgeCheck, Download, Upload } from "lucide-react"
+import {
+  Fingerprint,
+  Search,
+  ChevronRight,
+  BadgeCheck,
+  Download,
+  Upload,
+  RotateCcw,
+} from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
   baselineExportUrl,
   getBaseline,
   importBaseline,
+  resetBaseline,
   validToken,
   type BaselineStatus,
 } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
+import { ConfirmDialog } from "@/components/soc/confirm-dialog"
 
 function fmtClock(sec: number) {
   const m = Math.floor(sec / 60)
@@ -65,6 +75,26 @@ export function BaselinePanel({ token }: { token: string }) {
       return next
     })
 
+  // Yeniden öğrenme: tüm profiller silinir, öğrenme penceresi baştan işler
+  // (onaylar korunur). Geri alınamaz — onay diyaloğu + token ister.
+  const [resetOpen, setResetOpen] = useState(false)
+  const onReset = () => {
+    const tk = token.trim()
+    if (!tk) return setMsg({ ok: false, text: t("page.noToken") })
+    if (!validToken(tk)) return setMsg({ ok: false, text: t("page.badToken") })
+    setResetOpen(true)
+  }
+  const doReset = async () => {
+    setResetOpen(false)
+    try {
+      const r = await resetBaseline(token.trim())
+      setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+      if (r.success) load()
+    } catch (e) {
+      setMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+    }
+  }
+
   const onImportFile = async (file: File) => {
     const tk = token.trim()
     if (!tk) return setMsg({ ok: false, text: t("page.noToken") })
@@ -112,6 +142,15 @@ export function BaselinePanel({ token }: { token: string }) {
 
         {/* Dışa / içe aktarma: profil taşınabilir bir varlıktır. */}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onReset}
+            title={t("base.relearnTitle")}
+            className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/10"
+          >
+            <RotateCcw className="size-3" aria-hidden />
+            {t("base.relearn")}
+          </button>
           <a
             href={baselineExportUrl()}
             download="baseline.json"
@@ -281,6 +320,16 @@ export function BaselinePanel({ token }: { token: string }) {
           </ul>
         )}
       </div>
+
+      <ConfirmDialog
+        open={resetOpen}
+        title={t("base.relearn")}
+        text={t("base.relearnConfirm")}
+        confirmLabel={t("base.relearn")}
+        danger
+        onConfirm={doReset}
+        onCancel={() => setResetOpen(false)}
+      />
     </section>
   )
 }
