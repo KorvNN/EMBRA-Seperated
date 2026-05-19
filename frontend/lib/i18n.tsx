@@ -305,15 +305,14 @@ const dict = {
 
   /* --- Tehdit istihbaratı --- */
   "intel.title": { tr: "Tehdit İstihbaratı (IOC / C2)", en: "Threat Intelligence (IOC / C2)" },
-  "intel.active": { tr: "GÜNCEL", en: "LIVE" },
   "intel.degraded": { tr: "KISMİ", en: "DEGRADED" },
   "intel.err": { tr: "Feed durumu alınamadı — backend çalışıyor mu?", en: "Could not fetch feed status — is the backend running?" },
-  "intel.total": { tr: "Toplam zararlı IP", en: "Total malicious IPs" },
-  "intel.fromFeed": { tr: "Feed kaynaklı", en: "From feeds" },
-  "intel.sources": { tr: "Kaynak sayısı", en: "Sources" },
+  "intel.total": { tr: "Toplam IOC", en: "Total IOCs" },
+  "intel.ips": { tr: "Zararlı IP", en: "Malicious IPs" },
+  "intel.domains": { tr: "Zararlı domain", en: "Malicious domains" },
   "intel.lastFetch": { tr: "Son indirme", en: "Last fetch" },
-  "intel.sourceList": { tr: "Feed kaynakları (açılışta + periyodik indirilir, sorgular lokaldir)", en: "Feed sources (fetched on start + periodically; lookups stay local)" },
-  "intel.lookupDesc": { tr: "IP sorgula — sorgu tamamen lokaldir, hiçbir hedef dış servise gönderilmez.", en: "Look up an IP — fully local, nothing is sent to external services." },
+  "intel.sources": { tr: "Feed kaynakları", en: "Feed sources" },
+  "intel.sourceList": { tr: "Açılışta + periyodik indirilir; sorgular lokaldir", en: "Fetched on start + periodically; lookups stay local" },
   "intel.lookup": { tr: "Sorgula", en: "Look up" },
   "intel.lookupFail": { tr: "sorgu başarısız", en: "lookup failed" },
 

@@ -74,6 +74,11 @@ export const eventMeta: Record<string, { label: string; color: string; desc: str
     color: "var(--mango)",
     desc: "İzlenen yolda silme/yeniden adlandırma (anti-forensics)",
   },
+  dns_query: {
+    label: "DNS",
+    color: "var(--danger)",
+    desc: "Zararlı domain'e DNS sorgusu (threat-intel eşleşmesi)",
+  },
   alert: {
     label: "ALARM",
     color: "var(--danger)",

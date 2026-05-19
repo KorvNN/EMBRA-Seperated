@@ -25,7 +25,8 @@ const (
 // Kaynak adları: feed yenilenince yalnız kendi kaynağının kayıtları değişir.
 const (
 	SourceStatic = "static" // gömülü liste + EMBRA_THREATLIST dosyası
-	SourceFeed   = "feed"   // threat-intel feed (abuse.ch)
+	SourceFeed   = "feed"   // threat-intel feed (abuse.ch, USOM…)
+	SourceDNS    = "dns"    // zararlı domain'in DNS'te çözdüğü IP'ler
 )
 
 // EnvOverride: bu ortam değişkeni bir dosya yolu içeriyorsa, o dosyadaki
@@ -99,29 +100,44 @@ func (d *DB) addLocked(line string) {
 
 // ReplaceSource, verilen kaynağın TÜM kayıtlarını atomik olarak yenileriyle
 // değiştirir: feed'den düşen C2'ler (temizlenen sunucular) zararlı kalmaz,
-// diğer kaynaklar (gömülü liste) dokunulmadan kalır. Geçersiz IP'ler atlanır;
-// eklenen kayıt sayısı döner.
+// diğer kaynaklar (gömülü liste) dokunulmadan kalır. Anahtar bir IP ya da
+// domain olabilir; geçersizler atlanır. Eklenen kayıt sayısı döner.
 func (d *DB) ReplaceSource(source string, entries map[string]Entry) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for ip, e := range d.set {
+	for k, e := range d.set {
 		if e.Source == source {
-			delete(d.set, ip)
+			delete(d.set, k)
 		}
 	}
 	n := 0
-	for ip, e := range entries {
-		if net.ParseIP(ip) == nil {
-			continue
+	for k, e := range entries {
+		if net.ParseIP(k) == nil {
+			k = normalizeDomain(k)
+			if !validDomain(k) {
+				continue
+			}
 		}
 		e.Source = source
 		if e.Status == "" {
 			e.Status = StatusMalicious
 		}
-		d.set[ip] = e
+		d.set[k] = e
 		n++
 	}
 	return n
+}
+
+// Insert, tek bir kaydı ekler/günceller (dnsmon'un çözümlenen IP'leri
+// işaretlemesi için). Feed kaynaklı bir kayıt varsa üzerine yazmaz —
+// feed notu (malware ailesi) daha bilgilendiricidir.
+func (d *DB) Insert(key string, e Entry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if old, ok := d.set[key]; ok && old.Source != e.Source {
+		return
+	}
+	d.set[key] = e
 }
 
 // Lookup, bir IP'nin tehdit durumunu döndürür (bilinmiyorsa StatusClean).
@@ -141,9 +157,73 @@ func (d *DB) Note(ip string) string {
 	return d.set[ip].Note
 }
 
-// Count, yüklü zararlı IP sayısını döndürür.
+// LookupDomain, bir alan adının tehdit durumunu ve notunu döndürür.
+// Alt alan adları üst kayıtla eşleşir: listede "evil.com" varsa
+// "cdn.evil.com" da yakalanır (soldan etiket düşürerek aranır).
+func (d *DB) LookupDomain(name string) (status, note string) {
+	name = normalizeDomain(name)
+	if name == "" {
+		return StatusClean, ""
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for cand := name; cand != ""; {
+		if e, ok := d.set[cand]; ok {
+			return e.Status, e.Note
+		}
+		i := strings.IndexByte(cand, '.')
+		if i < 0 {
+			break
+		}
+		cand = cand[i+1:]
+		// TLD tek başına aranmaz ("com" kaydı tüm interneti kapsardı).
+		if !strings.Contains(cand, ".") {
+			break
+		}
+	}
+	return StatusClean, ""
+}
+
+// Count, yüklü zararlı kayıt (IP + domain) sayısını döndürür.
 func (d *DB) Count() int {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return len(d.set)
+}
+
+// Counts, IP ve domain kayıtlarını ayrı ayrı sayar.
+func (d *DB) Counts() (ips, domains int) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for k := range d.set {
+		if net.ParseIP(k) != nil {
+			ips++
+		} else {
+			domains++
+		}
+	}
+	return ips, domains
+}
+
+// normalizeDomain, karşılaştırma için alan adını küçük harfe indirir ve
+// sondaki noktayı (FQDN gösterimi) kırpar.
+func normalizeDomain(name string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+}
+
+// validDomain, kaba bir alan adı doğrulamasıdır: en az bir nokta, makul
+// uzunluk ve izinli karakterler. IDN'ler feed'lerde punycode gelir.
+func validDomain(name string) bool {
+	if len(name) < 3 || len(name) > 253 || !strings.Contains(name, ".") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '.', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }

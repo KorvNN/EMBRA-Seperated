@@ -19,6 +19,7 @@ import (
 	"embra/internal/collector/tetragon"
 	"embra/internal/correlate"
 	"embra/internal/detect"
+	"embra/internal/dnsmon"
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
@@ -148,7 +149,11 @@ func main() {
 			filepath.Join(base, "threatfeed.json"),
 			func(format string, args ...any) { clog.Info("Threat", format, args...) })
 		feed.Start()
-		clog.OK("Threat", "feed güncelleyici devrede (%s)", strings.Join(feed.Status().URLs, ", "))
+		names := make([]string, 0, len(feed.Status().URLs))
+		for _, u := range feed.Status().URLs {
+			names = append(names, threat.SourceName(u))
+		}
+		clog.OK("Threat", "feed güncelleyici devrede — %d kaynak: %s", len(names), strings.Join(names, ", "))
 	} else {
 		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — gömülü liste kullanılır")
 	}
@@ -179,6 +184,17 @@ func main() {
 	defer nm.Close()
 	go nm.Run()
 	clog.OK("Netmon", "connect olayları izleniyor")
+
+	// 3.1. DNS görünürlüğü: UDP/53 paketleri dinlenir, sorgulanan domain'ler
+	// feed'in domain IOC'leriyle lokal eşleştirilir; zararlı domain'in
+	// çözdüğü IP'ler DB'ye işlenir (sonraki bağlantı PID'li işaretlenir).
+	dm := dnsmon.New(threats, sup.Publish)
+	if err := dm.Start(); err != nil {
+		clog.Info("DNSmon", "DNS izleme başlatılamadı: %v", err)
+	} else {
+		defer dm.Close()
+		clog.OK("DNSmon", "DNS sorguları izleniyor (domain IOC eşleştirmesi)")
+	}
 
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
 	em, err := execmon.New(objs.ProcEvents, sup.Publish)

@@ -276,11 +276,18 @@ export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getBaseline = () => get<BaselineStatus>("/api/baseline")
 
-// Threat-intel feed durumu + lokal IP sorgusu.
+// Threat-intel feed durumu + lokal IP/domain sorgusu.
+export type ThreatFeedSource = {
+  name: string
+  count: number
+  error?: string
+}
 export type ThreatFeedStatus = {
   enabled: boolean
   urls: string[]
+  sources?: ThreatFeedSource[]
   count: number
+  domains?: number
   fetched_at?: string
   last_error?: string
 }

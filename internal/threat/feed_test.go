@@ -201,11 +201,20 @@ func TestUSOMParse(t *testing.T) {
 	if got := db.Lookup("91.92.40.118"); got != StatusSuspicious {
 		t.Fatalf("kritiklik 9 suspicious olmalıydı: %s", got)
 	}
-	if s := u.Status(); s.Count != 2 {
-		t.Fatalf("domain kaydı atlanmalıydı: %+v", s)
+	if s := u.Status(); s.Count != 3 || s.Domains != 1 {
+		t.Fatalf("2 IP + 1 domain beklenirdi: %+v", s)
 	}
 	if note := db.Note("212.8.248.104"); !strings.Contains(note, "USOM") {
 		t.Fatalf("beklenmeyen not: %q", note)
+	}
+	if st, _ := db.LookupDomain("kotu.example.com"); st != StatusMalicious {
+		t.Fatalf("domain kaydı bulunmalıydı: %s", st)
+	}
+	if st, note := db.LookupDomain("cdn.KOTU.example.com."); st != StatusMalicious || note == "" {
+		t.Fatalf("alt alan adı üst kayıtla eşleşmeliydi: %s %q", st, note)
+	}
+	if st, _ := db.LookupDomain("example.com"); st != StatusClean {
+		t.Fatalf("üst alan adı alt kayıtla eşleşmemeliydi: %s", st)
 	}
 }
 

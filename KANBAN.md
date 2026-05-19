@@ -126,8 +126,14 @@
         `GET /api/threat/lookup`) + baseline "Yeniden öğren" (token korumalı
         `POST /api/baseline/reset`) + stilli ConfirmDialog popuplar
   - [ ] canlı doğrulama (sudo restart → log "feed güncellendi: N IP")
-  - [ ] Domain IOC eşleştirme: USOM'un ~466K domain/URL kaydı IP olmadığı için
-        alınamıyor — DNS görünürlüğü (DNS collector) gerektirir (backlog)
+  - [x] Domain IOC + DNS görünürlüğü: USOM domain feed'i (~460K, sayfalı,
+        429'a katlanan backoff) + `internal/dnsmon` — AF_PACKET/cBPF ile
+        UDP/53 dinlenir, sorgulanan domain lokal eşleştirilir, eşleşme
+        `dns_query` event'i üretir; çözümlenen IP'ler DB'ye işlenir (sonraki
+        bağlantı PID'li işaretlenir). Sınırlar: PID'siz event, DoT/DoH ve
+        IPv6 taşıyıcı görünmez
+  - [ ] dnsmon canlı doğrulama (restart → listedeki bir domain'i sorgula,
+        dns_query event + IP işaretlenmesi teyit)
   - [ ] VirusTotal isteğe bağlı zenginleştirme (analist tıklayınca tek IP
         sorgusu, token korumalı — feed değil; kota 4/dk zaten feed'e uymaz)
 

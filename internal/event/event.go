@@ -31,6 +31,7 @@ const (
 	TypeMount       = "mount"        // mount/umount (container kaçışı, gizleme)
 	TypeNamespace   = "namespace"    // unshare/setns (namespace manipülasyonu)
 	TypeRawSock     = "rawsock"      // ham/paket soketi (trafik dinleme)
+	TypeDNSQuery    = "dns_query"    // zararlı domain'e DNS sorgusu/yanıtı
 	TypeUnlink      = "unlink"       // izlenen yolda silme/yeniden adlandırma
 )
 

@@ -5,9 +5,10 @@
 // aralıklarla feed'leri indirir, DB'ye kaynak bazlı işler ve diske cache'ler.
 // Restart'ta önce cache yüklenir (offline başlar), arkada tazesi gelir.
 //
-// Varsayılan feed'ler (abuse.ch, JSON, ücretsiz):
-//   - ThreatFox ip:port export'u — son 30 günün botnet C2 IOC'leri (~binlerce)
-//   - Feodo Tracker ipblocklist — aktif botnet C2'leri (küçük ama süzülmüş)
+// Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker
+// (botnet C2 IP'leri), USOM ulusal listesi (IP + ~460K zararlı domain),
+// Emerging Threats / CINS Army / blocklist.de (düz metin IP listeleri).
+// Domain kayıtları dnsmon'un DNS sorgu eşleştirmesinde kullanılır.
 //
 // Lookup'lar tamamen lokaldir — VirusTotal gibi sorgu API'lerinin aksine
 // hiçbir bağlantı hedefi dış servise gönderilmez. abuse.ch indirmeler için
@@ -29,13 +30,44 @@ import (
 )
 
 // Varsayılanlar. URL ve aralık rules.yaml'dan değiştirilebilir.
+// USOM sayfalıdır (per-page sayfa boyutudur, üst sınır değil) — totalCount
+// doluncaya dek tüm sayfalar indirilir: ~15K IP + ~460K domain.
 var DefaultFeedURLs = []string{
 	"https://threatfox.abuse.ch/export/json/ip-port/recent/",
 	"https://feodotracker.abuse.ch/downloads/ipblocklist.json",
-	"https://siberguvenlik.gov.tr/api/address/index?type=ip&per-page=1000",
+	"https://siberguvenlik.gov.tr/api/address/index?type=ip&per-page=5000",
+	"https://siberguvenlik.gov.tr/api/address/index?type=domain&per-page=5000",
 	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
 	"https://cinsscore.com/list/ci-badguys.txt",
 	"https://lists.blocklist.de/lists/all.txt",
+}
+
+// SourceName, bir feed URL'sini insan-okur kaynak adına çevirir; UI ve
+// loglar ham URL yerine bunu gösterir.
+func SourceName(url string) string {
+	parsed, err := neturl.Parse(url)
+	if err != nil {
+		return url
+	}
+	host := parsed.Hostname()
+	switch host {
+	case "threatfox.abuse.ch":
+		return "abuse.ch ThreatFox"
+	case "feodotracker.abuse.ch":
+		return "abuse.ch Feodo Tracker"
+	case "siberguvenlik.gov.tr":
+		if parsed.Query().Get("type") == "domain" {
+			return "USOM (domain)"
+		}
+		return "USOM (IP)"
+	case "rules.emergingthreats.net":
+		return "Emerging Threats"
+	case "cinsscore.com":
+		return "CINS Army"
+	case "lists.blocklist.de":
+		return "blocklist.de"
+	}
+	return host
 }
 
 // txtFeedMeta, düz metin feed'lerin (satır başına bir IP; metin meta veri
@@ -95,13 +127,22 @@ type cacheFile struct {
 	Entries   map[string]Entry `json:"entries"`
 }
 
+// FeedSource, tek bir kaynağın son indirme sonucudur.
+type FeedSource struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+	Error string `json:"error,omitempty"`
+}
+
 // FeedStatus, /api ve loglar için anlık feed durumudur.
 type FeedStatus struct {
-	Enabled   bool      `json:"enabled"`
-	URLs      []string  `json:"urls"`
-	Count     int       `json:"count"` // feed kaynaklı IP sayısı
-	FetchedAt time.Time `json:"fetched_at,omitempty"`
-	LastError string    `json:"last_error,omitempty"`
+	Enabled   bool         `json:"enabled"`
+	URLs      []string     `json:"urls"`
+	Sources   []FeedSource `json:"sources,omitempty"`
+	Count     int          `json:"count"`             // feed kaynaklı toplam kayıt
+	Domains   int          `json:"domains,omitempty"` // bunların kaçı domain
+	FetchedAt time.Time    `json:"fetched_at,omitempty"`
+	LastError string       `json:"last_error,omitempty"`
 }
 
 // Updater, feed'leri indirip DB'ye ve disk cache'ine işler.
@@ -128,6 +169,11 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 	if interval <= 0 {
 		interval = defaultInterval
 	}
+	// Kaynak adları ilk indirmeden önce de görünür (sayılar 0 kalır).
+	sources := make([]FeedSource, len(urls))
+	for i, u := range urls {
+		sources[i] = FeedSource{Name: SourceName(u)}
+	}
 	return &Updater{
 		db:        db,
 		urls:      urls,
@@ -135,7 +181,7 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 		cachePath: cachePath,
 		authKey:   os.Getenv(EnvAuthKey),
 		logf:      logf,
-		status:    FeedStatus{Enabled: true, URLs: urls},
+		status:    FeedStatus{Enabled: true, URLs: urls, Sources: sources},
 	}
 }
 
@@ -144,7 +190,7 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 func (u *Updater) Start() {
 	if n, at, err := u.loadCache(); err == nil && n > 0 {
 		u.setStatus(n, at, "")
-		u.log("disk cache'inden %d zararlı IP yüklendi (indirme: %s)", n, at.Format("2006-01-02 15:04"))
+		u.log("disk cache'inden %d IOC kaydı yüklendi (indirme: %s)", n, at.Format("2006-01-02 15:04"))
 	}
 	go func() {
 		u.refresh()
@@ -167,19 +213,23 @@ func (u *Updater) Status() FeedStatus {
 // cache güncellenir, hepsi başarısızsa mevcut veri (cache/gömülü) kalır.
 func (u *Updater) refresh() {
 	merged := map[string]Entry{}
+	sources := make([]FeedSource, 0, len(u.urls))
 	var errs []string
 	for _, url := range u.urls {
+		src := FeedSource{Name: SourceName(url)}
 		entries, err := u.fetch(url)
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", url, err))
-			continue
+			src.Error = err.Error()
+			errs = append(errs, fmt.Sprintf("%s: %v", src.Name, err))
 		}
-		for ip, e := range entries {
+		for k, e := range entries {
 			// Önce gelen feed öncelikli (ThreatFox notu daha zengin).
-			if _, ok := merged[ip]; !ok {
-				merged[ip] = e
+			if _, ok := merged[k]; !ok {
+				merged[k] = e
+				src.Count++
 			}
 		}
+		sources = append(sources, src)
 	}
 	errText := strings.Join(errs, " · ")
 	if len(merged) == 0 {
@@ -190,13 +240,25 @@ func (u *Updater) refresh() {
 		return
 	}
 	n := u.db.ReplaceSource(SourceFeed, merged)
+	domains := 0
+	for k := range merged {
+		if net.ParseIP(k) == nil {
+			domains++
+		}
+	}
 	now := time.Now()
-	u.setStatus(n, now, errText)
+	u.mu.Lock()
+	u.status.Count = n
+	u.status.Domains = domains
+	u.status.Sources = sources
+	u.status.FetchedAt = now
+	u.status.LastError = errText
+	u.mu.Unlock()
 	u.saveCache(merged, now)
 	if errText != "" {
-		u.log("feed kısmen güncellendi: %d C2 IP'si (hatalı kaynak: %s)", n, errText)
+		u.log("feed kısmen güncellendi: %d IOC — %d IP, %d domain (hata: %s)", n, n-domains, domains, errText)
 	} else {
-		u.log("feed güncellendi: %d C2 IP'si (%d kaynak)", n, len(u.urls))
+		u.log("feed güncellendi: %d IOC — %d IP, %d domain (%d kaynak)", n, n-domains, domains, len(u.urls))
 	}
 }
 
@@ -232,38 +294,55 @@ func (u *Updater) fetch(url string) (map[string]Entry, error) {
 	return entries, nil
 }
 
-// fetchBody, tek bir HTTP GET yapıp gövdeyi sınırlı okur.
+// fetchBody, tek bir HTTP GET yapıp gövdeyi sınırlı okur. HTTP 429'da
+// (rate limit — USOM'un nginx'i uzun pencereli sınırlar) katlanan
+// beklemeyle yeniden dener; feed arka plan işi olduğundan sabır ucuzdur.
 func (u *Updater) fetchBody(url string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
+	const retries = 6
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "EMBRA threat-feed")
+		if u.authKey != "" {
+			req.Header.Set("Auth-Key", u.authKey)
+		}
+		client := &http.Client{Timeout: fetchTimeout}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < retries {
+			resp.Body.Close()
+			wait := 15 * time.Second << attempt
+			if wait > 5*time.Minute {
+				wait = 5 * time.Minute
+			}
+			time.Sleep(wait)
+			continue
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("feed kimlik doğrulama istedi (HTTP %d) — ücretsiz Auth-Key alıp %s ortam değişkenine koy: https://auth.abuse.ch/", resp.StatusCode, EnvAuthKey)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("feed HTTP %d döndü", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
 	}
-	req.Header.Set("User-Agent", "EMBRA threat-feed")
-	if u.authKey != "" {
-		req.Header.Set("Auth-Key", u.authKey)
-	}
-	client := &http.Client{Timeout: fetchTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("feed kimlik doğrulama istedi (HTTP %d) — ücretsiz Auth-Key alıp %s ortam değişkenine koy: https://auth.abuse.ch/", resp.StatusCode, EnvAuthKey)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("feed HTTP %d döndü", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
 }
 
 // fetchUSOMPages, ilk sayfası çözülmüş USOM feed'inin kalan sayfalarını
-// indirir. Sayfa hatasında o ana kadarki kısmi sonuç kullanılır.
+// indirir. Sayfa hatasında o ana kadarki kısmi sonuç kullanılır. Sayfalar
+// arasında kısa beklenir; kalıcı 429'a karşı fetchBody zaten yeniden dener.
 func (u *Updater) fetchUSOMPages(url string, first usomPage) (map[string]Entry, error) {
-	const maxPages = 50 // güvenlik üst sınırı (per-page=1000 → 50K IP)
+	const maxPages = 200 // güvenlik üst sınırı (per-page=5000 → 1M kayıt)
 	entries := map[string]Entry{}
 	addUSOM(entries, first)
-	for page := 2; page <= maxPages && len(entries) < first.TotalCount; page++ {
+	seen := len(first.Models)
+	for page := 2; page <= maxPages && seen < first.TotalCount; page++ {
+		time.Sleep(time.Second)
 		data, err := u.fetchBody(fmt.Sprintf("%s&page=%d", url, page))
 		if err != nil {
 			break
@@ -273,26 +352,38 @@ func (u *Updater) fetchUSOMPages(url string, first usomPage) (map[string]Entry, 
 			break
 		}
 		addUSOM(entries, p)
+		seen += len(p.Models)
 	}
 	return entries, nil
 }
 
-// addUSOM, bir USOM sayfasının IP kayıtlarını Entry haritasına işler.
+// usomNotes: yüz binlerce kayıt aynı notu paylaşır — kritiklik başına tek
+// string üretilir, her kayıt için ayrı Sprintf yapılmaz (bellek).
+var usomNotes = func() [12]string {
+	var n [12]string
+	for i := range n {
+		n[i] = fmt.Sprintf("USOM zararlı adres (kritiklik %d)", i)
+	}
+	return n
+}()
+
+// addUSOM, bir USOM sayfasının IP ve domain kayıtlarını haritaya işler.
 // Kritiklik 1 (en yüksek) — 10 (en düşük): 8 ve üstü önem malicious,
 // gerisi suspicious olarak eşlenir.
 func addUSOM(entries map[string]Entry, p usomPage) {
 	for _, m := range p.Models {
-		if m.Type != "ip" || m.URL == "" {
+		if m.URL == "" || (m.Type != "ip" && m.Type != "domain") {
 			continue
 		}
 		status := StatusMalicious
 		if m.Criticality > 8 {
 			status = StatusSuspicious
 		}
-		entries[m.URL] = Entry{
-			Status: status,
-			Note:   fmt.Sprintf("USOM zararlı adres (kritiklik %d)", m.Criticality),
+		note := ""
+		if m.Criticality >= 0 && m.Criticality < len(usomNotes) {
+			note = usomNotes[m.Criticality]
 		}
+		entries[m.URL] = Entry{Status: status, Note: note}
 	}
 }
 
@@ -400,7 +491,8 @@ func (u *Updater) saveCache(entries map[string]Entry, at time.Time) {
 	if u.cachePath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(cacheFile{FetchedAt: at, URLs: u.urls, Entries: entries}, "", "  ")
+	// Kompakt yazım: yüz binlerce kayıtla girintili JSON dosyayı katlar.
+	data, err := json.Marshal(cacheFile{FetchedAt: at, URLs: u.urls, Entries: entries})
 	if err != nil {
 		return
 	}

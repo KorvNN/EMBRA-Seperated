@@ -33,14 +33,19 @@ birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedi
   göremediği çok-adımlı desenler — memfd→exec dosyasız yürütme, ters kabuk
   zinciri — zaman penceresi + süreç soyağacıyla; alarm mesajında
   "bash → nc → sh" zinciri.
-- **Threat-intel feed** (`internal/threat`): 6 kaynaktan ~66K güncel zararlı
-  IP — abuse.ch ThreatFox + Feodo Tracker (botnet C2), USOM ulusal zararlı
-  adres listesi, Emerging Threats, CINS Army, blocklist.de. Binary içindeki
-  updater açılışta + 6 saatte bir indirir, `threatfeed.json`'a cache'ler
-  (offline başlar). Lookup'lar lokaldir; bağlantı hedefleri asla dışarı
-  gönderilmez. Eşleşmede kaynak notu gösterilir ("ThreatFox: Cobalt Strike",
-  "USOM zararlı adres"). UI'da Tehdit İstihbaratı sekmesi: feed durumu,
-  kaynak listesi ve lokal IP sorgusu.
+- **Threat-intel feed** (`internal/threat`): 7 kaynaktan ~525K IOC (~66K IP
+  + ~460K domain) — abuse.ch ThreatFox + Feodo Tracker (botnet C2), USOM
+  ulusal listesi (IP + domain), Emerging Threats, CINS Army, blocklist.de.
+  Binary içindeki updater açılışta + 6 saatte bir indirir, `threatfeed.json`'a
+  cache'ler (offline başlar). Lookup'lar lokaldir; bağlantı hedefleri asla
+  dışarı gönderilmez. Eşleşmede kaynak notu gösterilir ("ThreatFox: Cobalt
+  Strike", "USOM zararlı adres"). UI'da Tehdit İstihbaratı sekmesi: feed
+  durumu, kaynak dropdown'ı ve lokal IP/domain sorgusu.
+- **DNS görünürlüğü** (`internal/dnsmon`): UDP/53 trafiği AF_PACKET + klasik
+  BPF filtresiyle dinlenir; sorgulanan domain'ler feed'in domain IOC'leriyle
+  LOKAL eşleştirilir. Zararlı domain sorgusu timeline'a `dns_query` event'i
+  olarak düşer; domain'in çözdüğü IP'ler işaretlenir — o adrese bağlanan
+  süreç PID'siyle yakalanır.
 
 ## Mimari
 

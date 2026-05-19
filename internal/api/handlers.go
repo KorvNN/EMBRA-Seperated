@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -60,8 +61,8 @@ func ThreatHandler(db *threat.DB, feed *threat.Updater) http.HandlerFunc {
 	}
 }
 
-// ThreatLookupHandler, tek bir IP'nin tehdit durumunu sorgular (?ip=...).
-// Lookup lokaldir; hiçbir şey dış servise gitmez.
+// ThreatLookupHandler, tek bir IP ya da alan adının tehdit durumunu sorgular
+// (?ip=...). Lookup lokaldir; hiçbir şey dış servise gitmez.
 func ThreatLookupHandler(db *threat.DB) http.HandlerFunc {
 	type resp struct {
 		IP     string `json:"ip"`
@@ -69,14 +70,19 @@ func ThreatLookupHandler(db *threat.DB) http.HandlerFunc {
 		Note   string `json:"note,omitempty"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+		q := strings.TrimSpace(r.URL.Query().Get("ip"))
 		w.Header().Set("Content-Type", "application/json")
-		if ip == "" {
+		if q == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(resp{Status: "error", Note: "?ip= parametresi gerekli"})
 			return
 		}
-		json.NewEncoder(w).Encode(resp{IP: ip, Status: db.Lookup(ip), Note: db.Note(ip)})
+		if net.ParseIP(q) != nil {
+			json.NewEncoder(w).Encode(resp{IP: q, Status: db.Lookup(q), Note: db.Note(q)})
+			return
+		}
+		status, note := db.LookupDomain(q)
+		json.NewEncoder(w).Encode(resp{IP: q, Status: status, Note: note})
 	}
 }
 
