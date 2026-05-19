@@ -119,7 +119,15 @@
         ve ağ tablosu + connect event mesajında görünür
   - [x] `GET /api/threat` durum ucu; ayar rules.yaml `threat_feed`
         (interval_hours, url; negatif = kapalı); Auth-Key: EMBRA_ABUSECH_KEY
-  - [ ] canlı doğrulama (sudo restart → log "feed güncellendi: N C2 IP'si")
+  - [x] Kaynak zenginleştirme: USOM (14.891 IP, sayfalı API, kritiklik→durum),
+        Emerging Threats compromised-ips (malicious), CINS Army + blocklist.de
+        (suspicious, düz metin ayrıştırıcı) — toplam ~66K IP
+  - [x] UI: Tehdit İstihbaratı sekmesi (durum, kaynak listesi, lokal IP sorgusu
+        `GET /api/threat/lookup`) + baseline "Yeniden öğren" (token korumalı
+        `POST /api/baseline/reset`) + stilli ConfirmDialog popuplar
+  - [ ] canlı doğrulama (sudo restart → log "feed güncellendi: N IP")
+  - [ ] Domain IOC eşleştirme: USOM'un ~466K domain/URL kaydı IP olmadığı için
+        alınamıyor — DNS görünürlüğü (DNS collector) gerektirir (backlog)
   - [ ] VirusTotal isteğe bağlı zenginleştirme (analist tıklayınca tek IP
         sorgusu, token korumalı — feed değil; kota 4/dk zaten feed'e uymaz)
 

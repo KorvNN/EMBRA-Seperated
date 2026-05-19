@@ -33,11 +33,14 @@ birincildir; harici ajanlar (Tetragon/Falco) yalnız opsiyonel zenginleştirmedi
   göremediği çok-adımlı desenler — memfd→exec dosyasız yürütme, ters kabuk
   zinciri — zaman penceresi + süreç soyağacıyla; alarm mesajında
   "bash → nc → sh" zinciri.
-- **Threat-intel feed** (`internal/threat`): abuse.ch ThreatFox + Feodo
-  Tracker'dan binlerce güncel botnet C2 IP'si — binary içindeki updater
-  açılışta + 6 saatte bir indirir, `threatfeed.json`'a cache'ler (offline
-  başlar). Lookup'lar lokaldir; bağlantı hedefleri asla dışarı gönderilmez.
-  Zararlı eşleşmede malware ailesi gösterilir ("ThreatFox: Cobalt Strike").
+- **Threat-intel feed** (`internal/threat`): 6 kaynaktan ~66K güncel zararlı
+  IP — abuse.ch ThreatFox + Feodo Tracker (botnet C2), USOM ulusal zararlı
+  adres listesi, Emerging Threats, CINS Army, blocklist.de. Binary içindeki
+  updater açılışta + 6 saatte bir indirir, `threatfeed.json`'a cache'ler
+  (offline başlar). Lookup'lar lokaldir; bağlantı hedefleri asla dışarı
+  gönderilmez. Eşleşmede kaynak notu gösterilir ("ThreatFox: Cobalt Strike",
+  "USOM zararlı adres"). UI'da Tehdit İstihbaratı sekmesi: feed durumu,
+  kaynak listesi ve lokal IP sorgusu.
 
 ## Mimari
 
@@ -117,9 +120,10 @@ sudo cp -r packaging/runit/embra /etc/sv/ && sudo ln -s /etc/sv/embra /var/servi
 
 `GET /api/tree` · `/api/connections` · `/api/alerts` · `/api/baseline` ·
 `/api/baseline/export` · `/api/events` · `/api/hardening` · `/api/system` ·
-`/api/threat`
+`/api/threat` · `/api/threat/lookup?ip=…`
 —  `POST /api/kill` · `/api/suspend` · `/api/baseline/approve` ·
-`/api/baseline/import` · `/api/baseline/enable` (token korumalı).
+`/api/baseline/import` · `/api/baseline/enable` · `/api/baseline/reset`
+(token korumalı).
 
 ## Test
 

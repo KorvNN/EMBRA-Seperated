@@ -208,3 +208,28 @@ func TestUSOMParse(t *testing.T) {
 		t.Fatalf("beklenmeyen not: %q", note)
 	}
 }
+
+const samplePlainText = `# saldırgan IP listesi
+1.2.3.4
+5.6.7.8
+
+çöp satır
+999.999.1.1
+`
+
+func TestPlainTextFeed(t *testing.T) {
+	srv := newFeedServer(t, samplePlainText, http.StatusOK)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("1.2.3.4"); got != StatusSuspicious {
+		t.Fatalf("bilinmeyen host suspicious olmalıydı: %s", got)
+	}
+	if s := u.Status(); s.Count != 2 {
+		t.Fatalf("yorum/çöp satırlar atlanmalıydı: %+v", s)
+	}
+	if note := db.Note("5.6.7.8"); note == "" {
+		t.Fatalf("bilinmeyen host için not olarak host adı beklenirdi")
+	}
+}
