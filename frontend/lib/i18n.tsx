@@ -35,7 +35,25 @@ const dict = {
   "common.time": { tr: "Zaman", en: "Time" },
   "common.records": { tr: "kayıt", en: "records" },
   "common.cancel": { tr: "Vazgeç", en: "Cancel" },
+  "common.close": { tr: "Kapat", en: "Close" },
   "common.confirmTitle": { tr: "Onay gerekli", en: "Confirmation required" },
+
+  /* --- Alarm detay modal'ı --- */
+  "adet.title": { tr: "Alarm Detayı", en: "Alert Detail" },
+  "adet.syscalls": { tr: "Tetikleyen syscall'lar", en: "Triggering syscalls" },
+  "adet.fields": { tr: "Detaylar", en: "Details" },
+  "adet.chain": { tr: "Süreç zinciri", en: "Process chain" },
+  "adet.ruleId": { tr: "Kural kimliği", en: "Rule ID" },
+  "adet.sigmaLevel": { tr: "Sigma seviyesi", en: "Sigma level" },
+  "adet.matchedType": { tr: "Tetikleyen event", en: "Matched event" },
+  "adet.domain": { tr: "Domain", en: "Domain" },
+  "adet.resolvedIps": { tr: "Çözümlenen IP'ler", en: "Resolved IPs" },
+  "adet.threatNote": { tr: "Tehdit notu", en: "Threat note" },
+  "adet.threatStatus": { tr: "Tehdit durumu", en: "Threat status" },
+  "adet.ended": {
+    tr: "Süreç sonlanmış — canlı süreç bilgisi yok; alarm kaydı yine de eksiksizdir.",
+    en: "Process has ended — no live process info; the alert record is still complete.",
+  },
 
   /* --- Severity rozetleri (hazır büyük harf) --- */
   "sev.critical": { tr: "KRİTİK", en: "CRITICAL" },

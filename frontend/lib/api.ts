@@ -31,6 +31,7 @@ export type Alert = {
   source: string // "profile" | "lolbin" | "baseline" | "sigma"
   syscalls: string[]
   time?: string // yalnız timeline kaynaklı (sigma) alarmlarda dolu
+  fields?: Record<string, string> // kaynağa özgü detay (chain, rule_id…)
 }
 
 // Baseline anlık görüntüsü (internal/rules BaselineStatus).
@@ -381,6 +382,7 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
         // "Baseline'a ekle" onayı bu listeyi gönderir.
         syscalls: ev.fields?.syscalls ? ev.fields.syscalls.split(",").filter(Boolean) : [],
         time: ev.time,
+        fields: ev.fields,
       },
     })
   }

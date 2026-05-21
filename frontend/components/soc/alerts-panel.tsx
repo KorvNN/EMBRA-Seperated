@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import { normalizeSeverity, sevBadgeStyle, type Alert, type ProcessNode } from "@/lib/api"
 import { fmtTime } from "@/lib/events"
 import { useI18n, sevKey, type TKey } from "@/lib/i18n"
+import { AlertDetailModal } from "@/components/soc/alert-detail-modal"
 
 export function SevBadge({ severity }: { severity: string }) {
   const { t } = useI18n()
@@ -59,6 +60,8 @@ export function AlertsPanel({
 }) {
   const { t } = useI18n()
   const [activeKey, setActiveKey] = useState<string | null>(null)
+  // Satıra tıklama alarmın kendi detayını açar (süreç ölse de incelenir).
+  const [detail, setDetail] = useState<Alert | null>(null)
   // Onaylanan satırlar (rowKey) + son onay sonucu — timeline alarmları
   // geçmiş kayıt olduğundan satır listeden düşmez, buton "eklendi"ye döner.
   const [approvedKeys, setApprovedKeys] = useState<Set<string>>(new Set())
@@ -183,6 +186,7 @@ export function AlertsPanel({
                     onClick={() => {
                       setActiveKey(rowKey(a))
                       onSelect(a.pid)
+                      setDetail(a)
                     }}
                     className={cn(
                       "cursor-pointer border-b border-border/60 transition-colors hover:bg-muted/40",
@@ -298,6 +302,14 @@ export function AlertsPanel({
             </tbody>
           </table>
         </div>
+      )}
+
+      {detail && (
+        <AlertDetailModal
+          alert={detail}
+          alive={isAlive(detail.pid)}
+          onClose={() => setDetail(null)}
+        />
       )}
     </section>
   )
