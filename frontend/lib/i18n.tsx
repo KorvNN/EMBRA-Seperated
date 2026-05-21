@@ -463,7 +463,9 @@ export const defaultPrefs: Prefs = {
   lang: "tr",
   pollMs: 5000,
   showBaseline: true,
-  minSev: "low",
+  // "low" Sigma kuralları (Curl Usage gibi) av amaçlıdır ve sık tetiklenir;
+  // panel varsayılanı orta+ — düşükler timeline'da durur, Ayarlar'dan açılır.
+  minSev: "medium",
   defaultNav: "dashboard",
   feedLimit: 120,
   confirmKill: true,

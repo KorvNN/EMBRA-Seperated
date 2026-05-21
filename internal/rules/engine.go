@@ -158,7 +158,7 @@ func (e *Engine) checkProfile(p ProcessProfile) []Alert {
 	}
 	var hit []string
 	for _, f := range prof.Forbidden {
-		if _, used := p.Syscalls[f]; used {
+		if syscallUsed(p.Syscalls, f) {
 			hit = append(hit, f)
 		}
 	}
@@ -221,7 +221,9 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 		return e.detectDeviationsLocked(procs)
 	}
 
-	// Hâlâ öğreniyoruz: gözlemlenen syscall'ları biriktir.
+	// Hâlâ öğreniyoruz: gözlemlenen syscall'ları biriktir. Başlangıç
+	// execve'si süreç davranışı sayılmaz (syscallUsed) — hem adaylar hem
+	// sapma tespiti aynı ölçüyü kullanır.
 	for _, p := range procs {
 		set := e.candidate[p.Name]
 		if set == nil {
@@ -229,7 +231,9 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 			e.candidate[p.Name] = set
 		}
 		for s := range p.Syscalls {
-			set[s] = struct{}{}
+			if syscallUsed(p.Syscalls, s) {
+				set[s] = struct{}{}
+			}
 		}
 	}
 
@@ -298,6 +302,9 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 		}
 		var dev []string
 		for s := range p.Syscalls {
+			if !syscallUsed(p.Syscalls, s) {
+				continue // başlangıç execve'si sapma değildir
+			}
 			if _, normal := base[s]; !normal {
 				dev = append(dev, s)
 			}
@@ -319,10 +326,24 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 	return alerts
 }
 
+// syscallUsed, sürecin bir syscall'ı "gerçekten" kullanıp kullanmadığını
+// söyler. execve özel durumdur: sayaçlar PID bazlı olduğundan her sürecin
+// setinde kendi başlangıç execve'si vardır — tek execve süreç değil,
+// onu başlatan fork+exec'tir. Bu yüzden execve ancak ikinci kullanımda
+// (sürecin kendisi bir şey exec ettiğinde) sayılır; diğerlerinde tek
+// kullanım yeter.
+func syscallUsed(have map[string]uint64, name string) bool {
+	c := have[name]
+	if name == "execve" || name == "execveat" {
+		return c >= 2
+	}
+	return c >= 1
+}
+
 // hasAll, syscalls kümesinin (count map) need içindeki tüm öğeleri içerip içermediğini söyler.
 func hasAll(have map[string]uint64, need []string) bool {
 	for _, n := range need {
-		if _, ok := have[n]; !ok {
+		if !syscallUsed(have, n) {
 			return false
 		}
 	}

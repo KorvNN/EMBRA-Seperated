@@ -137,6 +137,17 @@
   - [ ] VirusTotal isteğe bağlı zenginleştirme (analist tıklayınca tek IP
         sorgusu, token korumalı — feed değil; kota 4/dk zaten feed'e uymaz)
 
+- **False positive azaltma (1. tur)** — `internal/rules/engine.go`:
+  - [x] Başlangıç execve indirimi: sayaçlar PID bazlı olduğundan her süreç
+        kendi launch execve'sini taşır — yasaklı/LOLBin/baseline eşleşmesinde
+        execve artık ≥2 kullanımda sayılır ("curl çalıştı → Download and
+        execute" FP'si kapandı)
+  - [x] Anomali paneli varsayılan eşiği orta+ ("Curl Usage" gibi low Sigma
+        av kuralları timeline'da kalır, panele varsayılan düşmez)
+  - [ ] LOLBin kombinasyonlarını sıralı event zincirine taşı (yaşam boyu
+        syscall kümesi "indir ve çalıştır"ı ifade edemiyor — correlate katmanı
+        doğru yer)
+
 ## ⬜ Sıradaki (öncelikli)
 
 - **Faz 1.6 canlı doğrulama** — yeni 7 event'i bilerek tetikleyip feed'de doğru

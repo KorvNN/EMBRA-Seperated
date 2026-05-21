@@ -31,6 +31,16 @@ func syscallSet(names ...string) map[string]uint64 {
 	return m
 }
 
+// syscallSetExec, syscallSet gibi ama execve gerçek kullanım sayılır
+// (başlangıç exec'i + sürecin kendi exec'i → sayaç 2).
+func syscallSetExec(names ...string) map[string]uint64 {
+	m := syscallSet(names...)
+	if _, ok := m["execve"]; ok {
+		m["execve"] = 2
+	}
+	return m
+}
+
 // findAlert, belirli bir kaynak+process eşleşen ilk alarmı döndürür.
 func findAlert(alerts []Alert, source, process string) *Alert {
 	for i := range alerts {
@@ -43,7 +53,10 @@ func findAlert(alerts []Alert, source, process string) *Alert {
 
 func TestProfileForbidden(t *testing.T) {
 	e := New(testConfig())
-	alerts := e.checkProfile(ProcessProfile{PID: 1, Name: "nginx", Syscalls: syscallSet("read", "execve")})
+	// execve=2: süreç kendi başlangıcının ötesinde exec yapmış.
+	sys := syscallSet("read", "execve")
+	sys["execve"] = 2
+	alerts := e.checkProfile(ProcessProfile{PID: 1, Name: "nginx", Syscalls: sys})
 	if len(alerts) != 1 {
 		t.Fatalf("1 profil alarmı bekleniyordu, %d alındı", len(alerts))
 	}
@@ -52,6 +65,30 @@ func TestProfileForbidden(t *testing.T) {
 	}
 	if len(alerts[0].Syscalls) != 1 || alerts[0].Syscalls[0] != "execve" {
 		t.Fatalf("tetikleyen syscall execve olmalı: %+v", alerts[0].Syscalls)
+	}
+}
+
+func TestLaunchExecveNotForbidden(t *testing.T) {
+	e := New(testConfig())
+	// execve=1 sürecin kendi başlangıcıdır; yasaklı sayılmaz (curl gibi
+	// exec'le doğan her süreç aksi halde alarm üretirdi).
+	alerts := e.checkProfile(ProcessProfile{PID: 2, Name: "nginx", Syscalls: syscallSet("read", "execve")})
+	if len(alerts) != 0 {
+		t.Fatalf("başlangıç execve'si alarm üretmemeliydi: %+v", alerts)
+	}
+	// Aynı ölçü LOLBin kombinasyonlarında da geçerli.
+	cfg := testConfig()
+	cfg.Lolbins = append(cfg.Lolbins, Lolbin{Name: "curl", Combinations: []Combination{
+		{Syscalls: []string{"connect", "execve"}, Description: "Download and execute", Severity: "critical"},
+	}})
+	e2 := New(cfg)
+	if a := e2.checkLolbins(ProcessProfile{PID: 3, Name: "curl", Syscalls: syscallSet("connect", "execve")}); len(a) != 0 {
+		t.Fatalf("sıradan curl LOLBin alarmı üretmemeliydi: %+v", a)
+	}
+	sys := syscallSet("connect", "execve")
+	sys["execve"] = 2
+	if a := e2.checkLolbins(ProcessProfile{PID: 4, Name: "curl", Syscalls: sys}); len(a) != 1 {
+		t.Fatalf("gerçek exec'li curl alarm üretmeliydi: %+v", a)
 	}
 }
 
@@ -84,7 +121,7 @@ func TestBaselineDeviation(t *testing.T) {
 		t.Fatal("baseline finalize edilmeliydi")
 	}
 	// 2. tur: yeni bir syscall (execve) → sapma alarmı.
-	alerts := e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "execve")}})
+	alerts := e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}})
 	a := findAlert(alerts, SourceBaseline, "myapp")
 	if a == nil {
 		t.Fatalf("baseline sapma alarmı bekleniyordu: %+v", alerts)
@@ -97,7 +134,7 @@ func TestBaselineDeviation(t *testing.T) {
 func TestPoisonedBaselineRejected(t *testing.T) {
 	e := New(testConfig())
 	// Öğrenme anında nginx zaten yasaklı execve kullanıyor → baseline'a alınmamalı.
-	e.Evaluate([]ProcessProfile{{PID: 1, Name: "nginx", Syscalls: syscallSet("read", "execve")}})
+	e.Evaluate([]ProcessProfile{{PID: 1, Name: "nginx", Syscalls: syscallSetExec("read", "execve")}})
 	if _, ok := e.baseline["nginx"]; ok {
 		t.Fatal("zehirli nginx profili baseline'a alınmamalıydı")
 	}
@@ -107,7 +144,7 @@ func TestApproveStopsDeviation(t *testing.T) {
 	e := New(testConfig())
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
 	// execve sapması alarm üretir…
-	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "execve")}}
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}}
 	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
 		t.Fatal("onay öncesi sapma alarmı bekleniyordu")
 	}
@@ -172,7 +209,7 @@ func TestBaselinePersistRoundtrip(t *testing.T) {
 		t.Fatal("kayıtlı baseline ready olarak yüklenmeliydi (öğrenme atlanır)")
 	}
 	// Onaylı execve restart sonrası da alarm üretmez; yeni bir syscall üretir.
-	procs := []ProcessProfile{{PID: 5, Name: "myapp", Syscalls: syscallSet("read", "write", "execve", "ptrace")}}
+	procs := []ProcessProfile{{PID: 5, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve", "ptrace")}}
 	a := findAlert(e2.Evaluate(procs), SourceBaseline, "myapp")
 	if a == nil {
 		t.Fatal("ptrace sapması alarm üretmeliydi")
@@ -189,7 +226,7 @@ func TestBaselineDisable(t *testing.T) {
 		t.Fatalf("kapatma başarısız: %v", err)
 	}
 	// Motor kapalıyken sapma alarmı üretilmez…
-	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "execve")}}
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "execve")}}
 	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
 		t.Fatalf("motor kapalıyken alarm üretilmemeliydi: %+v", a)
 	}
@@ -259,7 +296,7 @@ func TestBaselineReset(t *testing.T) {
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
 
 	// Profil donduruldu: yeni syscall sapma üretir.
-	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "execve")}}
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "execve")}}
 	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
 		t.Fatal("reset öncesi sapma alarmı bekleniyordu")
 	}
