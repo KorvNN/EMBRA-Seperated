@@ -51,8 +51,8 @@ const dict = {
   "adet.threatNote": { tr: "Tehdit notu", en: "Threat note" },
   "adet.threatStatus": { tr: "Tehdit durumu", en: "Threat status" },
   "adet.ended": {
-    tr: "Süreç sonlanmış — canlı süreç bilgisi yok; alarm kaydı yine de eksiksizdir.",
-    en: "Process has ended — no live process info; the alert record is still complete.",
+    tr: "Süreç sonlanmış — canlı süreç bilgisi yok.",
+    en: "Process has ended — no live process info.",
   },
 
   /* --- Severity rozetleri (hazır büyük harf) --- */
