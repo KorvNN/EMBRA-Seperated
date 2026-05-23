@@ -27,9 +27,17 @@ const fieldLabels: Record<string, TKey> = {
 // Ayrı gösterilen / tekrar eden alanlar detay listesinde atlanır.
 const hiddenFields = new Set(["syscalls", "rule_source", "correlation", "suppressed"])
 
-function Meta({ label, value }: { label: string; value: string }) {
+function Meta({
+  label,
+  value,
+  className,
+}: {
+  label: string
+  value: string
+  className?: string
+}) {
   return (
-    <div className="rounded-lg border border-border bg-background/50 px-3 py-2">
+    <div className={`rounded-lg border border-border bg-background/50 px-3 py-2 ${className ?? ""}`}>
       <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="truncate font-mono text-xs text-foreground" title={value}>
         {value}
@@ -93,13 +101,15 @@ export function AlertDetailModal({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 scrollbar-thin">
           <p className="text-sm leading-relaxed text-foreground">{alert.reason}</p>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {/* Zaman damgası (tarih+saat+ms) uzun: çift sütun kaplar. */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <Meta label={t("common.process")} value={alert.process} />
             <Meta label="PID" value={String(alert.pid)} />
             <Meta label={t("common.user")} value={alert.user} />
             <Meta
               label={t("common.time")}
               value={alert.time ? fmtTimestamp(alert.time) : "—"}
+              className="col-span-2"
             />
           </div>
 
