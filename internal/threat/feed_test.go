@@ -242,3 +242,25 @@ func TestPlainTextFeed(t *testing.T) {
 		t.Fatalf("bilinmeyen host için not olarak host adı beklenirdi")
 	}
 }
+
+func TestCacheRestoresCounters(t *testing.T) {
+	dir := t.TempDir() + "/threatfeed.json"
+	srv := newFeedServer(t, sampleUSOM, http.StatusOK)
+	u1 := NewUpdater(New(), srv.URL, time.Hour, dir, nil)
+	u1.refresh()
+
+	// "Restart": yeni updater cache'ten yükler; domain ve kaynak sayaçları
+	// taze indirme beklemeden dolu olmalı.
+	u2 := NewUpdater(New(), srv.URL, time.Hour, dir, nil)
+	n, _, err := u2.loadCache()
+	if err != nil || n != 3 {
+		t.Fatalf("cache yüklenemedi: n=%d err=%v", n, err)
+	}
+	s := u2.Status()
+	if s.Domains != 1 {
+		t.Fatalf("domain sayacı cache'ten kurulmalıydı: %+v", s)
+	}
+	if len(s.Sources) == 0 || s.Sources[0].Count != 3 {
+		t.Fatalf("kaynak sayaçları cache'ten kurulmalıydı: %+v", s.Sources)
+	}
+}

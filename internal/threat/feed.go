@@ -121,9 +121,12 @@ type usomPage struct {
 }
 
 // cacheFile, diskteki feed kopyasının biçimidir (threatfeed.json).
+// Sources saklanır ki restart sonrası (taze indirme bitmeden) panel
+// kaynak sayaçlarını gösterebilsin.
 type cacheFile struct {
 	FetchedAt time.Time        `json:"fetched_at"`
 	URLs      []string         `json:"urls"`
+	Sources   []FeedSource     `json:"sources,omitempty"`
 	Entries   map[string]Entry `json:"entries"`
 }
 
@@ -254,7 +257,7 @@ func (u *Updater) refresh() {
 	u.status.FetchedAt = now
 	u.status.LastError = errText
 	u.mu.Unlock()
-	u.saveCache(merged, now)
+	u.saveCache(merged, sources, now)
 	if errText != "" {
 		u.log("feed kısmen güncellendi: %d IOC — %d IP, %d domain (hata: %s)", n, n-domains, domains, errText)
 	} else {
@@ -487,12 +490,12 @@ func firstByte(data []byte) byte {
 }
 
 // saveCache, feed'i atomik olarak diske yazar (tmp + rename).
-func (u *Updater) saveCache(entries map[string]Entry, at time.Time) {
+func (u *Updater) saveCache(entries map[string]Entry, sources []FeedSource, at time.Time) {
 	if u.cachePath == "" {
 		return
 	}
 	// Kompakt yazım: yüz binlerce kayıtla girintili JSON dosyayı katlar.
-	data, err := json.Marshal(cacheFile{FetchedAt: at, URLs: u.urls, Entries: entries})
+	data, err := json.Marshal(cacheFile{FetchedAt: at, URLs: u.urls, Sources: sources, Entries: entries})
 	if err != nil {
 		return
 	}
@@ -506,7 +509,8 @@ func (u *Updater) saveCache(entries map[string]Entry, at time.Time) {
 	}
 }
 
-// loadCache, diskteki son feed kopyasını DB'ye işler.
+// loadCache, diskteki son feed kopyasını DB'ye işler ve durum sayaçlarını
+// (domain sayısı, kaynak listesi) cache'ten geri kurar.
 func (u *Updater) loadCache() (int, time.Time, error) {
 	if u.cachePath == "" {
 		return 0, time.Time{}, os.ErrNotExist
@@ -519,7 +523,20 @@ func (u *Updater) loadCache() (int, time.Time, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return 0, time.Time{}, err
 	}
-	return u.db.ReplaceSource(SourceFeed, c.Entries), c.FetchedAt, nil
+	n := u.db.ReplaceSource(SourceFeed, c.Entries)
+	domains := 0
+	for k := range c.Entries {
+		if net.ParseIP(k) == nil {
+			domains++
+		}
+	}
+	u.mu.Lock()
+	u.status.Domains = domains
+	if len(c.Sources) > 0 {
+		u.status.Sources = c.Sources
+	}
+	u.mu.Unlock()
+	return n, c.FetchedAt, nil
 }
 
 func (u *Updater) setStatus(n int, at time.Time, errText string) {
