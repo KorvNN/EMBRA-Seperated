@@ -1,6 +1,12 @@
 # EMBRA Yol Haritası
 
-> Son güncelleme: 2026-07-07
+> Son güncelleme: 2026-07-10
+>
+> **❄️ Yeni yüzey donduruldu (2026-07-10).** Faz 0–3 + korelasyon + threat-intel
+> (domain IOC dahil) + DNS görünürlüğü kuruldu. Bundan sonra yeni faz **açılmadan**
+> önce bir **Sağlamlaştırma Fazı** işler: tespit kalitesini ölçme, çekirdeğe değen
+> katmanı test altına alma, bilinen FP'leri kökten kapatma. Faz 4 (Hardening) dahil
+> yeni yüzey bu faz kapanana dek beklemede. Kısa iş listesi: [`KANBAN.md`](../KANBAN.md).
 
 ## Vizyon
 
@@ -131,7 +137,27 @@ Bileşenler:
   kümesi"nden sıralı event zincirine evrilir); memfd→exec fileless zinciri
 - Baseline anahtarı comm → binary path + parent zinciri; periyodik yeniden öğrenme
 
-### Faz 4 — Hardening büyütmesi (harun-main üstüne)
+### Sağlamlaştırma Fazı — "iyi demo" → "güvenilir araç"  🎯 *(mevcut odak — 2026-07-10)*
+Yeni yüzey açmadan önce mevcut yetenekleri sağlamlaştırma fazı. Gerekçe: 8 günde
+genişliğine gidildi (özellik açma hızı, derinliğine kapatma hızını geçti); tespit
+kalitesi **iddia edildi, ölçülmedi**; algılama katmanı (collector/netmon/api) testsiz.
+
+- **Tespit kalitesi (ölçüm)**: her yeteneği bilerek tetikleyip yakalandığını **ve**
+  FP üretmediğini kaydeden tekrarlanabilir simülasyon seti — korelasyon (ters kabuk,
+  memfd→exec), Faz 1.6 event'leri, Sigma TTP'leri; teknik→alarm regresyon tablosu.
+  *(dnsmon bu yöntemle canlı doğrulandı: `dig` → dns_query + IP flag.)*
+- **FP disiplini**: LOLBin tespitini yaşam-boyu syscall kümesinden **sıralı event
+  zincirine** taşı (curl "indir-çalıştır" FP kök fix); baseline gürültüsü için
+  backend eşik/muafiyet ayarı.
+- **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
+  `hardening`) test altına alınır — mantık katmanı zaten testli.
+- **Dayanıklılık**: feed 429/kısmi-hata regresyonu, dnsmon kenar durumları,
+  store/retention kenar testleri.
+
+Çıkış ölçütü: tespit yetenekleri belgeli-tetiklenmiş regresyona bağlı, algılama
+katmanı testli, bilinen FP sınıfları kökten kapalı. Bu ölçüt karşılanmadan Faz 4'e geçilmez.
+
+### Faz 4 — Hardening büyütmesi (harun-main üstüne)  ❄️ *(sağlamlaştırma sonrası)*
 - harun-main bizim projemizdir; `conf/` dosyaları (sysctl-hardening.conf,
   suid-allowlist.txt, sshd_config.hardened) kanonik beklenen-değer kaynağıdır
 - Modüller: `ssh.go` (`sshd -T` — mevcut parse bug'ını da çözer), `sysctl.go`,
