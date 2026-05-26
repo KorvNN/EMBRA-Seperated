@@ -91,8 +91,8 @@
   (pid+comm) altında gruplu, ok ile açılır/kapanır; grup satırında hedef
   sayısı, toplam connect, en kötü tehdit durumu; her bağlantıda ilk/son
   görülme saati (backend `Connection`'a `first_seen`/`last_seen` eklendi)
-  - [ ] canlı doğrulama (zaman alanları için sudo restart gerekir; eski
-        binary'de saat sütunları "—" gösterir)
+  - [x] canlı doğrulama: restart sonrası 98/98 bağlantı ilk/son görülme
+        saatiyle geliyor
 
 - **Korelasyon katmanı** (`internal/correlate`) — Sigma tek-event ötesi:
   - [x] memfd→exec dosyasız yürütme zinciri (critical): "memfd:" yolu tek
@@ -125,15 +125,16 @@
   - [x] UI: Tehdit İstihbaratı sekmesi (durum, kaynak listesi, lokal IP sorgusu
         `GET /api/threat/lookup`) + baseline "Yeniden öğren" (token korumalı
         `POST /api/baseline/reset`) + stilli ConfirmDialog popuplar
-  - [ ] canlı doğrulama (sudo restart → log "feed güncellendi: N IP")
+  - [x] canlı doğrulama: restart sonrası feed 523.110 IOC (~66K IP + ~457K
+        domain) yükledi
   - [x] Domain IOC + DNS görünürlüğü: USOM domain feed'i (~460K, sayfalı,
         429'a katlanan backoff) + `internal/dnsmon` — AF_PACKET/cBPF ile
         UDP/53 dinlenir, sorgulanan domain lokal eşleştirilir, eşleşme
         `dns_query` event'i üretir; çözümlenen IP'ler DB'ye işlenir (sonraki
         bağlantı PID'li işaretlenir). Sınırlar: PID'siz event, DoT/DoH ve
         IPv6 taşıyıcı görünmez
-  - [ ] dnsmon canlı doğrulama (restart → listedeki bir domain'i sorgula,
-        dns_query event + IP işaretlenmesi teyit)
+  - [x] dnsmon canlı doğrulama: `dig novikarex.capital` → kritik dns_query
+        event'i + çözümlenen 188.114.96.3 malicious işaretlendi
   - [ ] VirusTotal isteğe bağlı zenginleştirme (analist tıklayınca tek IP
         sorgusu, token korumalı — feed değil; kota 4/dk zaten feed'e uymaz)
 
