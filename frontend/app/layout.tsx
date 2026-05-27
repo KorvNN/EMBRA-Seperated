@@ -9,9 +9,9 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'EMBRA.',
+  title: 'EMBRA — Embrace The System',
   description:
-    'EMBRA: EMBRA.',
+    'Linux için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması. Embrace The System.',
   icons: {
     icon: [
       { url: '/icon.svg', type: 'image/svg+xml' },

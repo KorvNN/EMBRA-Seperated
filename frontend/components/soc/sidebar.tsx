@@ -83,14 +83,17 @@ export function Sidebar({
 
   return (
     <aside className="flex h-full w-16 shrink-0 flex-col items-center gap-2 border-r border-sidebar-border bg-sidebar py-4 lg:w-60 lg:items-stretch lg:px-3">
-      <div className="mb-6 flex justify-center px-1 pt-1 lg:justify-start lg:px-3">
-        <p className="select-none text-2xl font-bold leading-none tracking-[0.3em] text-sidebar-foreground">
+      <div className="mb-6 flex flex-col px-1 pt-1 lg:px-3">
+        <p className="select-none text-center text-2xl font-bold leading-none tracking-[0.3em] text-sidebar-foreground lg:text-left">
           <span className="lg:hidden">
             E<span className="text-[var(--sidebar-primary)]">.</span>
           </span>
           <span className="hidden lg:inline">
             EMBRA<span className="text-[var(--sidebar-primary)]">.</span>
           </span>
+        </p>
+        <p className="mt-1.5 hidden select-none text-[10px] font-medium uppercase tracking-[0.18em] text-sidebar-foreground/50 lg:block">
+          Embrace The System
         </p>
       </div>
 

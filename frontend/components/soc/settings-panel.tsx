@@ -100,7 +100,15 @@ sudo sv status embra`,
 
 const polls = [2000, 5000, 10000]
 const feedLimits = [120, 250, 500]
-const navOptions: NavPref[] = ["dashboard", "alerts", "baseline", "tree", "network", "hardening"]
+const navOptions: NavPref[] = [
+  "dashboard",
+  "alerts",
+  "baseline",
+  "tree",
+  "network",
+  "intel",
+  "hardening",
+]
 
 const sevOptions: { id: Severity; key: TKey }[] = [
   { id: "low", key: "set.minSevAll" },
@@ -211,10 +219,6 @@ export function SettingsPanel({ token }: { token: string }) {
 
         <Row label={t("set.confirmKill")} desc={t("set.confirmKillDesc")}>
           {onOff(prefs.confirmKill, (v) => setPref("confirmKill", v))}
-        </Row>
-
-        <Row label={t("set.titleAlert")} desc={t("set.titleAlertDesc")}>
-          {onOff(prefs.titleAlert, (v) => setPref("titleAlert", v))}
         </Row>
 
         {/* --- Sunucu ayarları: backend'e yazar, token ister --- */}

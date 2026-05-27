@@ -209,13 +209,6 @@ function Console() {
     [token, t, prefs.confirmKill, doAct],
   )
 
-  // Kritik alarm varken sekme başlığına ⚠ — başka sekmedeyken de görünür.
-  useEffect(() => {
-    const hasCritical =
-      prefs.titleAlert && alerts.some((a) => normalizeSeverity(a.severity) === "critical")
-    document.title = hasCritical ? "⚠ EMBRA." : "EMBRA."
-  }, [alerts, prefs.titleAlert])
-
   // Baseline onayı: alarmın syscall'ları sürecin normal profiline işlenir.
   // Token doğrulaması kill/suspend ile aynı; sonuç mesajı paneline döner.
   const approve = useCallback(

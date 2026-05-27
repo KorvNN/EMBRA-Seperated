@@ -426,11 +426,6 @@ const dict = {
     tr: "Süreç sonlandırmadan önce 'emin misiniz?' penceresi sorulsun mu. Kapatmak hızlıdır ama yanlış tıklamada telafisi yoktur.",
     en: "Ask 'are you sure?' before killing a process. Turning it off is faster but a misclick is irreversible.",
   },
-  "set.titleAlert": { tr: "Sekme başlığında kritik uyarı", en: "Critical alert in tab title" },
-  "set.titleAlertDesc": {
-    tr: "Kritik alarm varken tarayıcı sekme başlığına ⚠ eklenir — başka sekmedeyken de fark edersiniz.",
-    en: "Adds ⚠ to the browser tab title while a critical alert is active — visible even from another tab.",
-  },
 
   /* --- Ayarlar: backend (token gerektirir) --- */
   "set.backendSection": { tr: "Sunucu ayarları (token gerekir)", en: "Server settings (token required)" },
@@ -464,7 +459,14 @@ export type TKey = keyof typeof dict
 
 // Açılış görünümü tercihi — sidebar NavId'siyle aynı değerler (settings
 // açılış sekmesi olarak anlamsız, o yüzden burada yok).
-export type NavPref = "dashboard" | "alerts" | "baseline" | "tree" | "network" | "hardening"
+export type NavPref =
+  | "dashboard"
+  | "alerts"
+  | "baseline"
+  | "tree"
+  | "network"
+  | "intel"
+  | "hardening"
 
 export type Prefs = {
   lang: Lang
@@ -474,7 +476,6 @@ export type Prefs = {
   defaultNav: NavPref
   feedLimit: number // kernel event akışındaki satır sayısı
   confirmKill: boolean // SONLANDIR öncesi onay penceresi
-  titleAlert: boolean // kritik alarmda sekme başlığına ⚠
 }
 
 export const defaultPrefs: Prefs = {
@@ -487,7 +488,6 @@ export const defaultPrefs: Prefs = {
   defaultNav: "dashboard",
   feedLimit: 120,
   confirmKill: true,
-  titleAlert: true,
 }
 
 const STORAGE_KEY = "embra_prefs"
