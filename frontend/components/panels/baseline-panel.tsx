@@ -26,7 +26,7 @@ import {
   type BaselineStatus,
 } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
-import { ConfirmDialog } from "@/components/soc/confirm-dialog"
+import { ConfirmDialog } from "@/components/panels/confirm-dialog"
 
 function fmtClock(sec: number) {
   const m = Math.floor(sec / 60)

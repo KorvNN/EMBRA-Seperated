@@ -10,7 +10,7 @@ import { X, ScrollText } from "lucide-react"
 import { type Alert } from "@/lib/api"
 import { fmtTimestamp } from "@/lib/events"
 import { useI18n, type TKey } from "@/lib/i18n"
-import { SevBadge } from "@/components/soc/alerts-panel"
+import { SevBadge } from "@/components/panels/alerts-panel"
 
 // Bilinen alan anahtarlarının okunur etiketleri; bilinmeyenler ham geçer.
 const fieldLabels: Record<string, TKey> = {

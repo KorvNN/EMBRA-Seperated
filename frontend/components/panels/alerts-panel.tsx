@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { normalizeSeverity, sevBadgeStyle, type Alert, type ProcessNode } from "@/lib/api"
 import { fmtTime } from "@/lib/events"
 import { useI18n, sevKey, type TKey } from "@/lib/i18n"
-import { AlertDetailModal } from "@/components/soc/alert-detail-modal"
+import { AlertDetailModal } from "@/components/panels/alert-detail-modal"
 
 export function SevBadge({ severity }: { severity: string }) {
   const { t } = useI18n()
