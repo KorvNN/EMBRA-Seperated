@@ -21,40 +21,16 @@ birden, tek yerde nadiren yapar. EMBRA bu boşluğu dolduran hafif, tek-parça b
 gözlemci olarak tasarlandı:
 
 - **Tek binary, sıfır bağımlılık.** Kendi hafif eBPF sensörü birincildir — kurmanız
-  gereken harici ajan yoktur. Tetragon/Falco gibi araçlar varsa opsiyonel olarak
-  zenginleştirir, ama gerekli değildir.
+  gereken harici bir agent yoktur.
+  
 - **İzler ve önerir, sistemi değiştirmez.** EMBRA gözlem ve tavsiye katmanıdır;
   hiçbir zaman sessizce yapılandırma değiştirmez. Müdahale her zaman sizin onayınıza bağlıdır.
-- **Gizlilik önce.** Tehdit istihbaratı sorguları tamamen yereldir; izlediğiniz
-  bağlantı hedefleri asla dışarı gönderilmez.
-- **Modern arayüz.** Terminal logu değil, tam teşekküllü bir kontrol panosu:
-  canlı süreç ağacı, olay akışı, ağ görünümü, anomali paneli ve tehdit istihbaratı.
 
 ## Öne çıkanlar
 
-**Çalışma-zamanı görünürlüğü**
-Süreç yaşam döngüsü (exec/exit soyağacı), güvenlik açısından kritik sistem çağrıları
-(ayrıcalık yükseltme, kernel modülü yükleme, bellek-içi yürütme, namespace ve mount
-manipülasyonu, iz silme) ve giden ağ bağlantıları — hepsi kalıcı bir zaman çizelgesinde.
-
-**Akıllı tespit**
-Endüstri standardı **Sigma** kurallarıyla (gömülü SigmaHQ Linux ruleset'i) tek-olay
-tespiti; bunun ötesinde çok-adımlı saldırı zincirlerini yakalayan kendi korelasyon
-katmanı — dosyasız yürütme ve ters kabuk gibi desenleri süreç soyağacıyla birlikte
-("bash → nc → sh") raporlar.
-
-**Tehdit istihbaratı**
-Yedi güvenilir kaynaktan yarım milyondan fazla güncel tehdit göstergesi (zararlı IP
-ve alan adları) otomatik indirilir ve yerel olarak eşleştirilir. DNS görünürlüğü
-sayesinde zararlı bir alan adına yapılan sorgu anında yakalanır ve o adrese bağlanan
-süreç kimliğiyle işaretlenir.
-
-**Davranış profilleri**
-EMBRA normal sistem davranışını öğrenir; sapmaları anomali olarak işaretler. Yanlış
-alarmları tek tıkla onaylayıp "normal" olarak öğretebilirsiniz.
-
-**Sistem sağlığı**
-Canlı CPU/RAM/GPU telemetrisi, sıcaklık ve frekans — harici bağımlılık olmadan.
+**Runtime görünürlüğü**
+Süreç yaşam döngüsü, güvenlik açısından kritik sistem çağrıları ve giden ağ bağlantıları
+kalıcı bir zaman çizelgesinde analiz edilir.
 
 ---
 
@@ -76,27 +52,3 @@ komutları gösterir.
 Ayrıntılı derleme, ortam değişkenleri ve servis kurulumu: [`docs/SETUP.md`](docs/SETUP.md).
 
 ---
-
-## Tasarım ilkeleri
-
-1. **Kendi sensörümüz birincil**, harici ajanlar opsiyonel.
-2. **Tek kural formatı: Sigma** — satıcı-bağımsız açık standart.
-3. **Motor ≠ içerik** — kurallar ve tehdit beslemeleri kendi kadanslarında güncellenir.
-4. **İzler ve önerir, değiştirmez** — sıkılaştırma önerileri; uygulama ayrı ve onaya bağlı.
-5. **Gizlilik ve lisans disiplini** — yerel sorgular; referans projelerden kod kopyalanmaz.
-
-Fazlar, tamamlananlar ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md) ·
-Güncel iş panosu: [`KANBAN.md`](KANBAN.md).
-
-## Durum
-
-Aktif geliştirme aşamasında. Çalışma-zamanı görünürlüğü, Sigma tespit motoru,
-korelasyon, tehdit istihbaratı ve DNS görünürlüğü çalışır durumda; şu an odak,
-mevcut yetenekleri sağlamlaştırma (test kapsamı, ölçülmüş tespit kalitesi) üzerine.
-
-## Teşekkür
-
-Tetragon, Falco, Tracee ve Kunai projelerine tespit desenleri için ilham kaynağı
-olarak teşekkür ederiz. EMBRA bu projelerin koddan bağımsız fikirlerini kendi Sigma
-ve korelasyon katmanına taşır; kural dilleri veya kaynak kodları kopyalanmaz.
-Gömülü Sigma kuralları SigmaHQ topluluğuna aittir (DRL lisansı ve yazar bilgisi korunur).
