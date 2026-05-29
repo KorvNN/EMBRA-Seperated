@@ -1,0 +1,17 @@
+<svg width="720" height="180" viewBox="0 0 720 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- EMBRA branding banner: favicon ikonu + EMBRA. yazı markası + slogan -->
+  <rect width="720" height="180" rx="20" fill="#1c2d5a"/>
+
+  <!-- Favicon ikonu (geometrik E + amber nokta), hafif açık zeminli kutu içinde -->
+  <g transform="translate(48, 44)">
+    <rect width="92" height="92" rx="20" fill="#2c437e"/>
+    <rect x="23" y="23" width="43" height="10" rx="5" fill="#eef3fb"/>
+    <rect x="23" y="41" width="33" height="10" rx="5" fill="#eef3fb"/>
+    <rect x="23" y="59" width="37" height="10" rx="5" fill="#eef3fb"/>
+    <circle cx="70.5" cy="64" r="6.5" fill="#ffae34"/>
+  </g>
+
+  <!-- Yazı markası -->
+  <text x="180" y="97" font-family="Arial, Helvetica, sans-serif" font-size="52" font-weight="700" letter-spacing="14" fill="#eef3fb">EMBRA<tspan fill="#ffae34">.</tspan></text>
+  <text x="184" y="130" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" letter-spacing="7" fill="#c3cfe8">EMBRACE THE SYSTEM</text>
+</svg>

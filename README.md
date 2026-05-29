@@ -1,8 +1,8 @@
 <div align="center">
 
-# EMBRA
+<img src="docs/assets/embra-banner.svg" alt="EMBRA — Embrace The System" width="600"/>
 
-### _Embrace The System_
+<br/>
 
 **Linux sistemleriniz için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 

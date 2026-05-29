@@ -20,12 +20,10 @@ threatfeed.json
 .idea/
 .vscode/
 
-# Lokal yan proje kopyası (kendi reposu var)
+# Lokal yan proje kopyası (kendi reposu var; Faz 4 hardening kaynağı)
 harun-main/
 
 # Referans için tutulan açık kaynak collector'lar (desen/konsept incelemesi;
 # kod kopyalanmaz — Kunai GPL, yalnız konsept). Repoya gömülmez.
-falco-master/
-kunai-main/
-tracee-main/
-tetragon/
+# Tümü _reference/ altında toplandı; kökü gürültüden arındırmak için.
+_reference/
