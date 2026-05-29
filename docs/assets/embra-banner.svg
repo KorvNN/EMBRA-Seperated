@@ -1,9 +1,9 @@
-<svg width="720" height="180" viewBox="0 0 720 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <!-- EMBRA branding banner: favicon ikonu + EMBRA. yazı markası + slogan -->
-  <rect width="720" height="180" rx="20" fill="#1c2d5a"/>
+<svg width="600" height="212" viewBox="0 0 600 212" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- EMBRA branding banner: favicon ikonu + EMBRA. yazı markası + slogan, ortalı -->
+  <rect width="600" height="212" rx="24" fill="#1c2d5a"/>
 
-  <!-- Favicon ikonu (geometrik E + amber nokta), hafif açık zeminli kutu içinde -->
-  <g transform="translate(48, 44)">
+  <!-- Favicon ikonu (geometrik E + amber nokta) — üstte yatay ortalı -->
+  <g transform="translate(254, 30)">
     <rect width="92" height="92" rx="20" fill="#2c437e"/>
     <rect x="23" y="23" width="43" height="10" rx="5" fill="#eef3fb"/>
     <rect x="23" y="41" width="33" height="10" rx="5" fill="#eef3fb"/>
@@ -11,7 +11,8 @@
     <circle cx="70.5" cy="64" r="6.5" fill="#ffae34"/>
   </g>
 
-  <!-- Yazı markası -->
-  <text x="180" y="97" font-family="Arial, Helvetica, sans-serif" font-size="52" font-weight="700" letter-spacing="14" fill="#eef3fb">EMBRA<tspan fill="#ffae34">.</tspan></text>
-  <text x="184" y="130" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" letter-spacing="7" fill="#c3cfe8">EMBRACE THE SYSTEM</text>
+  <!-- Yazı markası — ortalı (letter-spacing kaymasını dengelemek için hafif nudge) -->
+  <text x="306" y="168" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="46" font-weight="700" letter-spacing="12" fill="#eef3fb">EMBRA<tspan fill="#ffae34">.</tspan></text>
+  <!-- Slogan — ortalı -->
+  <text x="303" y="194" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="600" letter-spacing="6" fill="#c3cfe8">EMBRACE THE SYSTEM</text>
 </svg>
