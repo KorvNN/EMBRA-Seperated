@@ -16,7 +16,7 @@ gösterip nasıl sağlamlaştıracağınızı önerir.
 
 ## Neden EMBRA
 
-Geleneksel araçlar ya çalışma-zamanı izler ya da yapılandırmayı denetler; ikisini
+Geleneksel araçlar ya runtime izler ya da yapılandırmayı denetler; ikisini
 birden, tek yerde nadiren yapar. EMBRA bu boşluğu dolduran hafif, tek-parça bir
 gözlemci olarak tasarlandı:
 
