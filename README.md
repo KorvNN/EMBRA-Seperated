@@ -4,6 +4,8 @@
 
 <br/>
 
+
+
 **Linux sistemleriniz için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 
 EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu
