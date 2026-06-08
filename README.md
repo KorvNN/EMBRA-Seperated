@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/embra-banner.svg" alt="EMBRA — Embrace The System" width="600" style="margin-bottom: 30px;"/>
+<img src="docs/assets/embra-banner.svg" alt="EMBRA — Embrace The System" width="600" style="margin-bottom: 60px;"/>
 
 **Linux sistemleriniz için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 
