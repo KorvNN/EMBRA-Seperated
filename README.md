@@ -1,14 +1,23 @@
-<div align="center">
+ <div align="center">
 
-<img src="docs/assets/embra-banner.svg" alt="EMBRA — Embrace The System" width="600" style="margin-bottom: 60px;"/>
+
+<img src="docs/assets/embra-banner.svg" alt="EMBRA — Embrace The System" width="600"/>
+
+
+<br/>
+
 
 **Linux sistemleriniz için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 
+
 EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu
+
 sistem yapılandırmasının güvenlik denetimiyle birleştirir ve size ne olup bittiğini
+
 gösterip nasıl sağlamlaştıracağınızı önerir.
 
-</div>
+
+</div> 
 
 ---
 
