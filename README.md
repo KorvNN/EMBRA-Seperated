@@ -12,9 +12,7 @@
 
 EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu
 
-sistem yapılandırmasının güvenlik denetimiyle birleştirir ve size ne olup bittiğini
-
-gösterip nasıl sağlamlaştıracağınızı önerir.
+sistem yapılandırmasının güvenlik denetimiyle birleştirir ve size ne olup bittiğini gösterip nasıl sağlamlaştıracağınızı önerir.
 
 
 </div> 
