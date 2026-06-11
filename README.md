@@ -7,7 +7,7 @@
 <br/>
 
 
-**Linux sistemleriniz için canlı çalışma-zamanı görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
+**Linux sistemleriniz için canlı runtime görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 
 
 EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu
@@ -33,15 +33,10 @@ gözlemci olarak tasarlandı:
 - **İzler ve önerir, sistemi değiştirmez.** EMBRA gözlem ve tavsiye katmanıdır;
   hiçbir zaman sessizce yapılandırma değiştirmez. Müdahale her zaman sizin onayınıza bağlıdır.
 
-## Öne çıkanlar
-
-**Runtime görünürlüğü**
-Süreç yaşam döngüsü, güvenlik açısından kritik sistem çağrıları ve giden ağ bağlantıları
-kalıcı bir zaman çizelgesinde analiz edilir.
 
 ---
 
-## Hızlı başlangıç
+## Nasıl Çalıştırılır
 
 Gerekenler: Go, clang + bpftool (eBPF için), Node/npm (arayüz için).
 
