@@ -10,9 +10,7 @@
 **Linux sistemleriniz için canlı runtime görünürlüğü ve güvenlik sıkılaştırması — tek araçta, tek arayüzde.**
 
 
-EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu
-
-sistem yapılandırmasının güvenlik denetimiyle birleştirir ve size ne olup bittiğini gösterip nasıl sağlamlaştıracağınızı önerir.
+EMBRA süreçleri, sistem çağrılarını ve ağ etkinliğini gerçek zamanlı izler; bunu sistem yapılandırmasının güvenlik denetimiyle birleştirir ve size ne olup bittiğini gösterip nasıl sağlamlaştıracağınızı önerir.
 
 
 </div> 
