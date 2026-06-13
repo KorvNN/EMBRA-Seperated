@@ -25,7 +25,14 @@ const fieldLabels: Record<string, TKey> = {
 }
 
 // Ayrı gösterilen / tekrar eden alanlar detay listesinde atlanır.
-const hiddenFields = new Set(["syscalls", "rule_source", "correlation", "suppressed"])
+// technique başlıkta rozet olarak gösterilir.
+const hiddenFields = new Set(["syscalls", "rule_source", "correlation", "suppressed", "technique"])
+
+// mitreURL, "T1055.008" → attack.mitre.org tekniği/alt-tekniği bağlantısı.
+function mitreURL(tech: string): string {
+  const [base, sub] = tech.split(".")
+  return `https://attack.mitre.org/techniques/${base}/${sub ? sub + "/" : ""}`
+}
 
 function Meta({
   label,
@@ -70,6 +77,7 @@ export function AlertDetailModal({
   const detailFields = Object.entries(alert.fields ?? {}).filter(
     ([k, v]) => !hiddenFields.has(k) && v !== "",
   )
+  const technique = alert.fields?.technique ?? ""
 
   return (
     <div
@@ -88,6 +96,17 @@ export function AlertDetailModal({
           <h3 className="text-sm font-semibold text-foreground">{t("adet.title")}</h3>
           <SevBadge severity={alert.severity} />
           <span className="text-[10px] font-semibold text-muted-foreground">[{srcLabel}]</span>
+          {technique && (
+            <a
+              href={mitreURL(technique)}
+              target="_blank"
+              rel="noreferrer"
+              title={t("adet.mitreHint")}
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+            >
+              ATT&CK {technique}
+            </a>
+          )}
           <button
             type="button"
             onClick={onClose}

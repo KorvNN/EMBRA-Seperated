@@ -156,6 +156,7 @@ func (m *Monitor) inspect(payload []byte) {
 	e.Fields = map[string]string{
 		"domain":        badName,
 		"threat_status": status,
+		"technique":     "T1071.004", // DNS üzerinden komuta-kontrol
 	}
 	if note != "" {
 		e.Fields["threat_note"] = note

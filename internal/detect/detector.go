@@ -44,6 +44,12 @@ func (d *Detector) alert(src *event.Event, f Finding) *event.Event {
 		"sigma_level":  f.Level,
 		"matched_type": src.Type,
 	}
+	// ATT&CK tekniği: önce kuralın etiketinden, yoksa tetikleyen event'ten.
+	if tech := f.Technique; tech != "" {
+		ev.Fields["technique"] = tech
+	} else if tech := src.Fields["technique"]; tech != "" {
+		ev.Fields["technique"] = tech
+	}
 	return ev
 }
 

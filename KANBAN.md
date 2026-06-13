@@ -19,13 +19,16 @@ katmanı test altına almak, bilinen FP'leri kökten kapatmak.
 
 ### S1 · Tespit kalitesi (ölçülmüş, iddia değil)
 Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmediğini kaydet.
-- [ ] Saldırı simülasyon seti (tekrarlanabilir betik/doküman)
-  - [ ] Korelasyon: sahte ters kabuk (`bash -i >& /dev/tcp/…`), memfd→exec
-  - [ ] Faz 1.6 event'leri: `unshare --user`, sahte insmod, `/var/log` altında
-        silme, ham soket, mount denemesi
+- [x] **ATT&CK katmanı**: ham güvenlik event'leri (ptrace/setid/kmod/bpf/rawsock/
+      mount/ns/unlink/memfd/net/dns) emisyon anında MITRE tekniğiyle etiketlenir;
+      Sigma `tags:` → teknik türetimi; alarm detayında MITRE'ye bağlı rozet (2026-07-10)
+- [x] **İki yeni korelasyon zinciri**: `privesc_shell` (root'a yükselme→kabuk, T1068),
+      `rootkit_evasion` (gizli yükleme→log silme, T1014) — her biri pozitif + FP testli (2026-07-10)
+- [x] Regresyon tablosu: teknik → alarm/severity → doğrulayan test → `docs/DETECTIONS.md` (2026-07-10)
+- [x] dnsmon: `dig` zararlı domain → dns_query + IP flag (2026-07-10)
+- [ ] Saldırı simülasyon seti (canlı, tekrarlanabilir betik) — birim testleri var,
+      canlı uçtan-uca senaryo betiği kalan iş
   - [ ] Sigma: en az 3 bilinen TTP (curl indir-çalıştır, `chmod +x`, `wget|sh`)
-  - [x] dnsmon: `dig` zararlı domain → dns_query + IP flag (2026-07-10)
-- [ ] Regresyon tablosu: teknik → beklenen alarm/severity → gözlemlenen
 
 ### S2 · FP disiplini
 - [ ] **LOLBin sıralı event zinciri**: yaşam-boyu syscall kümesinden correlate
@@ -77,9 +80,10 @@ Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında 
   sayı `suppressed` alanında; alarmlar bastırılmaz; çift-listeleme düzeltildi
 - **Ağ & Tehdit UI** — süreç bazlı gruplama + ilk/son görülme saati;
   canlı doğrulandı (98/98 bağlantı zaman damgalı)
-- **Korelasyon katmanı** (`internal/correlate`) — memfd→exec fileless zinciri
-  (critical) + ters kabuk zinciri (high, "bash → nc → sh"); systemd-executor /
-  `sh -c "exec …"` FP korumaları; 2000-event replay 0 FP
+- **Korelasyon katmanı** (`internal/correlate`) — 4 zincir: fileless (memfd→exec,
+  T1620), ters kabuk (T1059.004, "bash → nc → sh"), privesc→shell (T1068),
+  rootkit+iz-temizleme (T1014); her zincir ATT&CK etiketli + pozitif/FP testli;
+  systemd-executor / `sh -c "exec …"` / sudo-su FP korumaları; 2000-event replay 0 FP
 - **Threat-intel feed** (`internal/threat`) — 7 kaynak, **523K IOC (~66K IP +
   ~457K domain)**: abuse.ch ThreatFox/Feodo, USOM (IP+domain, sayfalı,
   429 backoff), Emerging Threats, CINS, blocklist.de; disk cache (sayaçlar

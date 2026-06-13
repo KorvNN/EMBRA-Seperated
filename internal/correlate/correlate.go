@@ -6,10 +6,14 @@
 //
 // Kurallar (kod içinde, Sigma değil — Sigma tek event değerlendirir):
 //   - fileless_exec: memfd_create sonrası memfd/fd yolundan exec
-//     (diske dosya yazmadan kod çalıştırma) → critical
+//     (diske dosya yazmadan kod çalıştırma) → critical [T1620]
 //   - revshell: kabuk exec'i sonrası aynı sürecin dışa bağlantısı
 //     (bash /dev/tcp deseni) VEYA dışa bağlanan ağ aracının (nc, socat,
-//     python...) hemen ardından kabuk çocuğu başlatması (nc -e deseni) → high
+//     python...) hemen ardından kabuk çocuğu başlatması (nc -e deseni) → high [T1059.004]
+//   - privesc_shell: root olmayan bir sürecin root'a yükselmesi (setuid 0)
+//     ardından kabuk açması — sömürü sonrası kök kabuk deseni → high [T1068]
+//   - rootkit_evasion: gizli yetenek yüklemesi (kernel modülü / eBPF / ham
+//     soket) ardından log yolunda silme — rootkit + iz temizleme → critical [T1014]
 //
 // Soyağacı: her exec kaydedilir; alarm mesajına "bash → nc → sh" zinciri
 // eklenir ki analist tek bakışta bağlamı görsün.
@@ -47,6 +51,17 @@ var netTools = map[string]struct{}{
 	"lua": {}, "openssl": {}, "telnet": {},
 }
 
+// Meşru yetki-yükseltme yardımcıları: root'a geçip iş yapmaları normaldir,
+// privesc zincirinde sayılmaz (aksi halde her sudo/su yanlış pozitif olur).
+var privHelpers = map[string]struct{}{
+	"sudo": {}, "su": {}, "pkexec": {}, "doas": {}, "newgrp": {}, "sg": {},
+	"login": {}, "sshd": {}, "systemd": {}, "cron": {}, "crond": {}, "polkitd": {},
+	"gdm": {}, "gdm-session-wor": {}, "lightdm": {}, "sddm": {},
+}
+
+// Log/denetim yolları: burada silme = anti-forensics şüphesi.
+var logDirs = []string{"/var/log", "/var/audit", "/run/log"}
+
 type procRec struct {
 	binary string
 	ppid   uint32
@@ -74,6 +89,9 @@ type Correlator struct {
 	shellExec map[uint32]time.Time // pid → kabuk exec zamanı
 	conn      map[uint32]connRec   // pid → son dış (loopback olmayan) bağlantı
 	lineage   map[uint32]procRec   // pid → exec kimliği (soyağacı)
+	escalated map[uint32]time.Time // pid → root'a yetki yükseltme anı (privesc zinciri)
+	stealthAt time.Time            // son gizli-yetenek yüklemesi anı (rootkit zinciri)
+	stealthWhat string             // ne yüklendiği (alarm mesajı için)
 	emitted   map[string]time.Time // alarm tekilleştirme
 	lastPrune time.Time
 }
@@ -92,6 +110,7 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		shellExec: map[uint32]time.Time{},
 		conn:      map[uint32]connRec{},
 		lineage:   map[uint32]procRec{},
+		escalated: map[uint32]time.Time{},
 		emitted:   map[string]time.Time{},
 	}
 }
@@ -133,7 +152,7 @@ func (c *Correlator) Handle(ev *event.Event) {
 		if strings.Contains(ev.Binary, "memfd:") || (isProcFdPath(ev.Binary) && c.recentMemfdLocked(ev, now)) {
 			key := fmt.Sprintf("fileless|%d", ev.PID)
 			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "fileless_exec", "critical",
+				c.alertLocked(ev, "fileless_exec", "critical", "T1620",
 					"Dosyasız yürütme: memfd üzerinden exec — "+ev.Binary)
 			}
 			return
@@ -146,13 +165,24 @@ func (c *Correlator) Handle(ev *event.Event) {
 			delete(c.shellExec, ev.PID)
 		} else {
 			c.shellExec[ev.PID] = now
+			// Yetki yükseltme sonrası kabuk: süreç (veya ebeveyni) az önce
+			// root'a yükseldi ve şimdi kabuk açıyor — sömürü sonrası kök
+			// kabuk deseni. Meşru sudo/su bu kaydı hiç oluşturmaz (allowlist).
+			if c.recentEscalationLocked(ev, now) {
+				key := fmt.Sprintf("privesc|%d", ev.PID)
+				if c.shouldEmitLocked(key, now) {
+					c.alertLocked(ev, "privesc_shell", "high", "T1068", fmt.Sprintf(
+						"Yetki yükseltme sonrası kabuk: root'a yükseldikten sonra %s başlatıldı (%s)",
+						base, c.chainLocked(ev.PID)))
+				}
+			}
 			// nc -e deseni: dışa bağlanan ağ aracı kabuk çocuğu başlattı.
 			if pc, ok := c.conn[ev.PPID]; ok && now.Sub(pc.t) <= c.window {
 				if parent, ok := c.lineage[ev.PPID]; ok {
 					if _, tool := netTools[path.Base(parent.binary)]; tool {
 						key := fmt.Sprintf("revshell|%d", ev.PPID)
 						if c.shouldEmitLocked(key, now) {
-							c.alertLocked(ev, "revshell", "high", fmt.Sprintf(
+							c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
 								"Ters kabuk şüphesi: %s → %s bağlantısı sonrası kabuk başlattı (%s)",
 								path.Base(parent.binary), pc.dst, c.chainLocked(ev.PID)))
 						}
@@ -172,9 +202,37 @@ func (c *Correlator) Handle(ev *event.Event) {
 		if st, ok := c.shellExec[ev.PID]; ok && now.Sub(st) <= c.window {
 			key := fmt.Sprintf("revshell|%d", ev.PID)
 			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "revshell", "high", fmt.Sprintf(
+				c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
 					"Ters kabuk şüphesi: kabuk süreci dışa bağlandı — %s:%s (%s)",
 					dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
+			}
+		}
+
+	case event.TypeSetID:
+		// root'a yetki yükseltme (collector T1548.001 etiketi taşır). Meşru
+		// yükseltme yardımcıları (sudo/su/pkexec...) hariç, privesc zinciri
+		// için kaydı tut — takip eden kabuk exec'i alarm üretir.
+		if ev.Fields["technique"] == "T1548.001" {
+			if _, helper := privHelpers[ev.Comm]; !helper {
+				c.escalated[ev.PID] = now
+			}
+		}
+
+	case event.TypeModule, event.TypeBPF, event.TypeRawSock:
+		// Gizli yetenek yüklemesi — iz temizleme zincirinin ilk adımı.
+		c.stealthAt = now
+		c.stealthWhat = stealthLabel(ev.Type)
+
+	case event.TypeUnlink:
+		// İzlenen log yolunda silme + yakın zamanda gizli-yetenek yüklemesi
+		// = rootkit + anti-forensics. İkisi de tek başına nadir; pencere
+		// içinde birlikte görülmeleri güçlü sinyaldir.
+		if isLogPath(ev.Fields["path"]) && !c.stealthAt.IsZero() && now.Sub(c.stealthAt) <= c.window {
+			key := fmt.Sprintf("evasion|%d", ev.PID)
+			if c.shouldEmitLocked(key, now) {
+				c.alertLocked(ev, "rootkit_evasion", "critical", "T1014", fmt.Sprintf(
+					"Rootkit + iz temizleme: %s sonrası log yolunda silme — %s",
+					c.stealthWhat, ev.Fields["path"]))
 			}
 		}
 
@@ -184,12 +242,13 @@ func (c *Correlator) Handle(ev *event.Event) {
 		delete(c.memfd, ev.PID)
 		delete(c.shellExec, ev.PID)
 		delete(c.conn, ev.PID)
+		delete(c.escalated, ev.PID)
 	}
 }
 
 // alertLocked, zincir alarmını yayınlar (kilit tutulurken çağrılır; publish
 // bus'a gider, bus bloklamaz).
-func (c *Correlator) alertLocked(src *event.Event, name, severity, msg string) {
+func (c *Correlator) alertLocked(src *event.Event, name, severity, technique, msg string) {
 	ev := event.New(event.SourceEmbra, event.TypeAlert)
 	ev.PID = src.PID
 	ev.PPID = src.PPID
@@ -203,9 +262,50 @@ func (c *Correlator) alertLocked(src *event.Event, name, severity, msg string) {
 		"correlation": name,
 		"chain":       c.chainLocked(src.PID),
 	}
+	if technique != "" {
+		ev.Fields["technique"] = technique
+	}
 	if c.publish != nil {
 		c.publish(ev)
 	}
+}
+
+// recentEscalationLocked, sürecin veya ebeveyninin pencere içinde root'a
+// yükselip yükselmediğine bakar (privesc zinciri).
+func (c *Correlator) recentEscalationLocked(ev *event.Event, now time.Time) bool {
+	if t, ok := c.escalated[ev.PID]; ok && now.Sub(t) <= c.window {
+		return true
+	}
+	if t, ok := c.escalated[ev.PPID]; ok && now.Sub(t) <= c.window {
+		return true
+	}
+	return false
+}
+
+// stealthLabel, gizli-yetenek event tipini insan-okur etikete çevirir.
+func stealthLabel(typ string) string {
+	switch typ {
+	case event.TypeModule:
+		return "kernel modülü yükleme"
+	case event.TypeBPF:
+		return "eBPF program yükleme"
+	case event.TypeRawSock:
+		return "ham soket açma"
+	default:
+		return "gizli yetenek yüklemesi"
+	}
+}
+
+// isLogPath, yolun bir log/denetim dizininde olup olmadığını söyler.
+func isLogPath(p string) bool {
+	for _, d := range logDirs {
+		if strings.HasPrefix(p, d) {
+			return true
+		}
+	}
+	// Oturum/denetim kayıt dosyaları (dizinden bağımsız).
+	return strings.Contains(p, "wtmp") || strings.Contains(p, "btmp") ||
+		strings.Contains(p, "lastlog") || strings.Contains(p, "audit")
 }
 
 // shouldEmitLocked, aynı zincirin alarmını dedupWindow içinde bir kez geçirir.
@@ -260,6 +360,11 @@ func (c *Correlator) pruneLocked(now time.Time) {
 	for pid, r := range c.conn {
 		if now.Sub(r.t) > c.window {
 			delete(c.conn, pid)
+		}
+	}
+	for pid, t := range c.escalated {
+		if now.Sub(t) > c.window {
+			delete(c.escalated, pid)
 		}
 	}
 	// Soyağacı zincir metni için biraz daha uzun yaşar.

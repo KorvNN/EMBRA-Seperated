@@ -25,6 +25,7 @@ type Rule struct {
 	Title     string         `yaml:"title"`
 	ID        string         `yaml:"id"`
 	Level     string         `yaml:"level"` // informational|low|medium|high|critical
+	Tags      []string       `yaml:"tags"`  // Sigma etiketleri; attack.tXXXX'ten ATT&CK tekniği türetilir
 	Logsource Logsource      `yaml:"logsource"`
 	Detection map[string]any `yaml:"detection"`
 

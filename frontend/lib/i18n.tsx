@@ -40,6 +40,7 @@ const dict = {
 
   /* --- Alarm detay modal'ı --- */
   "adet.title": { tr: "Alarm Detayı", en: "Alert Detail" },
+  "adet.mitreHint": { tr: "MITRE ATT&CK tekniğini aç", en: "Open MITRE ATT&CK technique" },
   "adet.syscalls": { tr: "Tetikleyen syscall'lar", en: "Triggering syscalls" },
   "adet.fields": { tr: "Detaylar", en: "Details" },
   "adet.chain": { tr: "Süreç zinciri", en: "Process chain" },

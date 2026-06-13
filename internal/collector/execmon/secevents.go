@@ -40,7 +40,7 @@ func ptraceEvent(pe *procEvent) *event.Event {
 	}
 	target := strconv.FormatUint(uint64(pe.Aux2), 10)
 	ev.Message = "ptrace " + req + " → pid " + target
-	ev.Fields = map[string]string{"request": req, "target_pid": target}
+	ev.Fields = map[string]string{"request": req, "target_pid": target, "technique": "T1055.008"}
 	return ev
 }
 
@@ -70,6 +70,9 @@ func setidEvent(pe *procEvent) *event.Event {
 	}
 	ev.Message = "uid " + from + " → " + to + " (" + variant + ")"
 	ev.Fields = map[string]string{"variant": variant, "target_uid": to}
+	if pe.UID != 0 && pe.Aux == 0 {
+		ev.Fields["technique"] = "T1548.001" // root olmayan → root: yetki yükseltme
+	}
 	return ev
 }
 
@@ -87,6 +90,7 @@ func moduleEvent(pe *procEvent, name string) *event.Event {
 		ev.Message = "kernel modülü yükleme (init_module)"
 		ev.Fields = map[string]string{"variant": "init_module"}
 	}
+	ev.Fields["technique"] = "T1547.006" // kernel modülü — kalıcılık/rootkit
 	return ev
 }
 
@@ -97,7 +101,7 @@ func bpfEvent(pe *procEvent) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeBPF)
 	ev.Severity = "high"
 	ev.Message = "eBPF program yükleme (BPF_PROG_LOAD)"
-	ev.Fields = map[string]string{"cmd": "BPF_PROG_LOAD"}
+	ev.Fields = map[string]string{"cmd": "BPF_PROG_LOAD", "technique": "T1014"}
 	return ev
 }
 
@@ -125,6 +129,9 @@ func setgidEvent(pe *procEvent) *event.Event {
 	}
 	ev.Message = "gid → " + to + " (" + variant + ")"
 	ev.Fields = map[string]string{"variant": variant, "target_gid": to}
+	if pe.UID != 0 && pe.Aux == 0 {
+		ev.Fields["technique"] = "T1548.001"
+	}
 	return ev
 }
 
@@ -138,7 +145,7 @@ func mountEvent(pe *procEvent, target string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeMount)
 	ev.Severity = "medium"
 	ev.Message = op + ": " + target
-	ev.Fields = map[string]string{"op": op, "target": target}
+	ev.Fields = map[string]string{"op": op, "target": target, "technique": "T1611"}
 	return ev
 }
 
@@ -183,7 +190,7 @@ func nsEvent(pe *procEvent) *event.Event {
 	}
 	names := nsNames(pe.Aux)
 	ev.Message = op + " (" + names + ")"
-	ev.Fields = map[string]string{"op": op, "namespaces": names}
+	ev.Fields = map[string]string{"op": op, "namespaces": names, "technique": "T1611"}
 	return ev
 }
 
@@ -197,7 +204,7 @@ func rawsockEvent(pe *procEvent) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeRawSock)
 	ev.Severity = "high"
 	ev.Message = "ham soket açıldı (" + kind + ") — paket dinleme yeteneği"
-	ev.Fields = map[string]string{"kind": kind}
+	ev.Fields = map[string]string{"kind": kind, "technique": "T1040"}
 	return ev
 }
 
@@ -211,7 +218,7 @@ func unlinkEvent(pe *procEvent, path string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeUnlink)
 	ev.Severity = "high"
 	ev.Message = "izlenen yolda " + op + ": " + path
-	ev.Fields = map[string]string{"op": op, "path": path}
+	ev.Fields = map[string]string{"op": op, "path": path, "technique": "T1070"}
 	return ev
 }
 
@@ -222,6 +229,6 @@ func memfdEvent(pe *procEvent, name string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeMemfd)
 	ev.Severity = "info"
 	ev.Message = "memfd_create: " + name
-	ev.Fields = map[string]string{"name": name}
+	ev.Fields = map[string]string{"name": name, "technique": "T1620"}
 	return ev
 }

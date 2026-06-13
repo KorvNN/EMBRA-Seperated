@@ -194,3 +194,92 @@ func TestAlertsIgnored(t *testing.T) {
 		t.Fatalf("alert girdisi durum oluşturmamalı: %d", len(*out))
 	}
 }
+
+// setidEv, verilen comm ve teknikle bir setid event'i kurar (ev helper'ı
+// Comm alanını setlemez; privesc allowlist'i comm'a bakar).
+func setidEv(pid, ppid uint32, comm, technique string) *event.Event {
+	e := ev(event.TypeSetID, pid, ppid, "", map[string]string{"technique": technique})
+	e.Comm = comm
+	return e
+}
+
+func TestPrivescShellChain(t *testing.T) {
+	// Zafiyetli servis root'a yükselir (setuid 0), ardından kabuk açar —
+	// sömürü sonrası kök kabuk. Alarm üretmeli (T1068).
+	c, out, _ := newTest(0)
+	c.Handle(setidEv(300, 1, "vuln-svc", "T1548.001"))
+	c.Handle(ev(event.TypeProcessExec, 300, 1, "/bin/bash", nil))
+
+	if len(*out) != 1 {
+		t.Fatalf("privesc→shell 1 alarm üretmeliydi, %d geldi", len(*out))
+	}
+	a := (*out)[0]
+	if a.Fields["correlation"] != "privesc_shell" || a.Fields["technique"] != "T1068" {
+		t.Fatalf("beklenmeyen alarm: %+v", a.Fields)
+	}
+}
+
+func TestPrivescChildShellChain(t *testing.T) {
+	// Yükselen süreç kabuğu ÇOCUK olarak başlatırsa da yakalanmalı.
+	c, out, _ := newTest(0)
+	c.Handle(setidEv(310, 1, "exploit", "T1548.001"))
+	c.Handle(ev(event.TypeProcessExec, 311, 310, "/bin/sh", nil))
+	if len(*out) != 1 {
+		t.Fatalf("yükselen ebeveynin kabuk çocuğu alarm üretmeliydi: %d", len(*out))
+	}
+}
+
+func TestSudoDoesNotTriggerPrivesc(t *testing.T) {
+	// Meşru sudo bash: sudo root'a geçer ama allowlist'te — alarm YOK.
+	c, out, _ := newTest(0)
+	c.Handle(setidEv(320, 1, "sudo", "T1548.001"))
+	c.Handle(ev(event.TypeProcessExec, 320, 1, "/bin/bash", nil))
+	if len(*out) != 0 {
+		t.Fatalf("sudo→bash yanlış pozitif üretti: %d", len(*out))
+	}
+}
+
+func TestPrivilegeDropDoesNotTrigger(t *testing.T) {
+	// Yetki bırakma (root→daemon) T1548.001 taşımaz — kabuk açsa bile YOK.
+	c, out, _ := newTest(0)
+	c.Handle(setidEv(330, 1, "nginx", "")) // teknik yok = yükseltme değil
+	c.Handle(ev(event.TypeProcessExec, 330, 1, "/bin/sh", nil))
+	if len(*out) != 0 {
+		t.Fatalf("yetki bırakma alarm üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestRootkitEvasionChain(t *testing.T) {
+	// Kernel modülü yükleme ardından log yolunda silme — rootkit + iz
+	// temizleme. Alarm üretmeli (T1014).
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeModule, 400, 1, "", map[string]string{"variant": "init_module"}))
+	c.Handle(ev(event.TypeUnlink, 400, 1, "", map[string]string{"path": "/var/log/auth.log"}))
+
+	if len(*out) != 1 {
+		t.Fatalf("rootkit+iz temizleme 1 alarm üretmeliydi, %d geldi", len(*out))
+	}
+	a := (*out)[0]
+	if a.Severity != "critical" || a.Fields["correlation"] != "rootkit_evasion" || a.Fields["technique"] != "T1014" {
+		t.Fatalf("beklenmeyen alarm: %+v", a.Fields)
+	}
+}
+
+func TestUnlinkWithoutStealthIgnored(t *testing.T) {
+	// Gizli yükleme olmadan tek başına log silme (logrotate vb.) — YOK.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeUnlink, 410, 1, "", map[string]string{"path": "/var/log/syslog"}))
+	if len(*out) != 0 {
+		t.Fatalf("gizli yükleme olmadan silme alarm üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestStealthThenNonLogUnlinkIgnored(t *testing.T) {
+	// eBPF yükleme + log-dışı yolda silme — iz temizleme değil, YOK.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeBPF, 420, 1, "", map[string]string{"cmd": "BPF_PROG_LOAD"}))
+	c.Handle(ev(event.TypeUnlink, 420, 1, "", map[string]string{"path": "/home/user/tmpfile"}))
+	if len(*out) != 0 {
+		t.Fatalf("log-dışı silme alarm üretmemeliydi: %d", len(*out))
+	}
+}

@@ -140,6 +140,9 @@ func (m *Monitor) handle(ev *connEvent) {
 			e.Fields["threat_note"] = note
 			e.Message += " — " + note
 		}
+		if status != threat.StatusClean {
+			e.Fields["technique"] = "T1071" // zararlı hedef → komuta-kontrol
+		}
 		m.publish(e)
 	}
 }
