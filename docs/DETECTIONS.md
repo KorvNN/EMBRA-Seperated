@@ -8,6 +8,47 @@ testle kanıtlanmasıdır.
 Alarm detay panelinde teknik, MITRE ATT&CK sayfasına bağlantılı bir rozet
 olarak görünür.
 
+## Kapsam iki eksende ölçülür
+
+**Genişlik** = kaç taktik. **Derinlik** = bir tekniği ne kadar kucakladığımız —
+gerçekte kaç prosedürü yakalayıp kaçını kaçırdığımız. Hiçbir araç bir tekniğin
+her prosedürünü yakalamaz; amaç yaygın olanları yakalamak ve kaçırdığını
+**dürüstçe belgelemektir**.
+
+### Genişlik — taktik kapsamı
+
+| Taktik | Kapsam | Durum |
+|---|---|---|
+| Execution | revshell, fileless | 🟢 |
+| Privilege Escalation | setid, privesc→shell | 🟢 |
+| Defense Evasion | memfd, ptrace, unlink, bpf/kmod, rootkit+evasion | 🟢 |
+| Command & Control | zararlı IP + DNS | 🟢 |
+| Persistence | cron/sudoers/authorized_keys yazımı (tek event) | 🟡 |
+| Credential Access | shadow/ssh-key okuma (tek event) | 🟡 |
+| Discovery | ham soket | 🟡 zayıf |
+| Collection / Exfiltration | — | 🔴 |
+| Impact (ransomware/wiper) | — | 🔴 |
+| Lateral Movement | — | ⚪ kapsam dışı (tek host runtime) |
+
+### Derinlik — teknik başına prosedür kapsamı
+
+Her teknik için: yakaladığımız gerçek prosedürler ve bilinen kör noktalar.
+
+| Teknik | Yakalanan prosedürler | Kör nokta (kabul edilen) |
+|---|---|---|
+| Process Injection (T1055) | ptrace POKE*/SETREGS/ATTACH | `/proc/pid/mem` yazımı, LD_PRELOAD, ptrace olmayan enjeksiyon |
+| Reverse Shell (T1059.004) | bash `/dev/tcp`, `nc/ncat/socat -e`, python/perl/php/ruby/openssl→kabuk | `awk`/`lua` tek-satır, çok-aşamalı stager |
+| Priv-Esc (T1068/T1548) | `setuid(0)`→kabuk (syscall yolu) | dirtypipe/dirtycred (cred struct ezme, setuid çağırmaz), capability abuse |
+| Fileless (T1620) | memfd→exec, `/proc/*/fd` exec | diske yazıp hemen silen (memfd olmayan) |
+| C2 (T1071) | bilinen zararlı IP/domain (IOC eşleşme) | IOC'de olmayan yeni altyapı, DoH ile gizlenen DNS |
+| Rootkit (T1014) | LKM/eBPF yükleme + log silme | kullanıcı-uzay LD_PRELOAD rootkit, syscall tablosu dışı teknik |
+| Persistence (T1053/T1098) | cron/sudoers/authorized_keys **yazımı** | yazım→tetik zinciri henüz yok; systemd unit, `.bashrc` |
+| Credential Access (T1552) | shadow/ssh-key **okuma** | okuma→exfil zinciri henüz yok; bellek kazıma, `/proc/*/environ` |
+
+**Sonuç:** derinlik yaygın prosedürlerde 🟢, egzotik/ileri kaçış tekniklerinde
+bilinçli olarak açık. Yakın vadede en yüksek getirili derinlik işi, zaten var
+olan telemetriyi (shadow/cron okuma-yazma) zincire bağlamak.
+
 ## Tek-event tespitleri (collector etiketler)
 
 Bu olaylar çekirdek tarafında zaten seyrekleştirilip severity'lenerek
