@@ -23,10 +23,10 @@ her prosedürünü yakalamaz; amaç yaygın olanları yakalamak ve kaçırdığ�
 | Privilege Escalation | setid, privesc→shell | 🟢 |
 | Defense Evasion | memfd, ptrace, unlink, bpf/kmod, rootkit+evasion | 🟢 |
 | Command & Control | zararlı IP + DNS | 🟢 |
-| Persistence | cron/sudoers/authorized_keys yazımı (tek event) | 🟡 |
-| Credential Access | shadow/ssh-key okuma (tek event) | 🟡 |
+| Persistence | cron/sudoers/authorized_keys/systemd/profile.d/ld.so.preload yazımı, ATT&CK etiketli | 🟢 |
+| Credential Access | shadow/ssh-key okuma + exfil zinciri | 🟢 |
+| Collection / Exfiltration | kimlik-bilgisi okuma → dış bağlantı (cred_exfil) | 🟢 |
 | Discovery | ham soket | 🟡 zayıf |
-| Collection / Exfiltration | — | 🔴 |
 | Impact (ransomware/wiper) | — | 🔴 |
 | Lateral Movement | — | ⚪ kapsam dışı (tek host runtime) |
 
@@ -37,17 +37,17 @@ Her teknik için: yakaladığımız gerçek prosedürler ve bilinen kör noktala
 | Teknik | Yakalanan prosedürler | Kör nokta (kabul edilen) |
 |---|---|---|
 | Process Injection (T1055) | ptrace POKE*/SETREGS/ATTACH | `/proc/pid/mem` yazımı, LD_PRELOAD, ptrace olmayan enjeksiyon |
-| Reverse Shell (T1059.004) | bash `/dev/tcp`, `nc/ncat/socat -e`, python/perl/php/ruby/openssl→kabuk | `awk`/`lua` tek-satır, çok-aşamalı stager |
+| Reverse Shell (T1059.004) | bash `/dev/tcp`, `nc/ncat/socat -e`, python/perl/php/ruby/lua/openssl/awk/gawk/tclsh/expect→kabuk | çok-aşamalı stager, tamamen özel protokol |
 | Priv-Esc (T1068/T1548) | `setuid(0)`→kabuk (syscall yolu) | dirtypipe/dirtycred (cred struct ezme, setuid çağırmaz), capability abuse |
 | Fileless (T1620) | memfd→exec, `/proc/*/fd` exec | diske yazıp hemen silen (memfd olmayan) |
 | C2 (T1071) | bilinen zararlı IP/domain (IOC eşleşme) | IOC'de olmayan yeni altyapı, DoH ile gizlenen DNS |
 | Rootkit (T1014) | LKM/eBPF yükleme + log silme | kullanıcı-uzay LD_PRELOAD rootkit, syscall tablosu dışı teknik |
-| Persistence (T1053/T1098) | cron/sudoers/authorized_keys **yazımı** | yazım→tetik zinciri henüz yok; systemd unit, `.bashrc` |
-| Credential Access (T1552) | shadow/ssh-key **okuma** | okuma→exfil zinciri henüz yok; bellek kazıma, `/proc/*/environ` |
+| Persistence (T1053/T1098/T1543/T1574) | cron/sudoers/authorized_keys/**systemd unit**/**profile.d**/**ld.so.preload** yazımı, teknik etiketli | `.bashrc` (kernel /home filtresi dışı), init.d |
+| Credential Access (T1552/T1003) | shadow/ssh-key **okuma** + **okuma→exfil zinciri** | bellek kazıma, `/proc/*/environ`, tarayıcı kasası |
 
-**Sonuç:** derinlik yaygın prosedürlerde 🟢, egzotik/ileri kaçış tekniklerinde
-bilinçli olarak açık. Yakın vadede en yüksek getirili derinlik işi, zaten var
-olan telemetriyi (shadow/cron okuma-yazma) zincire bağlamak.
+**Sonuç:** derinlik yaygın prosedürlerde 🟢. Kalan kör noktalar (bellek kazıma,
+`/proc/pid/mem` enjeksiyon, DoH, dirtycred) çekirdek tarafında yeni prob gerektirir
+— bilinçli olarak belgelenmiş, kapsam dışı değil ertelenmiştir.
 
 ## Tek-event tespitleri (collector etiketler)
 
@@ -68,6 +68,10 @@ eklenir. Ayrı bir kural değil, var olan sinyalin zenginleştirilmesidir.
 | `memfd` | T1620 | Defense-Evasion | info (zincirde yükselir) |
 | `net_connect` (zararlı IP) | T1071 | Command & Control | critical |
 | `dns_query` (zararlı domain) | T1071.004 | Command & Control | critical |
+| `file_open` shadow okuma | T1003.008 | Credential Access | critical |
+| `file_open` ssh özel anahtar okuma | T1552.004 | Credential Access | high |
+| `file_open` ld.so.preload yazma | T1574.006 | Persistence / Defense-Evasion | critical |
+| `file_open` sudoers/cron/systemd/profile.d yazma | T1548.003 / T1053.003 / T1543.002 / T1546.004 | Persistence | high–critical |
 
 ## Çok-adımlı zincirler (correlate)
 
@@ -80,6 +84,7 @@ pozitif burada — her zincir hem pozitif hem yanlış-pozitif testiyle korunur.
 | `revshell` | kabuk exec → dış bağlantı / netTool → kabuk çocuğu | T1059.004 | high | `TestShellThenConnect`, `TestNetToolSpawnsShell` | `TestShellReplacedByExecNotFlagged`, `TestShellConnectLoopbackIgnored`, `TestBrowserSpawnsShellNoAlert` |
 | `privesc_shell` | root'a yükselme (setuid 0) → kabuk | T1068 | high | `TestPrivescShellChain`, `TestPrivescChildShellChain` | `TestSudoDoesNotTriggerPrivesc`, `TestPrivilegeDropDoesNotTrigger` |
 | `rootkit_evasion` | gizli yükleme (kmod/bpf/rawsock) → log yolunda silme | T1014 | critical | `TestRootkitEvasionChain` | `TestUnlinkWithoutStealthIgnored`, `TestStealthThenNonLogUnlinkIgnored` |
+| `cred_exfil` | shadow/ssh-key okuma → dış bağlantı | T1552 | high | `TestCredExfilChain`, `TestSSHKeyExfilChain` | `TestCredReadWithoutConnectIgnored`, `TestNonCredReadNoExfil`, `TestLoopbackExfilIgnored` |
 
 ## Sigma kuralları
 

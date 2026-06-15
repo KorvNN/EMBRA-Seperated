@@ -86,12 +86,43 @@ func TestClassifyOpen(t *testing.T) {
 		{"/etc/ld.so.cache", oRdonly, "", false},         // liste dışı okuma
 		{"/etc/hosts", oWronly | oTrunc, "medium", true}, // liste dışı ama /etc yazması
 		{"/etc/cron.d/job", oRdonly, "medium", true},
+		// Kalıcılık yolları: okuma gürültü (rapor yok), yazma kalıcılık.
+		{"/etc/ld.so.preload", oRdonly, "", false},           // loader her exec'te okur
+		{"/etc/ld.so.preload", oWronly | oCreat, "critical", true}, // LD_PRELOAD rootkit
+		{"/etc/systemd/system/x.service", oRdonly, "", false},
+		{"/etc/systemd/system/x.service", oWronly | oCreat, "high", true},
+		{"/etc/profile.d/x.sh", oWronly | oCreat, "high", true},
+		{"/etc/rc.local", oWronly, "high", true},
 	}
 	for _, c := range cases {
 		sev, ok := classifyOpen(c.path, c.flags)
 		if sev != c.sev || ok != c.ok {
 			t.Errorf("classifyOpen(%q, %#o) = (%q, %v), beklenen (%q, %v)",
 				c.path, c.flags, sev, ok, c.sev, c.ok)
+		}
+	}
+}
+
+func TestFileTechnique(t *testing.T) {
+	cases := []struct {
+		path  string
+		write bool
+		want  string
+	}{
+		{"/etc/shadow", false, "T1003.008"},         // okuma = döküm
+		{"/etc/shadow", true, "T1136"},              // yazma = hesap
+		{"/home/u/.ssh/id_rsa", false, "T1552.004"}, // özel anahtar okuma
+		{"/home/u/.ssh/authorized_keys", true, "T1098.004"},
+		{"/etc/ld.so.preload", true, "T1574.006"},
+		{"/etc/sudoers.d/x", true, "T1548.003"},
+		{"/etc/cron.d/x", true, "T1053.003"},
+		{"/etc/systemd/system/x.service", true, "T1543.002"},
+		{"/etc/profile.d/x.sh", true, "T1546.004"},
+		{"/etc/hosts", true, ""}, // eşleşme yok
+	}
+	for _, c := range cases {
+		if got := fileTechnique(c.path, c.write); got != c.want {
+			t.Errorf("fileTechnique(%q, write=%v) = %q, beklenen %q", c.path, c.write, got, c.want)
 		}
 	}
 }

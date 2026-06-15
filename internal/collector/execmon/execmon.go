@@ -225,6 +225,9 @@ func toEvent(pe *procEvent, username string) *event.Event {
 			"access": access,
 			"flags":  "0o" + strconv.FormatUint(uint64(pe.Aux), 8),
 		}
+		if tech := fileTechnique(path, writeIntent(pe.Aux)); tech != "" {
+			ev.Fields["technique"] = tech
+		}
 	case kindPtrace:
 		ev = ptraceEvent(pe)
 	case kindSetID:

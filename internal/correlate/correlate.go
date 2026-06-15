@@ -14,6 +14,8 @@
 //     ardından kabuk açması — sömürü sonrası kök kabuk deseni → high [T1068]
 //   - rootkit_evasion: gizli yetenek yüklemesi (kernel modülü / eBPF / ham
 //     soket) ardından log yolunda silme — rootkit + iz temizleme → critical [T1014]
+//   - cred_exfil: kimlik-bilgisi dosyası okuma (shadow / ssh özel anahtar)
+//     ardından dış bağlantı — kimlik bilgisi sızdırma → high [T1552]
 //
 // Soyağacı: her exec kaydedilir; alarm mesajına "bash → nc → sh" zinciri
 // eklenir ki analist tek bakışta bağlamı görsün.
@@ -49,6 +51,8 @@ var netTools = map[string]struct{}{
 	"nc": {}, "ncat": {}, "netcat": {}, "socat": {},
 	"python": {}, "python3": {}, "perl": {}, "php": {}, "ruby": {}, "node": {},
 	"lua": {}, "openssl": {}, "telnet": {},
+	// Tek-satır ters kabuk için kötüye kullanılan yorumlayıcılar.
+	"awk": {}, "gawk": {}, "mawk": {}, "tclsh": {}, "expect": {}, "rlwrap": {},
 }
 
 // Meşru yetki-yükseltme yardımcıları: root'a geçip iş yapmaları normaldir,
@@ -61,6 +65,13 @@ var privHelpers = map[string]struct{}{
 
 // Log/denetim yolları: burada silme = anti-forensics şüphesi.
 var logDirs = []string{"/var/log", "/var/audit", "/run/log"}
+
+// Kimlik-bilgisi OKUMA teknikleri (file_open etiketinden): exfil zincirini
+// tetikler. Yazma teknikleri (T1098/T1136) burada değildir — okuma sızdırmadır.
+var credReadTechniques = map[string]struct{}{
+	"T1003.008": {}, // /etc/shadow dökümü
+	"T1552.004": {}, // ssh özel anahtar okuma
+}
 
 type procRec struct {
 	binary string
@@ -78,6 +89,11 @@ type memfdRec struct {
 	t    time.Time
 }
 
+type credRec struct {
+	what string // okunan kimlik-bilgisi dosyası (mesaj için)
+	t    time.Time
+}
+
 // Correlator, bus'tan gelen event'leri izleyip zincir alarmları yayınlar.
 type Correlator struct {
 	publish func(*event.Event)
@@ -90,6 +106,7 @@ type Correlator struct {
 	conn      map[uint32]connRec   // pid → son dış (loopback olmayan) bağlantı
 	lineage   map[uint32]procRec   // pid → exec kimliği (soyağacı)
 	escalated map[uint32]time.Time // pid → root'a yetki yükseltme anı (privesc zinciri)
+	credRead  map[uint32]credRec   // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
 	stealthAt time.Time            // son gizli-yetenek yüklemesi anı (rootkit zinciri)
 	stealthWhat string             // ne yüklendiği (alarm mesajı için)
 	emitted   map[string]time.Time // alarm tekilleştirme
@@ -111,6 +128,7 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		conn:      map[uint32]connRec{},
 		lineage:   map[uint32]procRec{},
 		escalated: map[uint32]time.Time{},
+		credRead:  map[uint32]credRec{},
 		emitted:   map[string]time.Time{},
 	}
 }
@@ -197,6 +215,17 @@ func (c *Correlator) Handle(ev *event.Event) {
 			return
 		}
 		c.conn[ev.PID] = connRec{dst: dst, t: now}
+		// Kimlik bilgisi sızdırma: az önce shadow/ssh-key okuyan süreç
+		// dışarı bağlanıyor. Bağlantının hedefi dış servise gönderilmez;
+		// yalnız yerel korelasyon.
+		if cr, ok := c.credRead[ev.PID]; ok && now.Sub(cr.t) <= c.window {
+			key := fmt.Sprintf("credexfil|%d", ev.PID)
+			if c.shouldEmitLocked(key, now) {
+				c.alertLocked(ev, "cred_exfil", "high", "T1552", fmt.Sprintf(
+					"Kimlik bilgisi sızdırma: %s okundu, ardından dışa bağlantı — %s:%s (%s)",
+					cr.what, dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
+			}
+		}
 		// bash /dev/tcp deseni: kabuk sürecinin KENDİSİ dışa bağlandı
 		// (curl/wget gibi araçlar ayrı PID'dir, buraya düşmez).
 		if st, ok := c.shellExec[ev.PID]; ok && now.Sub(st) <= c.window {
@@ -206,6 +235,13 @@ func (c *Correlator) Handle(ev *event.Event) {
 					"Ters kabuk şüphesi: kabuk süreci dışa bağlandı — %s:%s (%s)",
 					dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
 			}
+		}
+
+	case event.TypeFileOpen:
+		// Kimlik-bilgisi dosyası okuma (shadow dökümü / ssh özel anahtar) —
+		// exfil zincirinin ilk adımı olarak kaydedilir.
+		if _, cred := credReadTechniques[ev.Fields["technique"]]; cred {
+			c.credRead[ev.PID] = credRec{what: ev.Fields["path"], t: now}
 		}
 
 	case event.TypeSetID:
@@ -243,6 +279,7 @@ func (c *Correlator) Handle(ev *event.Event) {
 		delete(c.shellExec, ev.PID)
 		delete(c.conn, ev.PID)
 		delete(c.escalated, ev.PID)
+		delete(c.credRead, ev.PID)
 	}
 }
 
@@ -365,6 +402,11 @@ func (c *Correlator) pruneLocked(now time.Time) {
 	for pid, t := range c.escalated {
 		if now.Sub(t) > c.window {
 			delete(c.escalated, pid)
+		}
+	}
+	for pid, r := range c.credRead {
+		if now.Sub(r.t) > c.window {
+			delete(c.credRead, pid)
 		}
 	}
 	// Soyağacı zincir metni için biraz daha uzun yaşar.

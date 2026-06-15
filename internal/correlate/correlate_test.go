@@ -283,3 +283,66 @@ func TestStealthThenNonLogUnlinkIgnored(t *testing.T) {
 		t.Fatalf("log-dışı silme alarm üretmemeliydi: %d", len(*out))
 	}
 }
+
+func TestCredExfilChain(t *testing.T) {
+	// Süreç /etc/shadow okur (T1003.008), ardından dışa bağlanır —
+	// kimlik bilgisi sızdırma. Alarm üretmeli (T1552).
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeFileOpen, 500, 1, "",
+		map[string]string{"path": "/etc/shadow", "technique": "T1003.008"}))
+	c.Handle(ev(event.TypeNetConnect, 500, 1, "",
+		map[string]string{"dst_ip": "203.0.113.9", "dst_port": "443"}))
+
+	if len(*out) != 1 {
+		t.Fatalf("cred_exfil 1 alarm üretmeliydi, %d geldi", len(*out))
+	}
+	a := (*out)[0]
+	if a.Fields["correlation"] != "cred_exfil" || a.Fields["technique"] != "T1552" {
+		t.Fatalf("beklenmeyen alarm: %+v", a.Fields)
+	}
+}
+
+func TestSSHKeyExfilChain(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeFileOpen, 510, 1, "",
+		map[string]string{"path": "/home/u/.ssh/id_rsa", "technique": "T1552.004"}))
+	c.Handle(ev(event.TypeNetConnect, 510, 1, "",
+		map[string]string{"dst_ip": "198.51.100.4", "dst_port": "8080"}))
+	if len(*out) != 1 {
+		t.Fatalf("ssh key exfil alarm üretmeliydi: %d", len(*out))
+	}
+}
+
+func TestCredReadWithoutConnectIgnored(t *testing.T) {
+	// shadow okuma tek başına (meşru: passwd/PAM) — bağlantı yoksa alarm YOK.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeFileOpen, 520, 1, "",
+		map[string]string{"path": "/etc/shadow", "technique": "T1003.008"}))
+	if len(*out) != 0 {
+		t.Fatalf("bağlantısız okuma alarm üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestNonCredReadNoExfil(t *testing.T) {
+	// Kimlik-bilgisi olmayan dosya okuma + bağlantı — exfil değil, YOK.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeFileOpen, 530, 1, "",
+		map[string]string{"path": "/etc/hosts", "technique": ""}))
+	c.Handle(ev(event.TypeNetConnect, 530, 1, "",
+		map[string]string{"dst_ip": "203.0.113.9", "dst_port": "443"}))
+	if len(*out) != 0 {
+		t.Fatalf("kimlik-bilgisi olmayan okuma exfil üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestLoopbackExfilIgnored(t *testing.T) {
+	// shadow okuma + loopback bağlantı (yerel) — sızdırma değil, YOK.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeFileOpen, 540, 1, "",
+		map[string]string{"path": "/etc/shadow", "technique": "T1003.008"}))
+	c.Handle(ev(event.TypeNetConnect, 540, 1, "",
+		map[string]string{"dst_ip": "127.0.0.1", "dst_port": "443"}))
+	if len(*out) != 0 {
+		t.Fatalf("loopback bağlantı exfil üretmemeliydi: %d", len(*out))
+	}
+}

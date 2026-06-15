@@ -33,7 +33,12 @@ var watchlist = []watchRule{
 	{"/etc/pam.d/", "medium"},
 	{"/etc/cron", "medium"}, // crontab, cron.d/, cron.daily/ ...
 	{"/var/spool/cron", "medium"},
-	{"/etc/passwd", ""}, // NSS her kullanıcı sorgusunda okur — okuma gürültü
+	// Kalıcılık yolları: okuması normaldir (sistem başlarken okur), yalnız
+	// YAZIM kalıcılık kurma niyetidir — bu yüzden readSev "".
+	{"/etc/systemd/", ""},  // servis/timer birimi ekleme (T1543.002)
+	{"/etc/profile.d/", ""}, // giriş kabuğu betiği (T1546.004)
+	{"/etc/rc.local", ""},   // açılış betiği (T1037.004)
+	{"/etc/passwd", ""},     // NSS her kullanıcı sorgusunda okur — okuma gürültü
 	{"/etc/group", ""},
 	{"/etc/login.defs", ""},
 	{"/boot/", ""},
@@ -78,6 +83,16 @@ func accessLabel(flags uint32) string {
 func classifyOpen(path string, flags uint32) (severity string, ok bool) {
 	write := writeIntent(flags)
 
+	// /etc/ld.so.preload yazımı = sistem geneli kütüphane enjeksiyonu
+	// (LD_PRELOAD rootkit kalıcılığı). Okumayı loader HER exec'te yapar —
+	// yalnız yazım raporlanır, kritiktir.
+	if path == "/etc/ld.so.preload" {
+		if write {
+			return "critical", true
+		}
+		return "", false
+	}
+
 	// SSH anahtar dizinleri: okuma bile anahtar hırsızlığı olabilir.
 	if strings.Contains(path, "/.ssh/") {
 		if write {
@@ -103,4 +118,38 @@ func classifyOpen(path string, flags uint32) (severity string, ok bool) {
 		return "medium", true
 	}
 	return "", false
+}
+
+// fileTechnique, izlenen bir dosya erişimini erişim yönüne göre MITRE ATT&CK
+// tekniğine eşler. Eşleşme yoksa "" döner (etiketsiz event).
+func fileTechnique(path string, write bool) string {
+	switch {
+	case strings.HasPrefix(path, "/etc/shadow"), strings.HasPrefix(path, "/etc/gshadow"):
+		if write {
+			return "T1136" // hesap oluşturma/değiştirme
+		}
+		return "T1003.008" // /etc/shadow dökümü (kimlik bilgisi hırsızlığı)
+	case strings.Contains(path, "/.ssh/authorized_keys"):
+		return "T1098.004" // SSH authorized_keys ile kalıcılık
+	case strings.Contains(path, "/.ssh/"):
+		if !write {
+			return "T1552.004" // özel anahtar okuma
+		}
+		return "T1098.004"
+	case path == "/etc/ld.so.preload":
+		return "T1574.006" // dinamik linker hijack (LD_PRELOAD)
+	case strings.HasPrefix(path, "/etc/sudoers"):
+		return "T1548.003" // sudo yapılandırması
+	case strings.HasPrefix(path, "/etc/cron"), strings.HasPrefix(path, "/var/spool/cron"):
+		return "T1053.003" // cron ile zamanlanmış görev
+	case strings.HasPrefix(path, "/etc/systemd/"):
+		return "T1543.002" // systemd servisi
+	case strings.HasPrefix(path, "/etc/profile.d/"):
+		return "T1546.004" // giriş kabuğu yapılandırması
+	case strings.HasPrefix(path, "/etc/rc.local"):
+		return "T1037.004" // rc betiği ile başlangıç
+	case strings.HasPrefix(path, "/etc/pam.d/"):
+		return "T1556.003" // PAM manipülasyonu
+	}
+	return ""
 }
