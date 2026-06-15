@@ -343,49 +343,76 @@ export const resetBaseline = (token: string) => postBaseline("/api/baseline/rese
 export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
 export const getEvents = async (
-  params: { pid?: number; type?: string; source?: string; limit?: number } = {},
+  params: { pid?: number; type?: string; source?: string; severity?: string; limit?: number } = {},
 ) => {
   const q = new URLSearchParams()
   if (params.pid != null) q.set("pid", String(params.pid))
   if (params.type) q.set("type", params.type)
   if (params.source) q.set("source", params.source)
+  if (params.severity) q.set("severity", params.severity)
   if (params.limit) q.set("limit", String(params.limit))
   const qs = q.toString()
   return (await get<EmbraEvent[] | null>("/api/events" + (qs ? `?${qs}` : ""))) ?? []
 }
 
-// Timeline'daki alarm event'lerini (type=alert) Anomaliler panelinin Alert
-// biçimine çevirir. Kaynak event'ten türetilir: Sigma motoru rule_id basar,
-// baseline/lolbin motoru rule_source basar. Aynı kural+PID tekrarları tek
-// satıra iner (en yenisi kalır, tekrar sayısı sebebe ×N olarak eklenir) —
-// timeline kalıcı olduğundan alarm restart sonrası da listede kalır.
+// Alarm panelini besleyen event'ler iki gruptan gelir:
+//   1. Kural/korelasyon alarmları (type=alert) — Sigma/baseline/lolbin/correlation.
+//   2. Ham yüksek/kritik güvenlik olayları — ptrace, setuid→root, kernel modülü,
+//      eBPF yükleme, ham soket, hassas dosya okuma, zararlı bağlantı… Bunlar tek
+//      başına bir tespittir (severity taşır) ama tek event olduğundan type=alert
+//      DEĞİLdir. "high/critical + type≠alert" tam olarak bu güvenlik olaylarına
+//      denk gelir (exec/exit info'dur, elenir), o yüzden ayrı bir kaynağa gerek yok.
 export const getTimelineAlerts = async (): Promise<Alert[]> => {
-  const events = await getEvents({ type: "alert", limit: 200 })
+  const [alertEvents, critEvents, highEvents] = await Promise.all([
+    getEvents({ type: "alert", limit: 200 }),
+    getEvents({ severity: "critical", limit: 200 }),
+    getEvents({ severity: "high", limit: 200 }),
+  ])
+
   const seen = new Map<string, { alert: Alert; count: number }>()
-  for (const ev of events) {
-    const key = `${ev.fields?.rule_id ?? ev.message}:${ev.pid ?? 0}`
+  const add = (key: string, build: () => Alert) => {
     const cur = seen.get(key)
     if (cur) {
       cur.count++
-      continue
+      return
     }
-    seen.set(key, {
-      count: 1,
-      alert: {
-        pid: ev.pid ?? 0,
-        process: ev.comm ?? ev.binary ?? "?",
-        user: ev.user ?? "?",
-        reason: ev.message ?? "kural eşleşti",
-        severity: ev.severity ?? "medium",
-        source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "baseline"),
-        // Baseline/lolbin alarmları tetikleyen syscall'ları fields'ta taşır —
-        // "Baseline'a ekle" onayı bu listeyi gönderir.
-        syscalls: ev.fields?.syscalls ? ev.fields.syscalls.split(",").filter(Boolean) : [],
-        time: ev.time,
-        fields: ev.fields,
-      },
-    })
+    seen.set(key, { count: 1, alert: build() })
   }
+
+  // 1. Kural/korelasyon alarmları. Aynı kural+PID tekrarları tek satıra iner.
+  for (const ev of alertEvents) {
+    add(`alert:${ev.fields?.rule_id ?? ev.message}:${ev.pid ?? 0}`, () => ({
+      pid: ev.pid ?? 0,
+      process: ev.comm ?? ev.binary ?? "?",
+      user: ev.user ?? "?",
+      reason: ev.message ?? "kural eşleşti",
+      severity: ev.severity ?? "medium",
+      source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "baseline"),
+      // Baseline/lolbin alarmları tetikleyen syscall'ları fields'ta taşır —
+      // "Baseline'a ekle" onayı bu listeyi gönderir.
+      syscalls: ev.fields?.syscalls ? ev.fields.syscalls.split(",").filter(Boolean) : [],
+      time: ev.time,
+      fields: ev.fields,
+    }))
+  }
+
+  // 2. Ham güvenlik olayları. type=alert olanlar (1'de sayıldı) elenir; kaynak
+  //    olarak event tipi kullanılır (panelde [PTRACE], [SETID]… olarak görünür).
+  for (const ev of [...critEvents, ...highEvents]) {
+    if (ev.type === "alert") continue
+    add(`sec:${ev.type}:${ev.pid ?? 0}:${ev.message}`, () => ({
+      pid: ev.pid ?? 0,
+      process: ev.comm ?? ev.binary ?? "?",
+      user: ev.user ?? "?",
+      reason: ev.message ?? ev.type,
+      severity: ev.severity ?? "high",
+      source: ev.type,
+      syscalls: [],
+      time: ev.time,
+      fields: ev.fields,
+    }))
+  }
+
   return [...seen.values()].map(({ alert, count }) =>
     count > 1 ? { ...alert, reason: `${alert.reason} (×${count})` } : alert,
   )
