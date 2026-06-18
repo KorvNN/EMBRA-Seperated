@@ -102,6 +102,7 @@ int tp_connect(struct trace_event_raw_sys_enter *ctx)
 #define PROC_EVENT_NS      10 // unshare / setns (namespace)
 #define PROC_EVENT_RAWSOCK 11 // socket(AF_PACKET|SOCK_RAW)
 #define PROC_EVENT_UNLINK  12 // izlenen yolda unlink / rename
+#define PROC_EVENT_MASSDEL 13 // kısa sürede toplu silme/rename (ransomware/wiper)
 
 struct embra_proc_event {
     __u32 pid;
@@ -526,6 +527,67 @@ int tp_delete_module(struct trace_event_raw_sys_enter *ctx)
     return 0;
 }
 
+// ---------- Toplu dosya imhası (ransomware / wiper) sayacı ----------
+//
+// Ransomware/wiper'ı ele veren şey tek bir yol değil, kısa sürede YÜZLERCE
+// dosyayı silmesi/yeniden adlandırmasıdır. Bu yüzden izleme listesinden
+// bağımsız olarak (/home dahil TÜM yollar) her sürecin silme+rename hızını
+// çekirdekte sayarız; eşik pencerede aşılınca timeline'a TEK olay basılır
+// (her olayı raporlamak akışı boğardı). Pencere başına en çok bir alarm.
+
+struct mass_op_val {
+    __u64 start_ns; // pencere başlangıcı
+    __u32 count;    // penceredeki silme+rename sayısı
+    __u32 alerted;  // bu pencerede alarm basıldı mı (tekrar basma)
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 4096);
+    __type(key, __u32); // pid
+    __type(value, struct mass_op_val);
+} mass_op_map SEC(".maps");
+
+#define MASS_WINDOW_NS (4ULL * 1000000000ULL) // 4 saniyelik pencere
+#define MASS_THRESHOLD 80                      // pencerede 80 silme/rename = fırtına
+
+// note_destructive, bir silme/rename'i sürecin hız sayacına işler; eşik
+// aşıldığında (pencere başına bir kez) toplu-imha olayı yayınlar.
+static __always_inline void note_destructive(void)
+{
+    __u32 pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    __u64 now = bpf_ktime_get_ns();
+    struct mass_op_val *v = bpf_map_lookup_elem(&mass_op_map, &pid);
+    if (!v) {
+        struct mass_op_val init = {.start_ns = now, .count = 1, .alerted = 0};
+        bpf_map_update_elem(&mass_op_map, &pid, &init, BPF_ANY);
+        return;
+    }
+    if (now - v->start_ns > MASS_WINDOW_NS) {
+        v->start_ns = now; // pencere kapandı, sıfırla
+        v->count = 1;
+        v->alerted = 0;
+        return;
+    }
+    v->count++;
+    if (v->count < MASS_THRESHOLD || v->alerted)
+        return;
+    v->alerted = 1;
+
+    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
+    if (!ev)
+        return;
+    ev->pid = pid;
+    ev->ppid = current_ppid();
+    ev->uid = (__u32)bpf_get_current_uid_gid();
+    ev->kind = PROC_EVENT_MASSDEL;
+    ev->aux = v->count; // eşik anındaki sayaç
+    ev->aux2 = 0;
+    ev->filename[0] = '\0';
+    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
+    bpf_ringbuf_submit(ev, 0);
+}
+
 // emit_watched_path, izlenen bir yola yapılan silme/yeniden adlandırmayı
 // raporlar (openat kalıbı: ayır, oku, filtrele, uymuyorsa at). uptr =
 // kullanıcı-alanı yol işaretçisi, aux = 0 silme / 1 yeniden adlandırma.
@@ -556,24 +618,28 @@ drop:
 SEC("tracepoint/syscalls/sys_enter_unlinkat")
 int tp_unlinkat(struct trace_event_raw_sys_enter *ctx)
 {
+    note_destructive();
     return emit_watched_path((const char *)ctx->args[1], 0);
 }
 
 SEC("tracepoint/syscalls/sys_enter_unlink")
 int tp_unlink(struct trace_event_raw_sys_enter *ctx)
 {
+    note_destructive();
     return emit_watched_path((const char *)ctx->args[0], 0);
 }
 
 SEC("tracepoint/syscalls/sys_enter_renameat2")
 int tp_renameat2(struct trace_event_raw_sys_enter *ctx)
 {
+    note_destructive();
     return emit_watched_path((const char *)ctx->args[1], 1); // oldname
 }
 
 SEC("tracepoint/syscalls/sys_enter_rename")
 int tp_rename(struct trace_event_raw_sys_enter *ctx)
 {
+    note_destructive();
     return emit_watched_path((const char *)ctx->args[0], 1); // oldpath
 }
 

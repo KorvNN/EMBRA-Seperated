@@ -22,8 +22,14 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
 - [x] **ATT&CK katmanı**: ham güvenlik event'leri (ptrace/setid/kmod/bpf/rawsock/
       mount/ns/unlink/memfd/net/dns) emisyon anında MITRE tekniğiyle etiketlenir;
       Sigma `tags:` → teknik türetimi; alarm detayında MITRE'ye bağlı rozet (2026-07-10)
-- [x] **İki yeni korelasyon zinciri**: `privesc_shell` (root'a yükselme→kabuk, T1068),
-      `rootkit_evasion` (gizli yükleme→log silme, T1014) — her biri pozitif + FP testli (2026-07-10)
+- [x] **Korelasyon zincirleri**: `privesc_shell` (T1068), `rootkit_evasion` (T1014),
+      `cred_exfil` (shadow/ssh-key okuma→dış bağlantı, T1552) — her biri pozitif + FP testli (2026-07-10)
+- [x] **Impact sensörü**: çekirdek-tarafı per-PID hız sayacı — 4 sn'de 80+ silme/rename
+      = `mass_delete` (T1485, ransomware/wiper); tüm yolları sayar, tek olay basar (2026-07-10)
+- [x] **Derinlik**: LD_PRELOAD/systemd/profile.d kalıcılık yolları + file_open ATT&CK
+      etiketleri + revshell yorumlayıcı varyantları (awk/gawk/tclsh/expect) (2026-07-10)
+- [x] **Kapsam matrisi** (`docs/DETECTIONS.md`): 8 taktik 🟢, Impact dahil; tek 🟡 Discovery
+      (ham soket), Lateral kapsam dışı (tek host) — genişlik+derinlik görünür
 - [x] Regresyon tablosu: teknik → alarm/severity → doğrulayan test → `docs/DETECTIONS.md` (2026-07-10)
 - [x] dnsmon: `dig` zararlı domain → dns_query + IP flag (2026-07-10)
 - [ ] Saldırı simülasyon seti (canlı, tekrarlanabilir betik) — birim testleri var,

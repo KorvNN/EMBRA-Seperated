@@ -33,6 +33,7 @@ const (
 	TypeRawSock     = "rawsock"      // ham/paket soketi (trafik dinleme)
 	TypeDNSQuery    = "dns_query"    // zararlı domain'e DNS sorgusu/yanıtı
 	TypeUnlink      = "unlink"       // izlenen yolda silme/yeniden adlandırma
+	TypeMassDelete  = "mass_delete"  // kısa sürede toplu dosya silme/rename (ransomware/wiper)
 )
 
 // Event, timeline'a yazılan tek bir olay kaydıdır.

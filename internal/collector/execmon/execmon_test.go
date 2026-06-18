@@ -418,3 +418,19 @@ func TestMemfdEvent(t *testing.T) {
 		t.Errorf("memfd adı yanlış: %+v", ev.Fields)
 	}
 }
+
+func TestMassDeleteEvent(t *testing.T) {
+	// Çekirdek hız sayacının bildirdiği toplu imha olayı → high alarm, T1485.
+	pe := sample(kindMassDel, "cryptor", "")
+	pe.Aux = 80 // eşik anındaki sayaç
+	ev := toEvent(pe, "kroven")
+	if ev == nil {
+		t.Fatal("toplu imha olayı için event üretilmedi")
+	}
+	if ev.Type != event.TypeMassDelete || ev.Severity != "high" {
+		t.Errorf("tip/severity yanlış: %s/%s", ev.Type, ev.Severity)
+	}
+	if ev.Fields["technique"] != "T1485" || ev.Fields["ops"] != "80" {
+		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+}

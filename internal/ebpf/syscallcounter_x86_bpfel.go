@@ -19,6 +19,13 @@ type SyscallCounterEventKey struct {
 	SyscallId uint32
 }
 
+type SyscallCounterMassOpVal struct {
+	_       structs.HostLayout
+	StartNs uint64
+	Count   uint32
+	Alerted uint32
+}
+
 // LoadSyscallCounter returns the embedded CollectionSpec for SyscallCounter.
 func LoadSyscallCounter() (*ebpf.CollectionSpec, error) {
 	reader := bytes.NewReader(_SyscallCounterBytes)
@@ -94,6 +101,7 @@ type SyscallCounterProgramSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type SyscallCounterMapSpecs struct {
 	ConnEvents      *ebpf.MapSpec `ebpf:"conn_events"`
+	MassOpMap       *ebpf.MapSpec `ebpf:"mass_op_map"`
 	ProcEvents      *ebpf.MapSpec `ebpf:"proc_events"`
 	SyscallCountMap *ebpf.MapSpec `ebpf:"syscall_count_map"`
 }
@@ -125,6 +133,7 @@ func (o *SyscallCounterObjects) Close() error {
 // It can be passed to LoadSyscallCounterObjects or ebpf.CollectionSpec.LoadAndAssign.
 type SyscallCounterMaps struct {
 	ConnEvents      *ebpf.Map `ebpf:"conn_events"`
+	MassOpMap       *ebpf.Map `ebpf:"mass_op_map"`
 	ProcEvents      *ebpf.Map `ebpf:"proc_events"`
 	SyscallCountMap *ebpf.Map `ebpf:"syscall_count_map"`
 }
@@ -132,6 +141,7 @@ type SyscallCounterMaps struct {
 func (m *SyscallCounterMaps) Close() error {
 	return _SyscallCounterClose(
 		m.ConnEvents,
+		m.MassOpMap,
 		m.ProcEvents,
 		m.SyscallCountMap,
 	)

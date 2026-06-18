@@ -51,6 +51,7 @@ const (
 	kindNS      = 10
 	kindRawSock = 11
 	kindUnlink  = 12
+	kindMassDel = 13
 )
 
 // Monitor, ring buffer okuyucusunu yönetir.
@@ -251,6 +252,8 @@ func toEvent(pe *procEvent, username string) *event.Event {
 		ev = rawsockEvent(pe)
 	case kindUnlink:
 		ev = unlinkEvent(pe, path)
+	case kindMassDel:
+		ev = massDeleteEvent(pe)
 	default:
 		return nil
 	}

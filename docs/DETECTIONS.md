@@ -27,7 +27,7 @@ her prosedürünü yakalamaz; amaç yaygın olanları yakalamak ve kaçırdığ�
 | Credential Access | shadow/ssh-key okuma + exfil zinciri | 🟢 |
 | Collection / Exfiltration | kimlik-bilgisi okuma → dış bağlantı (cred_exfil) | 🟢 |
 | Discovery | ham soket | 🟡 zayıf |
-| Impact (ransomware/wiper) | — | 🔴 |
+| Impact (ransomware/wiper) | çekirdek hız sayacı: toplu silme/rename | 🟢 |
 | Lateral Movement | — | ⚪ kapsam dışı (tek host runtime) |
 
 ### Derinlik — teknik başına prosedür kapsamı
@@ -44,6 +44,7 @@ Her teknik için: yakaladığımız gerçek prosedürler ve bilinen kör noktala
 | Rootkit (T1014) | LKM/eBPF yükleme + log silme | kullanıcı-uzay LD_PRELOAD rootkit, syscall tablosu dışı teknik |
 | Persistence (T1053/T1098/T1543/T1574) | cron/sudoers/authorized_keys/**systemd unit**/**profile.d**/**ld.so.preload** yazımı, teknik etiketli | `.bashrc` (kernel /home filtresi dışı), init.d |
 | Credential Access (T1552/T1003) | shadow/ssh-key **okuma** + **okuma→exfil zinciri** | bellek kazıma, `/proc/*/environ`, tarayıcı kasası |
+| Impact (T1485/T1486) | çekirdek hız sayacı: 4 sn'de 80+ silme/rename (TÜM yollar) | in-place şifreleme (silme/rename yapmayan), yavaş (düşük hızlı) fidye |
 
 **Sonuç:** derinlik yaygın prosedürlerde 🟢. Kalan kör noktalar (bellek kazıma,
 `/proc/pid/mem` enjeksiyon, DoH, dirtycred) çekirdek tarafında yeni prob gerektirir
@@ -72,6 +73,7 @@ eklenir. Ayrı bir kural değil, var olan sinyalin zenginleştirilmesidir.
 | `file_open` ssh özel anahtar okuma | T1552.004 | Credential Access | high |
 | `file_open` ld.so.preload yazma | T1574.006 | Persistence / Defense-Evasion | critical |
 | `file_open` sudoers/cron/systemd/profile.d yazma | T1548.003 / T1053.003 / T1543.002 / T1546.004 | Persistence | high–critical |
+| `mass_delete` (çekirdek hız sayacı) | T1485 | Impact | high |
 
 ## Çok-adımlı zincirler (correlate)
 
@@ -85,6 +87,19 @@ pozitif burada — her zincir hem pozitif hem yanlış-pozitif testiyle korunur.
 | `privesc_shell` | root'a yükselme (setuid 0) → kabuk | T1068 | high | `TestPrivescShellChain`, `TestPrivescChildShellChain` | `TestSudoDoesNotTriggerPrivesc`, `TestPrivilegeDropDoesNotTrigger` |
 | `rootkit_evasion` | gizli yükleme (kmod/bpf/rawsock) → log yolunda silme | T1014 | critical | `TestRootkitEvasionChain` | `TestUnlinkWithoutStealthIgnored`, `TestStealthThenNonLogUnlinkIgnored` |
 | `cred_exfil` | shadow/ssh-key okuma → dış bağlantı | T1552 | high | `TestCredExfilChain`, `TestSSHKeyExfilChain` | `TestCredReadWithoutConnectIgnored`, `TestNonCredReadNoExfil`, `TestLoopbackExfilIgnored` |
+
+## Çekirdek hız sayacı (Impact)
+
+Ransomware/wiper'ı ele veren şey tek bir olay değil, kısa sürede yüzlerce
+dosyayı silmesi/yeniden adlandırmasıdır. Bu yüzden `mass_delete` bir correlate
+zinciri değil, **çekirdek-tarafı per-PID hız sayacıdır** (`bpf/syscall_counter.c`,
+`note_destructive`): izleme listesinden bağımsız olarak (/home dahil TÜM yollar)
+silme+rename sayılır; 4 saniyelik pencerede eşik (80) aşılınca timeline'a **tek**
+olay basılır (her olayı raporlamak akışı boğardı), pencere başına bir alarm.
+
+Meşru toplu işlemler de (`rm -rf`, derleme temizliği, yedek geri yükleme) bu
+deseni üretebilir — bu yüzden severity `high`, mesaj "olası" ve sayaç gösterilir;
+analist teyit eder. Eşik/pencere `MASS_THRESHOLD` / `MASS_WINDOW_NS` ile ayarlanır.
 
 ## Sigma kuralları
 

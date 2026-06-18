@@ -222,6 +222,21 @@ func unlinkEvent(pe *procEvent, path string) *event.Event {
 	return ev
 }
 
+// massDeleteEvent: çekirdek hız sayacı bir sürecin kısa pencerede eşiği aşan
+// sayıda dosya silmesi/yeniden adlandırmasını bildirdi — ransomware (dosyaları
+// .enc'e rename) veya wiper (toplu silme) imzası. Meşru toplu işlemler de
+// (rm -rf, derleme temizliği, yedek geri yükleme) bu deseni üretebilir; bu
+// yüzden severity high, mesaj "olası" ve sayaç gösterilir — analist teyit eder.
+func massDeleteEvent(pe *procEvent) *event.Event {
+	ev := event.New(event.SourceEmbra, event.TypeMassDelete)
+	ev.Severity = "high"
+	count := strconv.FormatUint(uint64(pe.Aux), 10)
+	ev.Message = "olası toplu dosya imhası/şifreleme (ransomware/wiper): " +
+		count + "+ silme/yeniden adlandırma / birkaç saniye"
+	ev.Fields = map[string]string{"ops": count, "technique": "T1485"}
+	return ev
+}
+
 func memfdEvent(pe *procEvent, name string) *event.Event {
 	// Wayland/tarayıcılar memfd'yi meşru ve sık kullanır; bu yüzden
 	// severity info'dur — korelasyon katmanı memfd+exec zincirini
