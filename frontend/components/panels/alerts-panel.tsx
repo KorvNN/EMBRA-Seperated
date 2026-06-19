@@ -54,7 +54,7 @@ export function AlertsPanel({
   alerts: Alert[]
   nodes: Map<number, ProcessNode>
   onSelect: (pid: number) => void
-  onAction: (action: "kill" | "suspend", pid: number) => void
+  onAction: (action: "kill" | "suspend" | "resume", pid: number) => void
   onApprove?: (a: Alert) => Promise<{ ok: boolean; text: string }>
   search: string
 }) {

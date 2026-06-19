@@ -153,6 +153,11 @@ kalitesi **iddia edildi, ölçülmedi**; algılama katmanı (collector/netmon/ap
   `hardening`) test altına alınır — mantık katmanı zaten testli.
 - **Dayanıklılık**: feed 429/kısmi-hata regresyonu, dnsmon kenar durumları,
   store/retention kenar testleri.
+- **Lokal-ajan zaafı (S5)**: tespit ≠ önleme. Opt-in oto-tepki (yüksek-güven
+  sinyalde `suspend`, geri dönülebilir, varsayılan kapalı) tespiti korumaya çevirir.
+  Bildirim/olay dışa-gönderimi (generic webhook, Telegram/ntfy örneği)
+  tamper-resistance + "panele sürekli bakma" derdini çözer; **park edildi**,
+  oto-tepkiden sonra.
 
 Çıkış ölçütü: tespit yetenekleri belgeli-tetiklenmiş regresyona bağlı, algılama
 katmanı testli, bilinen FP sınıfları kökten kapalı. Bu ölçüt karşılanmadan Faz 4'e geçilmez.

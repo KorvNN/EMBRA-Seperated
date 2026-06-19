@@ -14,7 +14,7 @@ export function ActionBar({
   pid: number | null
   node: ProcessNode | null
   hasToken: boolean
-  onAction: (action: "kill" | "suspend", pid: number) => void
+  onAction: (action: "kill" | "suspend" | "resume", pid: number) => void
   message: { ok: boolean; text: string } | null
 }) {
   const { t } = useI18n()
@@ -50,6 +50,14 @@ export function ActionBar({
       )}
 
       <div className="ml-auto flex items-center gap-2">
+        <button
+          type="button"
+          disabled={pid == null}
+          onClick={() => pid != null && onAction("resume", pid)}
+          className="rounded-lg border border-border bg-background/60 px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t("bar.resumeLong")}
+        </button>
         <button
           type="button"
           disabled={pid == null}

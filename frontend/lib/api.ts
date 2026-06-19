@@ -419,7 +419,7 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
 }
 
 export async function postAction(
-  action: "kill" | "suspend",
+  action: "kill" | "suspend" | "resume",
   pid: number,
   token: string,
 ): Promise<ActionResult> {

@@ -346,6 +346,10 @@ func KillHandler() http.HandlerFunc { return processAction("kill", syscall.SIGKI
 // SuspendHandler, bir PID'e SIGSTOP gönderir (POST {"pid": N}).
 func SuspendHandler() http.HandlerFunc { return processAction("suspend", syscall.SIGSTOP) }
 
+// ResumeHandler, dondurulmuş bir PID'i SIGCONT ile sürdürür (POST {"pid": N}).
+// Oto-tepki (auto-suspend) yanlış pozitifse süreç buradan geri döndürülür.
+func ResumeHandler() http.HandlerFunc { return processAction("resume", syscall.SIGCONT) }
+
 func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req actionRequest
@@ -355,7 +359,7 @@ func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 			})
 			return
 		}
-		if err := validatePID(req.PID); err != nil {
+		if err := ValidatePID(req.PID); err != nil {
 			writeAction(w, http.StatusForbidden, actionResponse{
 				PID: req.PID, Action: action, Message: err.Error(),
 			})
@@ -374,10 +378,11 @@ func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 	}
 }
 
-// validatePID, bir aksiyonun güvenli olup olmadığını denetler. Korunanlar:
+// ValidatePID, bir aksiyonun güvenli olup olmadığını denetler. Korunanlar:
 // init/PID<=1, EMBRA'ın kendisi, kernel thread'ler (PID 2 ve çocukları) ve
-// isim bazlı kritik sistem süreçleri (systemd vb.).
-func validatePID(pid int) error {
+// isim bazlı kritik sistem süreçleri (systemd vb.). Oto-tepki (respond) de
+// dondurmadan önce bunu çağırır.
+func ValidatePID(pid int) error {
 	switch {
 	case pid <= 1:
 		return fmt.Errorf("PID %d korumalı (init/kernel, asla durdurulamaz)", pid)

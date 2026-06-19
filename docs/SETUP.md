@@ -73,7 +73,8 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 | `EMBRA_ADDR` | `:8080` | HTTP dinleme adresi |
 | `EMBRA_DB` | `<home>/embra.db` | SQLite timeline yolu |
 | `EMBRA_HOME` | otomatik | kök dizin (configs/, frontend/out burada aranır) |
-| `EMBRA_TOKEN` | oturumluk üretilir | kill/suspend aksiyon uçları için |
+| `EMBRA_TOKEN` | oturumluk üretilir | kill/suspend/resume aksiyon uçları için |
+| `EMBRA_AUTO_SUSPEND` | kapalı | `1` ise yüksek-güven sinyalde (korelasyon zincirleri + `mass_delete`) süreci otomatik `SIGSTOP` ile dondurur. Geri dönülebilir — panelden **Sürdür (SIGCONT)**. Varsayılan **kapalı** ("izler ve önerir" felsefesinin opt-in istisnası) |
 | `EMBRA_EVENT_LOG` | — | `1` ise `-events` ile aynı (canlı akış) |
 | `EMBRA_TETRAGON_LOG` | — | opsiyonel Tetragon getevents JSON akış yolu |
 | `EMBRA_ABUSECH_KEY` | — | abuse.ch Auth-Key (feed indirmesi kimlik isterse) |
@@ -92,7 +93,7 @@ GET /api/tree · /api/connections · /api/alerts · /api/baseline ·
 Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
 ```
-POST /api/kill · /api/suspend · /api/baseline/approve ·
+POST /api/kill · /api/suspend · /api/resume · /api/baseline/approve ·
      /api/baseline/import · /api/baseline/enable · /api/baseline/reset
 ```
 

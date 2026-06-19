@@ -190,6 +190,7 @@ const dict = {
     en: "Select a process from the list to act on.",
   },
   "bar.suspendLong": { tr: "Askıya Al (SIGSTOP)", en: "Suspend (SIGSTOP)" },
+  "bar.resumeLong": { tr: "Sürdür (SIGCONT)", en: "Resume (SIGCONT)" },
   "bar.killLong": { tr: "Sonlandır (SIGKILL)", en: "Kill (SIGKILL)" },
 
   /* --- Süreç ağacı --- */

@@ -178,7 +178,7 @@ function Console() {
   // SONLANDIR onayı stilli diyalogla sorulur (window.confirm değil).
   const [pendingKill, setPendingKill] = useState<number | null>(null)
   const doAct = useCallback(
-    async (action: "kill" | "suspend", pid: number) => {
+    async (action: "kill" | "suspend" | "resume", pid: number) => {
       try {
         const r = await postAction(action, pid, token.trim())
         setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
@@ -190,7 +190,7 @@ function Console() {
     [token, refresh, t],
   )
   const act = useCallback(
-    async (action: "kill" | "suspend", pid: number) => {
+    async (action: "kill" | "suspend" | "resume", pid: number) => {
       const tk = token.trim()
       if (!tk) {
         setActionMsg({ ok: false, text: t("page.noToken") })

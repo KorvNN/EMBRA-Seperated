@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"embra/internal/api"
@@ -24,6 +25,7 @@ import (
 	"embra/internal/hardening"
 	"embra/internal/netmon"
 	"embra/internal/noise"
+	"embra/internal/respond"
 	"embra/internal/rules"
 	"embra/internal/store"
 	"embra/internal/threat"
@@ -31,6 +33,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
 )
+
+// envEnabled, bir env değişkeninin "açık" değer taşıyıp taşımadığını söyler
+// (1/true/on/yes — büyük/küçük harf duyarsız). Boş veya diğer değerler kapalı.
+func envEnabled(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
 
 // findBase, proje kökünü bulur: önce çalışma dizini, sonra binary'nin
 // dizini ve bir üstü denenir (bin/ içinden çalıştırmayı destekler).
@@ -276,6 +288,22 @@ func main() {
 	go cor.Run(b.Subscribe(1024))
 	clog.OK("Correlate", "korelasyon katmanı devrede (dosyasız yürütme + ters kabuk zinciri)")
 
+	// 4.7. Opt-in oto-tepki: EMBRA_AUTO_SUSPEND ayarlıysa yüksek-güven
+	// sinyallerde (correlation zincirleri + mass_delete) süreci SIGSTOP ile
+	// dondurur. Varsayılan KAPALI — "izler ve önerir" felsefesinin bilinçli,
+	// kullanıcı onaylı istisnası. Öldürme değil dondurma: yanlış pozitif
+	// panelden resume ile geri döndürülebilir.
+	if envEnabled("EMBRA_AUTO_SUSPEND") {
+		resp := respond.New(func(pid int) error {
+			if err := api.ValidatePID(pid); err != nil {
+				return err
+			}
+			return syscall.Kill(pid, syscall.SIGSTOP)
+		}, b.Publish)
+		go resp.Run(b.Subscribe(1024))
+		clog.Warn("Respond", "OTO-TEPKI AÇIK — yüksek-güven sinyalde süreç dondurulur (SIGSTOP); panelden resume edilebilir")
+	}
+
 	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)
 	scanner := hardening.New()
 	scanner.Start(5*time.Minute, nil)
@@ -320,6 +348,7 @@ func main() {
 		pr.Use(api.RequireToken(token))
 		pr.Post("/api/kill", api.KillHandler())
 		pr.Post("/api/suspend", api.SuspendHandler())
+		pr.Post("/api/resume", api.ResumeHandler())
 		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
 		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
