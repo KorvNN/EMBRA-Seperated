@@ -44,6 +44,16 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
       süreç alarmları; öğrenme eşiği / bilinen-süreç muafiyeti backend ayarı
       (şimdilik yalnız UI'da gizleme var)
 
+### S5 · Lokal-ajan zaafını kapatma (tartışıldı, karar bekliyor)
+Tespit ≠ önleme; gözlemci + kanıt aynı kutuda = tek nokta. İki net sonraki adım
+(ikisi de yeni yüzey — dondurulmuş fazdan sonra ya da bilinçli istisna ile):
+- [ ] **Opt-in oto-tepki**: yüksek-güven sinyalinde (`mass_delete`, `cred_exfil`,
+      LD_PRELOAD yazımı) otomatik `suspend` — "izler ve önerir" bozulmadan,
+      kullanıcı açıkça açarsa süreci dondurup sorar. Tespiti korumaya çevirir.
+- [ ] **Olay dışa-gönderimi (tamper-resistance)**: event bus'ı lokal SQLite'a ek
+      olarak uzak uca (webhook/syslog) akıt — root lokal DB'yi silse bile kanıt
+      dışarıda kalır. Çok-host konsolunun da temeli.
+
 ### S3 · Test kapsamı (çekirdeğe değen katman)
 Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında risk açısından ters.
 - [ ] `internal/collector/stats.go` — /proc parse + ağaç kurma testleri
