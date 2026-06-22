@@ -84,9 +84,9 @@ func main() {
 	}
 	clog.OK("eBPF", "tracepoint'ler kernel'a bağlandı")
 
-	// 2. Tehdit istihbaratı listesini yükle
+	// 2. Tehdit istihbaratı listesini yükle. Sayım logu burada basılmaz —
+	// feed açıksa kaynak listesi, kapalıysa gömülü liste aşağıda loglanır.
 	threats := threat.New()
-	clog.OK("Threat", "%d zararlı IP yüklendi", threats.Count())
 
 	// 2.5. Event bus + kalıcı timeline store'u başlat. Tüm kaynaklar bus'a
 	// yazar; store aboneliği event'leri SQLite'a kalıcılar.
@@ -167,7 +167,7 @@ func main() {
 		}
 		clog.OK("Threat", "feed güncelleyici devrede — %d kaynak: %s", len(names), strings.Join(names, ", "))
 	} else {
-		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — gömülü liste kullanılır")
+		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — gömülü liste kullanılır (%d IOC)", threats.Count())
 	}
 
 	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
