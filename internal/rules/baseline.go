@@ -49,12 +49,32 @@ func (e *Engine) BaselineSnapshot() BaselineStatus {
 	if !e.baselineReady {
 		src = e.candidate
 	}
-	procs := make([]BaselineProcess, 0, len(src))
-	for name, set := range src {
+	// İsim kümesi: öğrenilmiş profiller ∪ yalnız-onaylı süreçler. Relearn
+	// sonrası profil silinse de onaylar durur; yalnız-onaylı süreç de listede
+	// görünmeli ki onayı kaldırılabilsin.
+	names := make(map[string]struct{}, len(src)+len(e.approved))
+	for name := range src {
+		names[name] = struct{}{}
+	}
+	for name := range e.approved {
+		names[name] = struct{}{}
+	}
+	procs := make([]BaselineProcess, 0, len(names))
+	for name := range names {
+		ap := e.approved[name]
+		// Görüntülenen liste = öğrenilmiş ∪ onaylı; onaylı bir syscall
+		// öğrenilmemiş olsa bile görünsün (kaldırılabilir olsun).
+		union := make(map[string]struct{}, len(src[name])+len(ap))
+		for s := range src[name] {
+			union[s] = struct{}{}
+		}
+		for s := range ap {
+			union[s] = struct{}{}
+		}
 		procs = append(procs, BaselineProcess{
 			Name:     name,
-			Syscalls: sortedKeys(set),
-			Approved: sortedKeys(e.approved[name]),
+			Syscalls: sortedKeys(union),
+			Approved: sortedKeys(ap),
 		})
 	}
 	sort.Slice(procs, func(i, j int) bool { return procs[i].Name < procs[j].Name })
@@ -116,6 +136,48 @@ func (e *Engine) Approve(process string, syscalls []string) error {
 		if set, ok := e.candidate[process]; ok {
 			set[s] = struct{}{}
 		}
+	}
+	return e.saveLocked()
+}
+
+// Unapprove, daha önce onaylanmış syscall'ları geri çeker: approved
+// kümesinden ve (varsa) baseline/aday profilden çıkarır — böylece o syscall
+// bir sonraki turda yeniden sapma olarak raporlanır. Yanlış verilen bir onayı
+// geri almak içindir.
+func (e *Engine) Unapprove(process string, syscalls []string) error {
+	process = strings.TrimSpace(process)
+	if process == "" {
+		return errors.New("process adı boş olamaz")
+	}
+	clean := make([]string, 0, len(syscalls))
+	for _, s := range syscalls {
+		if s = strings.TrimSpace(s); s != "" {
+			clean = append(clean, s)
+		}
+	}
+	if len(clean) == 0 {
+		return errors.New("en az bir syscall gerekli")
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ap := e.approved[process]
+	if ap == nil {
+		return fmt.Errorf("%q için onaylı syscall yok", process)
+	}
+	for _, s := range clean {
+		delete(ap, s)
+		// Onayın profillere işlenmiş etkisini de geri al ki syscall yeniden
+		// sapma sayılsın.
+		if set, ok := e.baseline[process]; ok {
+			delete(set, s)
+		}
+		if set, ok := e.candidate[process]; ok {
+			delete(set, s)
+		}
+	}
+	if len(ap) == 0 {
+		delete(e.approved, process)
 	}
 	return e.saveLocked()
 }

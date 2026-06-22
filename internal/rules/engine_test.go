@@ -312,3 +312,36 @@ func TestBaselineReset(t *testing.T) {
 		t.Fatalf("yeniden öğrenme sonrası eski sapma alarmı kalmamalıydı: %+v", a)
 	}
 }
+
+func TestUnapproveRestoresDeviation(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}}
+	// Onayla → sapma sessizleşir.
+	if err := e.Approve("myapp", []string{"execve"}); err != nil {
+		t.Fatalf("approve başarısız: %v", err)
+	}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("onaylı syscall alarm üretmemeliydi: %+v", a)
+	}
+	// Onayı geri al → aynı sapma yeniden alarm üretir.
+	if err := e.Unapprove("myapp", []string{"execve"}); err != nil {
+		t.Fatalf("unapprove başarısız: %v", err)
+	}
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
+		t.Fatal("onay geri alınınca sapma alarmı yeniden bekleniyordu")
+	}
+	// approved kümesinden düşmeli.
+	for _, p := range e.BaselineSnapshot().Processes {
+		if p.Name == "myapp" && len(p.Approved) != 0 {
+			t.Fatalf("onay kaldırılmalıydı: %+v", p.Approved)
+		}
+	}
+}
+
+func TestUnapproveUnknownProcess(t *testing.T) {
+	e := New(testConfig())
+	if err := e.Unapprove("ghost", []string{"read"}); err == nil {
+		t.Fatal("onaysız süreç için hata bekleniyordu")
+	}
+}

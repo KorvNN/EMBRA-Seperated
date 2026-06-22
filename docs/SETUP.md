@@ -94,7 +94,8 @@ Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
 ```
 POST /api/kill · /api/suspend · /api/resume · /api/baseline/approve ·
-     /api/baseline/import · /api/baseline/enable · /api/baseline/reset
+     /api/baseline/unapprove · /api/baseline/import · /api/baseline/enable ·
+     /api/baseline/reset
 ```
 
 ## Test

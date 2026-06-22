@@ -120,6 +120,7 @@ const dict = {
   "base.search": { tr: "Süreç ara…", en: "Search processes…" },
   "base.syscallCount": { tr: "syscall", en: "syscalls" },
   "base.approvedTag": { tr: "onaylı", en: "approved" },
+  "base.unapprove": { tr: "Onayı kaldır (yeniden sapma sayılır)", en: "Remove approval (flagged again)" },
   "base.empty": {
     tr: "Henüz profil yok — öğrenme yeni başlamış olabilir.",
     en: "No profiles yet — learning may have just started.",

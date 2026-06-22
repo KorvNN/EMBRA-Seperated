@@ -136,6 +136,31 @@ func BaselineApproveHandler(eng *rules.Engine) http.HandlerFunc {
 	}
 }
 
+// BaselineUnapproveHandler, daha önce onaylanmış syscall'ları geri çeker
+// (POST {"process":"ad","syscalls":[...]}). Onay verme ile aynı korumada —
+// tespit davranışını değiştirir.
+func BaselineUnapproveHandler(eng *rules.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req baselineApproveRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_unapprove", Message: "geçersiz istek: gövde {\"process\":\"ad\",\"syscalls\":[...]} olmalı",
+			})
+			return
+		}
+		if err := eng.Unapprove(req.Process, req.Syscalls); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "baseline_unapprove", Message: err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "baseline_unapprove",
+			Message: fmt.Sprintf("'%s' profilinden %d onay kaldırıldı", req.Process, len(req.Syscalls)),
+		})
+	}
+}
+
 // BaselineResetHandler, öğrenilmiş profilleri silip öğrenmeyi yeniden
 // başlatır (POST, token korumalı — geri alınamaz, tespit davranışını
 // değiştirir). Kullanıcı onayları korunur.

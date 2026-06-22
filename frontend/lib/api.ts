@@ -327,6 +327,11 @@ async function postBaseline(path: string, body: string, token: string): Promise<
 export const approveBaseline = (process: string, syscalls: string[], token: string) =>
   postBaseline("/api/baseline/approve", JSON.stringify({ process, syscalls }), token)
 
+// unapproveBaseline, daha önce onaylanmış syscall'ları geri çeker (yeniden
+// sapma olarak raporlanır). approveBaseline ile aynı token'ı ister.
+export const unapproveBaseline = (process: string, syscalls: string[], token: string) =>
+  postBaseline("/api/baseline/unapprove", JSON.stringify({ process, syscalls }), token)
+
 // Dışa aktarılmış baseline.json içeriğini yükler.
 // mode "replace": mevcut profiller değiştirilir; "add": yalnız olmayanlar eklenir.
 export const importBaseline = (fileText: string, mode: "replace" | "add", token: string) =>

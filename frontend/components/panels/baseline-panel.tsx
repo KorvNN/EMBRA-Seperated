@@ -15,6 +15,7 @@ import {
   Download,
   Upload,
   RotateCcw,
+  X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -22,6 +23,7 @@ import {
   getBaseline,
   importBaseline,
   resetBaseline,
+  unapproveBaseline,
   validToken,
   type BaselineStatus,
 } from "@/lib/api"
@@ -88,6 +90,21 @@ export function BaselinePanel({ token }: { token: string }) {
     setResetOpen(false)
     try {
       const r = await resetBaseline(token.trim())
+      setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+      if (r.success) load()
+    } catch (e) {
+      setMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+    }
+  }
+
+  // Onay kaldırma: yanlış verilen bir onayı geri al — syscall yeniden sapma
+  // olarak raporlanır. Token ister (tespit davranışını değiştirir).
+  const onUnapprove = async (process: string, syscall: string) => {
+    const tk = token.trim()
+    if (!tk) return setMsg({ ok: false, text: t("page.noToken") })
+    if (!validToken(tk)) return setMsg({ ok: false, text: t("page.badToken") })
+    try {
+      const r = await unapproveBaseline(process, [syscall], tk)
       setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
       if (r.success) load()
     } catch (e) {
@@ -298,20 +315,33 @@ export function BaselinePanel({ token }: { token: string }) {
                   </button>
                   {expanded && (
                     <div className="flex flex-wrap gap-1 px-7 pb-2.5">
-                      {syscalls.map((s) => (
-                        <span
-                          key={s}
-                          className={cn(
-                            "rounded-md border px-1.5 py-0.5 font-mono text-[10px]",
-                            approved.has(s)
-                              ? "border-[#86efac] bg-[#dcfce7] text-[#15803d]"
-                              : "border-border bg-background/60 text-muted-foreground",
-                          )}
-                          title={approved.has(s) ? t("base.approvedTag") : undefined}
-                        >
-                          {s}
-                        </span>
-                      ))}
+                      {syscalls.map((s) =>
+                        approved.has(s) ? (
+                          <span
+                            key={s}
+                            title={t("base.approvedTag")}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#86efac] bg-[#dcfce7] py-0.5 pl-1.5 pr-0.5 font-mono text-[10px] text-[#15803d]"
+                          >
+                            {s}
+                            <button
+                              type="button"
+                              onClick={() => onUnapprove(p.name, s)}
+                              title={t("base.unapprove")}
+                              aria-label={t("base.unapprove")}
+                              className="rounded-sm p-0.5 text-[#15803d]/60 transition-colors hover:bg-[#86efac]/60 hover:text-[#15803d]"
+                            >
+                              <X className="size-2.5" aria-hidden />
+                            </button>
+                          </span>
+                        ) : (
+                          <span
+                            key={s}
+                            className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                          >
+                            {s}
+                          </span>
+                        ),
+                      )}
                     </div>
                   )}
                 </li>

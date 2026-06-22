@@ -351,6 +351,7 @@ func main() {
 		pr.Post("/api/resume", api.ResumeHandler())
 		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
+		pr.Post("/api/baseline/unapprove", api.BaselineUnapproveHandler(engine))
 		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
 		pr.Post("/api/baseline/enable", api.BaselineEnableHandler(engine))
 		pr.Post("/api/baseline/reset", api.BaselineResetHandler(engine))
