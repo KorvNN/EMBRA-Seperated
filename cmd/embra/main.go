@@ -84,8 +84,8 @@ func main() {
 	}
 	clog.OK("eBPF", "tracepoint'ler kernel'a bağlandı")
 
-	// 2. Tehdit istihbaratı listesini yükle. Sayım logu burada basılmaz —
-	// feed açıksa kaynak listesi, kapalıysa gömülü liste aşağıda loglanır.
+	// 2. Tehdit istihbaratını hazırla (canlı veri aşağıdaki feed'den gelir;
+	// istenirse EMBRA_THREATLIST ile kullanıcı listesi eklenir).
 	threats := threat.New()
 
 	// 2.5. Event bus + kalıcı timeline store'u başlat. Tüm kaynaklar bus'a
@@ -167,7 +167,7 @@ func main() {
 		}
 		clog.OK("Threat", "feed güncelleyici devrede — %d kaynak: %s", len(names), strings.Join(names, ", "))
 	} else {
-		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — gömülü liste kullanılır (%d IOC)", threats.Count())
+		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — yalnız EMBRA_THREATLIST varsa kullanılır (%d IOC)", threats.Count())
 	}
 
 	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
@@ -288,20 +288,24 @@ func main() {
 	go cor.Run(b.Subscribe(1024))
 	clog.OK("Correlate", "korelasyon katmanı devrede (dosyasız yürütme + ters kabuk zinciri)")
 
-	// 4.7. Opt-in oto-tepki: EMBRA_AUTO_SUSPEND ayarlıysa yüksek-güven
-	// sinyallerde (correlation zincirleri + mass_delete) süreci SIGSTOP ile
-	// dondurur. Varsayılan KAPALI — "izler ve önerir" felsefesinin bilinçli,
-	// kullanıcı onaylı istisnası. Öldürme değil dondurma: yanlış pozitif
-	// panelden resume ile geri döndürülebilir.
-	if envEnabled("EMBRA_AUTO_SUSPEND") {
-		resp := respond.New(func(pid int) error {
-			if err := api.ValidatePID(pid); err != nil {
-				return err
-			}
-			return syscall.Kill(pid, syscall.SIGSTOP)
-		}, b.Publish)
-		go resp.Run(b.Subscribe(1024))
-		clog.Warn("Respond", "OTO-TEPKI AÇIK — yüksek-güven sinyalde süreç dondurulur (SIGSTOP); panelden resume edilebilir")
+	// 4.7. Opt-in oto-tepki: yüksek-güven sinyallerde (correlation zincirleri
+	// + mass_delete) süreci SIGSTOP ile dondurur. Responder her zaman kurulur
+	// ama başlangıç durumu KAPALIDIR — "izler ve önerir" felsefesinin bilinçli,
+	// kullanıcı onaylı istisnası. EMBRA_AUTO_SUSPEND başlangıç değerini verir;
+	// çalışma anında Ayarlar'dan açılıp kapatılabilir. Öldürme değil dondurma:
+	// yanlış pozitif panelden resume ile geri döndürülebilir.
+	resp := respond.New(func(pid int) error {
+		if err := api.ValidatePID(pid); err != nil {
+			return err
+		}
+		return syscall.Kill(pid, syscall.SIGSTOP)
+	}, b.Publish)
+	resp.SetEnabled(envEnabled("EMBRA_AUTO_SUSPEND"))
+	go resp.Run(b.Subscribe(1024))
+	if resp.Enabled() {
+		clog.Warn("Respond", "OTO-TEPKI AÇIK — yüksek-güven sinyalde süreç dondurulur (SIGSTOP); Ayarlar'dan kapatılabilir")
+	} else {
+		clog.OK("Respond", "oto-tepki hazır (kapalı) — Ayarlar'dan veya EMBRA_AUTO_SUSPEND=1 ile açılır")
 	}
 
 	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)
@@ -342,6 +346,7 @@ func main() {
 	r.Get("/api/system", api.SystemHandler())
 	r.Get("/api/threat", api.ThreatHandler(threats, feed))
 	r.Get("/api/threat/lookup", api.ThreatLookupHandler(threats))
+	r.Get("/api/respond", api.RespondStatusHandler(resp))
 
 	// Aksiyon (Kısıtla) katmanı — POST, token korumalı
 	r.Group(func(pr chi.Router) {
@@ -349,6 +354,7 @@ func main() {
 		pr.Post("/api/kill", api.KillHandler())
 		pr.Post("/api/suspend", api.SuspendHandler())
 		pr.Post("/api/resume", api.ResumeHandler())
+		pr.Post("/api/respond/enable", api.RespondEnableHandler(resp))
 		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
 		pr.Post("/api/baseline/unapprove", api.BaselineUnapproveHandler(engine))

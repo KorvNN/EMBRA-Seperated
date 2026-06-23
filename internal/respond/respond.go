@@ -17,6 +17,7 @@ package respond
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"embra/internal/event"
@@ -31,10 +32,17 @@ const dedupWindow = 30 * time.Second
 type Responder struct {
 	suspend func(pid int) error
 	publish func(*event.Event)
+	enabled atomic.Bool // çalışma anında aç/kapa (varsayılan kapalı)
 
 	mu    sync.Mutex
 	acted map[uint32]time.Time // pid → son tepki (dedup)
 }
+
+// SetEnabled, oto-tepkiyi çalışma anında açar/kapatır (UI toggle + env).
+func (r *Responder) SetEnabled(on bool) { r.enabled.Store(on) }
+
+// Enabled, oto-tepkinin açık olup olmadığını döndürür.
+func (r *Responder) Enabled() bool { return r.enabled.Load() }
 
 // New, verilen suspend fonksiyonu ve alarm yayıncısıyla bir Responder döndürür.
 func New(suspend func(pid int) error, publish func(*event.Event)) *Responder {
@@ -54,6 +62,9 @@ func (r *Responder) Run(events <-chan *event.Event) {
 
 // handle, tetikleyici bir event'te süreci dondurur ve sonucu alarmlar.
 func (r *Responder) handle(ev *event.Event) {
+	if !r.enabled.Load() {
+		return
+	}
 	reason, ok := trigger(ev)
 	if !ok || ev.PID == 0 {
 		return

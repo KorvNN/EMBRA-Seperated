@@ -2,13 +2,13 @@
 //
 // IP itibar (reputation) kontrolü. Bilinen zararlı IP adreslerini kaynak
 // bazlı tutar ve hızlı LOKAL lookup sağlar — hiçbir bağlantı hedefi dışarı
-// gönderilmez. Çekirdek liste binary'ye gömülüdür (go:embed); üstüne
-// threat-intel feed'i (internal/threat/feed.go) kaynak bazlı eklenir.
+// gönderilmez. Canlı veri threat-intel feed'inden (internal/threat/feed.go)
+// kaynak bazlı gelir; kullanıcı isterse EMBRA_THREATLIST ile kendi listesini
+// ekleyebilir.
 package threat
 
 import (
 	"bufio"
-	_ "embed"
 	"net"
 	"os"
 	"strings"
@@ -24,17 +24,14 @@ const (
 
 // Kaynak adları: feed yenilenince yalnız kendi kaynağının kayıtları değişir.
 const (
-	SourceStatic = "static" // gömülü liste + EMBRA_THREATLIST dosyası
+	SourceStatic = "static" // EMBRA_THREATLIST kullanıcı dosyası
 	SourceFeed   = "feed"   // threat-intel feed (abuse.ch, USOM…)
 	SourceDNS    = "dns"    // zararlı domain'in DNS'te çözdüğü IP'ler
 )
 
 // EnvOverride: bu ortam değişkeni bir dosya yolu içeriyorsa, o dosyadaki
-// IP'ler gömülü listenin üzerine eklenir.
+// IP'ler (kullanıcının kendi statik listesi) yüklenir.
 const EnvOverride = "EMBRA_THREATLIST"
-
-//go:embed data/blocklist.txt
-var embeddedList string
 
 // Entry, tek bir zararlı IP kaydıdır.
 type Entry struct {
@@ -49,13 +46,12 @@ type DB struct {
 	set map[string]Entry
 }
 
-// New, gömülü listeyi (ve varsa disk override'ını) yükleyerek bir DB döndürür.
+// New, boş bir DB döndürür; yalnız EMBRA_THREATLIST ayarlıysa o kullanıcı
+// listesini yükler. Zararlı veri asıl olarak feed'den kaynak bazlı gelir.
 func New() *DB {
 	db := &DB{set: make(map[string]Entry)}
-	db.loadFromString(embeddedList)
-
 	if path := os.Getenv(EnvOverride); path != "" {
-		_ = db.LoadFile(path) // override opsiyonel; hata yutulur
+		_ = db.LoadFile(path) // opsiyonel kullanıcı listesi; hata yutulur
 	}
 	return db
 }
@@ -77,14 +73,6 @@ func (d *DB) LoadFile(path string) error {
 	return scanner.Err()
 }
 
-func (d *DB) loadFromString(s string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, line := range strings.Split(s, "\n") {
-		d.addLocked(line)
-	}
-}
-
 // addLocked, tek bir satırı temizleyip geçerliyse statik kaynak olarak ekler.
 // Çağıran d.mu kilidini tutmalıdır.
 func (d *DB) addLocked(line string) {
@@ -100,7 +88,7 @@ func (d *DB) addLocked(line string) {
 
 // ReplaceSource, verilen kaynağın TÜM kayıtlarını atomik olarak yenileriyle
 // değiştirir: feed'den düşen C2'ler (temizlenen sunucular) zararlı kalmaz,
-// diğer kaynaklar (gömülü liste) dokunulmadan kalır. Anahtar bir IP ya da
+// diğer kaynaklar (kullanıcı listesi / DNS) dokunulmadan kalır. Anahtar bir IP ya da
 // domain olabilir; geçersizler atlanır. Eklenen kayıt sayısı döner.
 func (d *DB) ReplaceSource(source string, entries map[string]Entry) int {
 	d.mu.Lock()

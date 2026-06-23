@@ -16,6 +16,7 @@ func newTest(suspendErr error) (*Responder, *[]int, *[]*event.Event) {
 		func(pid int) error { suspended = append(suspended, pid); return suspendErr },
 		func(ev *event.Event) { published = append(published, ev) },
 	)
+	r.SetEnabled(true)
 	return r, &suspended, &published
 }
 
@@ -105,5 +106,20 @@ func TestZeroPIDIgnored(t *testing.T) {
 	r.handle(e)
 	if len(*suspended) != 0 || len(*published) != 0 {
 		t.Fatalf("PID 0 için hiçbir şey yapılmamalıydı")
+	}
+}
+
+func TestDisabledDoesNothing(t *testing.T) {
+	// Kapalıyken tetikleyici bir sinyal bile hiçbir şey yapmamalı.
+	r, suspended, published := newTest(nil)
+	r.SetEnabled(false)
+	e := event.New(event.SourceEmbra, event.TypeMassDelete)
+	e.PID = 999
+	r.handle(e)
+	if len(*suspended) != 0 || len(*published) != 0 {
+		t.Fatalf("kapalı responder tepki vermemeliydi: suspended=%v published=%d", *suspended, len(*published))
+	}
+	if r.Enabled() {
+		t.Fatal("Enabled() false dönmeliydi")
 	}
 }

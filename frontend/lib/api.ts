@@ -347,6 +347,13 @@ export const resetBaseline = (token: string) => postBaseline("/api/baseline/rese
 // Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
 export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
+// Oto-tepki (auto-suspend) durumu ve aç/kapa.
+export const getRespond = async () =>
+  (await get<{ enabled: boolean }>("/api/respond")) ?? { enabled: false }
+
+export const setRespondEnabled = (enabled: boolean, token: string) =>
+  postBaseline("/api/respond/enable", JSON.stringify({ enabled }), token)
+
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; severity?: string; limit?: number } = {},
 ) => {

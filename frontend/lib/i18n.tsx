@@ -437,6 +437,11 @@ const dict = {
     tr: "Kapatınca öğrenme ve sapma tespiti tamamen durur (Sigma ve statik kurallar çalışmaya devam eder). Tespit davranışını değiştirdiği için üst çubuktaki aksiyon token'ı gerekir; durum sunucuda saklanır, restart'ta korunur.",
     en: "Turning this off fully stops learning and deviation detection (Sigma and static rules keep running). It changes detection behavior, so the action token from the top bar is required; the state is stored server-side and survives restarts.",
   },
+  "set.autoSuspend": { tr: "Oto-tepki (auto-suspend)", en: "Auto-response (auto-suspend)" },
+  "set.autoSuspendDesc": {
+    tr: "Açıkken yüksek-güven sinyallerde hedef süreç otomatik dondurulur — öldürülmez, panelden Sürdür ile geri alınır. Token gerekir.",
+    en: "When on, high-confidence signals auto-freeze the target process — not killed, reversible via Resume. Requires the token.",
+  },
   "set.minSev": { tr: "Minimum önem eşiği", en: "Minimum severity threshold" },
   "set.minSevDesc": {
     tr: "Anomaliler panelinde ve rozet sayaçlarında bu eşiğin altındaki alarmlar gizlenir.",

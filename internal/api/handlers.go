@@ -18,6 +18,7 @@ import (
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
+	"embra/internal/respond"
 	"embra/internal/rules"
 	"embra/internal/store"
 	"embra/internal/sysinfo"
@@ -316,6 +317,46 @@ func SystemHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(sysinfo.Collect())
+	}
+}
+
+// ---------- Oto-tepki (auto-suspend) durum + aç/kapa ----------
+
+type respondStatus struct {
+	Enabled bool `json:"enabled"`
+}
+
+// RespondStatusHandler, oto-tepkinin (auto-suspend) açık olup olmadığını
+// döndürür (salt okunur — Ayarlar toggle'ı bunu okur).
+func RespondStatusHandler(rsp *respond.Responder) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(respondStatus{Enabled: rsp.Enabled()})
+	}
+}
+
+type respondEnableRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// RespondEnableHandler, oto-tepkiyi çalışma anında açar/kapatır
+// (POST {"enabled":true|false}). Süreç dondurma davranışını değiştirdiği için
+// kill/suspend ile aynı token korumasındadır.
+func RespondEnableHandler(rsp *respond.Responder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req respondEnableRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "respond_enable", Message: "geçersiz istek: gövde {\"enabled\":true|false} olmalı",
+			})
+			return
+		}
+		rsp.SetEnabled(req.Enabled)
+		msg := "oto-tepki kapatıldı"
+		if req.Enabled {
+			msg = "oto-tepki açıldı — yüksek-güven sinyalde süreç dondurulur (SIGSTOP)"
+		}
+		writeAction(w, http.StatusOK, actionResponse{Success: true, Action: "respond_enable", Message: msg})
 	}
 }
 

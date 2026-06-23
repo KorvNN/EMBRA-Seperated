@@ -170,9 +170,17 @@ func TestFeedCacheRoundtrip(t *testing.T) {
 
 func TestStaticListSurvivesFeedReplace(t *testing.T) {
 	db := New()
+	// Kullanıcı statik listesi (EMBRA_THREATLIST) yükle.
+	f := filepath.Join(t.TempDir(), "list.txt")
+	if err := os.WriteFile(f, []byte("198.51.100.7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.LoadFile(f); err != nil {
+		t.Fatal(err)
+	}
 	static := db.Count()
 	if static == 0 {
-		t.Skip("gömülü liste boş")
+		t.Fatal("statik kayıt yüklenmeliydi")
 	}
 	db.ReplaceSource(SourceFeed, map[string]Entry{
 		"203.0.113.50": {Status: StatusMalicious},

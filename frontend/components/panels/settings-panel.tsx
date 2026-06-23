@@ -9,7 +9,14 @@ import { useCallback, useEffect, useState } from "react"
 import { Settings, RotateCcw, ServerCog } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n, type Lang, type NavPref, type TKey } from "@/lib/i18n"
-import { getBaseline, setBaselineEnabled, validToken, type Severity } from "@/lib/api"
+import {
+  getBaseline,
+  getRespond,
+  setBaselineEnabled,
+  setRespondEnabled,
+  validToken,
+  type Severity,
+} from "@/lib/api"
 
 function Row({
   label,
@@ -121,12 +128,18 @@ export function SettingsPanel({ token }: { token: string }) {
   // Sunucu tarafı durum: davranış profili motoru açık mı.
   const [engineOn, setEngineOn] = useState<boolean | null>(null)
   const [engineMsg, setEngineMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  // Sunucu tarafı durum: oto-tepki (auto-suspend) açık mı.
+  const [autoSuspendOn, setAutoSuspendOn] = useState<boolean | null>(null)
+  const [respondMsg, setRespondMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [initSys, setInitSys] = useState(initSystems[0].id)
 
   useEffect(() => {
     getBaseline()
       .then((s) => setEngineOn(s.enabled))
       .catch(() => setEngineOn(null))
+    getRespond()
+      .then((s) => setAutoSuspendOn(s.enabled))
+      .catch(() => setAutoSuspendOn(null))
   }, [])
 
   const toggleEngine = useCallback(
@@ -140,6 +153,22 @@ export function SettingsPanel({ token }: { token: string }) {
         if (r.success) setEngineOn(on)
       } catch (e) {
         setEngineMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+      }
+    },
+    [token, t],
+  )
+
+  const toggleAutoSuspend = useCallback(
+    async (on: boolean) => {
+      const tk = token.trim()
+      if (!tk) return setRespondMsg({ ok: false, text: t("page.noToken") })
+      if (!validToken(tk)) return setRespondMsg({ ok: false, text: t("page.badToken") })
+      try {
+        const r = await setRespondEnabled(on, tk)
+        setRespondMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+        if (r.success) setAutoSuspendOn(on)
+      } catch (e) {
+        setRespondMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
       }
     },
     [token, t],
@@ -237,6 +266,19 @@ export function SettingsPanel({ token }: { token: string }) {
         {engineMsg && (
           <p className={cn("pb-2 text-[11px]", engineMsg.ok ? "text-[#15803d]" : "text-destructive")}>
             {engineMsg.text}
+          </p>
+        )}
+
+        <Row label={t("set.autoSuspend")} desc={t("set.autoSuspendDesc")}>
+          {autoSuspendOn === null ? (
+            <span className="text-xs text-muted-foreground">{t("common.loading")}</span>
+          ) : (
+            onOff(autoSuspendOn, toggleAutoSuspend)
+          )}
+        </Row>
+        {respondMsg && (
+          <p className={cn("pb-2 text-[11px]", respondMsg.ok ? "text-[#15803d]" : "text-destructive")}>
+            {respondMsg.text}
           </p>
         )}
 
