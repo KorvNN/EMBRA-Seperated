@@ -201,7 +201,7 @@ export function SettingsPanel({ token }: { token: string }) {
       </div>
       <p className="mb-2 text-[11px] text-muted-foreground">{t("set.desc")}</p>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin pr-2">
         <Row label={t("set.lang")} desc={t("set.langDesc")}>
           {langs.map((l) => (
             <Chip key={l.id} active={prefs.lang === l.id} onClick={() => setPref("lang", l.id)}>
