@@ -99,7 +99,10 @@ export function Sidebar({
 
       <nav className="flex flex-1 flex-col gap-1" aria-label="Primary">
         {mainNav.map((id) => item(id))}
-        <div className="mt-auto border-t border-sidebar-border pt-2">{item("settings", true)}</div>
+        {/* Ayarlar en altta ayrı durur; ayırıcı çizgi butonun HOVER alanına
+            karışmasın diye ayrı bir öğe — buton diğerleriyle birebir aynı. */}
+        <div className="mt-auto mb-1 border-t border-sidebar-border" aria-hidden />
+        {item("settings", true)}
       </nav>
     </aside>
   )

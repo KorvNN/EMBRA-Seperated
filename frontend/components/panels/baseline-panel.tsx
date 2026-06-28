@@ -320,7 +320,7 @@ export function BaselinePanel({ token }: { token: string }) {
                           <span
                             key={s}
                             title={t("base.approvedTag")}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#86efac] bg-[#dcfce7] py-0.5 pl-1.5 pr-0.5 font-mono text-[10px] text-[#15803d]"
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#86efac] bg-[#dcfce7] py-0.5 pl-1.5 pr-1 font-mono text-[10px] text-[#15803d]"
                           >
                             {s}
                             <button
@@ -328,9 +328,9 @@ export function BaselinePanel({ token }: { token: string }) {
                               onClick={() => onUnapprove(p.name, s)}
                               title={t("base.unapprove")}
                               aria-label={t("base.unapprove")}
-                              className="rounded-sm p-0.5 text-[#15803d]/60 transition-colors hover:bg-[#86efac]/60 hover:text-[#15803d]"
+                              className="grid size-3.5 place-items-center rounded-full bg-[#15803d]/20 text-[#15803d] transition-colors hover:bg-destructive hover:text-destructive-foreground"
                             >
-                              <X className="size-2.5" aria-hidden />
+                              <X className="size-2.5" strokeWidth={3} aria-hidden />
                             </button>
                           </span>
                         ) : (
