@@ -229,8 +229,8 @@ const dict = {
   "top.title": { tr: "En Aktif Süreçler", en: "Most Active Processes" },
   "top.unit": { tr: "syscall · kümülatif", en: "syscalls · cumulative" },
   "top.unitTip": {
-    tr: "Binary başladığından beri sayılan toplam syscall. eBPF sayaçları EMBRA kernel'a bağlandığı anda sıfırdan başlar — öncesi görünmez. Boot'tan itibaren saymak için EMBRA'yı açılışta otomatik başlatın (Ayarlar → systemd).",
-    en: "Total syscalls counted since the binary started. eBPF counters start from zero when EMBRA attaches to the kernel — anything earlier is invisible. To count from boot, auto-start EMBRA at startup (Settings → systemd).",
+    tr: "Binary başladığından beri sayılan toplam syscall. eBPF sayaçları EMBRA kernel'a bağlandığı anda sıfırdan başlar — öncesi görünmez. Boot'tan itibaren saymak için EMBRA'yı açılışta otomatik başlatın.",
+    en: "Total syscalls counted since the binary started. eBPF counters start from zero when EMBRA attaches to the kernel — anything earlier is invisible. To count from boot, auto-start EMBRA at startup.",
   },
   "top.empty": { tr: "Henüz syscall sayacı toplanmadı.", en: "No syscall counters collected yet." },
 

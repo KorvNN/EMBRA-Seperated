@@ -4,7 +4,7 @@
 // Akışı "ne oluyor"u gösterirken bu panel "kaynağı kim yakıyor"u gösterir.
 // Bir satıra tıklamak süreç detay popup'ını açar.
 
-import { Flame } from "lucide-react"
+import { Flame, HelpCircle } from "lucide-react"
 import { flattenTree, totalSyscalls, type ProcessNode } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
 
@@ -29,12 +29,12 @@ export function TopProcesses({
       <div className="mb-3 flex items-center gap-2">
         <Flame className="size-4 text-primary" aria-hidden />
         <h2 className="text-sm font-semibold text-foreground">{t("top.title")}</h2>
-        <span className="group relative ml-auto cursor-help font-mono text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2">
-          {t("top.unit")}
+        <span className="group relative ml-auto flex cursor-help items-center text-muted-foreground transition-colors hover:text-foreground">
+          <HelpCircle className="size-4" aria-label={t("top.unit")} />
           {/* Anında açılan stilli popup — native title gecikmeli ve sönüktü */}
           <span
             role="tooltip"
-            className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-border bg-popover p-2.5 font-sans text-[11px] font-normal leading-relaxed text-popover-foreground no-underline shadow-lg group-hover:block"
+            className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-border bg-popover p-2.5 text-[11px] font-normal leading-relaxed text-popover-foreground shadow-lg group-hover:block"
           >
             {t("top.unitTip")}
           </span>
