@@ -130,7 +130,7 @@ func main() {
 			}
 		}
 	}()
-	clog.OK("Timeline", "%s %s", dbPath, "(SQLite/WAL, retention 7 gün / 500K satır)")
+	clog.OK("Timeline", "%s · 7g/500K retention", dbPath)
 
 	// 2.6. Kural config'i erken yüklenir: hem rules engine (adım 4) hem
 	// de gürültü bastırıcının penceresi (2.7) buradan okur.
@@ -161,13 +161,9 @@ func main() {
 			filepath.Join(base, "threatfeed.json"),
 			func(format string, args ...any) { clog.Info("Threat", format, args...) })
 		feed.Start()
-		names := make([]string, 0, len(feed.Status().URLs))
-		for _, u := range feed.Status().URLs {
-			names = append(names, threat.SourceName(u))
-		}
-		clog.OK("Threat", "feed güncelleyici devrede — %d kaynak: %s", len(names), strings.Join(names, ", "))
+		clog.OK("Threat", "feed devrede — %d kaynak", len(feed.Status().URLs))
 	} else {
-		clog.Info("Threat", "feed kapalı (threat_feed.interval_hours < 0) — yalnız EMBRA_THREATLIST varsa kullanılır (%d IOC)", threats.Count())
+		clog.Info("Threat", "feed kapalı — yalnız EMBRA_THREATLIST varsa kullanılır (%d IOC)", threats.Count())
 	}
 
 	// 2.7. Tekrarlayan telemetri bastırıcısı: collector'lar bus'a bu
@@ -183,7 +179,7 @@ func main() {
 	}
 	sup := noise.New(noiseWindow, b.Publish)
 	if noiseWindow > 0 {
-		clog.OK("Noise", "tekrar bastırıcı devrede (pencere %s)", noiseWindow)
+		clog.OK("Noise", "tekrar bastırıcı devrede (%s)", noiseWindow)
 	} else {
 		clog.Info("Noise", "tekrar bastırıcı kapalı (noise.window_seconds < 0)")
 	}
@@ -195,7 +191,7 @@ func main() {
 	}
 	defer nm.Close()
 	go nm.Run()
-	clog.OK("Netmon", "connect olayları izleniyor")
+	clog.OK("Netmon", "connect izleniyor")
 
 	// 3.1. DNS görünürlüğü: UDP/53 paketleri dinlenir, sorgulanan domain'ler
 	// feed'in domain IOC'leriyle lokal eşleştirilir; zararlı domain'in
@@ -205,7 +201,7 @@ func main() {
 		clog.Info("DNSmon", "DNS izleme başlatılamadı: %v", err)
 	} else {
 		defer dm.Close()
-		clog.OK("DNSmon", "DNS sorguları izleniyor (domain IOC eşleştirmesi)")
+		clog.OK("DNSmon", "DNS sorguları izleniyor")
 	}
 
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
@@ -215,7 +211,7 @@ func main() {
 	}
 	defer em.Close()
 	go em.Run()
-	clog.OK("Execmon", "process exec/exit olayları izleniyor")
+	clog.OK("Execmon", "exec/exit izleniyor")
 
 	// 3.5. Tetragon adapter'ı (runtime bağımlılığı; kuruluysa bağlanır).
 	// Export dosyası henüz yoksa adapter arka planda bekler ve dosya
@@ -227,10 +223,10 @@ func main() {
 	tg := tetragon.New(tetraLog, sup.Publish)
 	tg.Start()
 	defer tg.Close()
+	// Tetragon opsiyoneldir; yalnız gerçekten bir export akışı varsa loglanır
+	// (yoksa satır gürültüdür — export belirince otomatik bağlanır).
 	if _, err := os.Stat(tetraLog); err == nil {
 		clog.OK("Tetragon", "export izleniyor: %s", tetraLog)
-	} else {
-		clog.Info("Tetragon", "export yok (%s) — Tetragon başlarsa otomatik bağlanır", tetraLog)
 	}
 
 	// 4. Rules engine'i başlat (statik kurallar + dinamik baseline)
@@ -243,7 +239,7 @@ func main() {
 	if ready, err := engine.LoadBaseline(blPath); err != nil {
 		clog.Warn("Rules", "baseline dosyası okunamadı (%s): %v — öğrenme sıfırdan başlıyor", blPath, err)
 	} else if ready {
-		clog.OK("Rules", "kalıcı baseline yüklendi (%s) — öğrenme atlandı", blPath)
+		clog.OK("Rules", "baseline yüklendi (%s)", blPath)
 	}
 	engine.Start(10*time.Second, func() []rules.ProcessProfile {
 		nodes := collector.FlatList(objs)
@@ -259,7 +255,7 @@ func main() {
 		return profiles
 	}, nil)
 	if cfg != nil {
-		clog.OK("Rules", "%d profil, %d LOLBin — anomali tespiti çalışıyor", len(cfg.Profiles), len(cfg.Lolbins))
+		clog.OK("Rules", "%d profil · %d LOLBin", len(cfg.Profiles), len(cfg.Lolbins))
 	} else {
 		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
 	}
@@ -276,7 +272,7 @@ func main() {
 	if len(sigmaRules) > 0 {
 		det := detect.NewDetector(detect.NewEngine(sigmaRules), b.Publish)
 		go det.Run(b.Subscribe(1024))
-		clog.OK("Detect", "%d Sigma kuralı yüklendi — tespit motoru devrede", len(sigmaRules))
+		clog.OK("Detect", "%d Sigma kuralı", len(sigmaRules))
 	} else {
 		clog.Info("Detect", "Sigma kuralı yok (%s) — tespit motoru devre dışı", sigmaDir)
 	}
@@ -286,7 +282,7 @@ func main() {
 	// penceresi + süreç soyağacıyla. Alarmlar aynı akışa (bus) düşer.
 	cor := correlate.New(0, b.Publish)
 	go cor.Run(b.Subscribe(1024))
-	clog.OK("Correlate", "korelasyon katmanı devrede (dosyasız yürütme + ters kabuk zinciri)")
+	clog.OK("Correlate", "korelasyon devrede — 5 zincir")
 
 	// 4.7. Opt-in oto-tepki: yüksek-güven sinyallerde (correlation zincirleri
 	// + mass_delete) süreci SIGSTOP ile dondurur. Responder her zaman kurulur
@@ -305,13 +301,13 @@ func main() {
 	if resp.Enabled() {
 		clog.Warn("Respond", "OTO-TEPKI AÇIK — yüksek-güven sinyalde süreç dondurulur (SIGSTOP); Ayarlar'dan kapatılabilir")
 	} else {
-		clog.OK("Respond", "oto-tepki hazır (kapalı) — Ayarlar'dan veya EMBRA_AUTO_SUSPEND=1 ile açılır")
+		clog.OK("Respond", "oto-tepki kapalı — Ayarlar'dan açılır")
 	}
 
 	// 5. Hardening scanner'ı başlat (SUID/SGID, SSH, açık portlar)
 	scanner := hardening.New()
 	scanner.Start(5*time.Minute, nil)
-	clog.OK("Hardening", "ilk tarama arka planda (5 dakikada bir yenilenir)")
+	clog.OK("Hardening", "ilk tarama arka planda (5dk periyot)")
 
 	// 6. Aksiyon uçları için kimlik doğrulama token'ı
 	token := os.Getenv("EMBRA_TOKEN")

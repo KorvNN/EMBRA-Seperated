@@ -193,7 +193,7 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 func (u *Updater) Start() {
 	if n, at, err := u.loadCache(); err == nil && n > 0 {
 		u.setStatus(n, at, "")
-		u.log("disk cache'inden %d IOC kaydı yüklendi (indirme: %s)", n, at.Format("2006-01-02 15:04"))
+		u.log("disk cache: %d IOC (indirme %s)", n, at.Format("2006-01-02 15:04"))
 	}
 	go func() {
 		u.refresh()
