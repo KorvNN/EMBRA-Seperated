@@ -1,11 +1,14 @@
 package threat
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -270,5 +273,80 @@ func TestCacheRestoresCounters(t *testing.T) {
 	}
 	if len(s.Sources) == 0 || s.Sources[0].Count != 3 {
 		t.Fatalf("kaynak sayaçları cache'ten kurulmalıydı: %+v", s.Sources)
+	}
+}
+
+// usomPageBody, verilen sayfa için USOM JSON'u üretir (perPage=2).
+func usomPageBody(totalCount, page int) string {
+	const perPage = 2
+	start := (page - 1) * perPage
+	var models []string
+	for i := 0; i < perPage && start+i < totalCount; i++ {
+		models = append(models, fmt.Sprintf(
+			`{"url":"d%d.example.com","type":"domain","criticality_level":5}`, start+i))
+	}
+	return fmt.Sprintf(`{"totalCount":%d,"count":%d,"models":[%s]}`,
+		totalCount, len(models), strings.Join(models, ","))
+}
+
+func pageParam(r *http.Request) int {
+	if p := r.URL.Query().Get("page"); p != "" {
+		n, _ := strconv.Atoi(p)
+		return n
+	}
+	return 1
+}
+
+// TestUSOMResilientPagination: ortadaki bir sayfa hata verse bile diğer
+// sayfalar toplanır (eski davranış TÜM feed'i düşürüyordu).
+func TestUSOMResilientPagination(t *testing.T) {
+	const total = 8 // 4 sayfa (perPage=2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pageParam(r) == 3 { // 3. sayfa kalıcı hata (429 değil → hızlı)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, usomPageBody(total, pageParam(r)))
+	}))
+	defer srv.Close()
+
+	db := New()
+	u := NewUpdater(db, srv.URL+"?type=domain", time.Hour, "", nil)
+	u.pageDelay = 0
+	u.refresh()
+
+	// 3. sayfa atlandı (2 kayıt kayıp), diğer 3 sayfa toplandı = 6/8.
+	if got := db.Count(); got != 6 {
+		t.Fatalf("hatalı sayfa atlanıp diğerleri toplanmalıydı: %d (beklenen 6)", got)
+	}
+}
+
+// TestPartialFeedDoesNotClobber: kısmi/hatalı tur önceki iyi veriyi ezmemeli.
+func TestPartialFeedDoesNotClobber(t *testing.T) {
+	const total = 8
+	var failFrom int32 = 999 // başta hata yok
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if int32(pageParam(r)) >= atomic.LoadInt32(&failFrom) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, usomPageBody(total, pageParam(r)))
+	}))
+	defer srv.Close()
+
+	db := New()
+	u := NewUpdater(db, srv.URL+"?type=domain", time.Hour, "", nil)
+	u.pageDelay = 0
+	u.refresh()
+	if db.Count() != total {
+		t.Fatalf("ilk tam tur %d kayıt yüklemeliydi: %d", total, db.Count())
+	}
+
+	// 2. sayfadan itibaren hata → kısmi tur yalnız 2/8 getirir; %30'dan fazla
+	// küçülme + hata olduğundan mevcut 8 kayıt KORUNMALI.
+	atomic.StoreInt32(&failFrom, 2)
+	u.refresh()
+	if got := db.Count(); got != total {
+		t.Fatalf("kısmi tur iyi veriyi ezdi: %d (beklenen %d korunur)", got, total)
 	}
 }

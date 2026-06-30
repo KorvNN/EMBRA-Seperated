@@ -86,7 +86,8 @@ var txtFeedMeta = map[string]struct {
 const (
 	defaultInterval = 6 * time.Hour
 	fetchTimeout    = 30 * time.Second
-	maxFeedBytes    = 32 << 20 // 32 MB üst sınır (bozuk/şişkin yanıt koruması)
+	maxFeedBytes    = 32 << 20                // 32 MB üst sınır (bozuk/şişkin yanıt koruması)
+	usomPageDelay   = 1500 * time.Millisecond // USOM sayfaları arası pacing (rate-limit'e girmemek için)
 
 	// EnvAuthKey, abuse.ch Auth-Key'i (ücretsiz kayıtla alınır) taşır.
 	EnvAuthKey = "EMBRA_ABUSECH_KEY"
@@ -156,6 +157,7 @@ type Updater struct {
 	cachePath string
 	authKey   string
 	logf      func(format string, args ...any) // nil olabilir
+	pageDelay time.Duration                    // USOM sayfaları arası pacing (test 0 yapar)
 
 	mu     sync.Mutex
 	status FeedStatus
@@ -184,6 +186,7 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 		cachePath: cachePath,
 		authKey:   os.Getenv(EnvAuthKey),
 		logf:      logf,
+		pageDelay: usomPageDelay,
 		status:    FeedStatus{Enabled: true, URLs: urls, Sources: sources},
 	}
 }
@@ -242,6 +245,19 @@ func (u *Updater) refresh() {
 		u.log("hiçbir feed indirilemedi (mevcut liste korunur): %s", errText)
 		return
 	}
+	// Kısmi/hatalı tur (ör. USOM rate-limit'te yarıda kaldı) önceki iyi veriyi
+	// ciddi şekilde (>%30) küçültüyorsa EZME: mevcut DB + cache korunur, bu tur
+	// atlanır. Yalnız hata varken devreye girer; meşru küçülme (hata yok) geçer.
+	u.mu.Lock()
+	prevCount := u.status.Count
+	u.mu.Unlock()
+	if errText != "" && prevCount > 0 && len(merged)*10 < prevCount*7 {
+		u.mu.Lock()
+		u.status.LastError = errText
+		u.mu.Unlock()
+		u.log("kısmi feed (%d < önceki %d) — mevcut veri korundu, güncellenmedi: %s", len(merged), prevCount, errText)
+		return
+	}
 	n := u.db.ReplaceSource(SourceFeed, merged)
 	domains := 0
 	for k := range merged {
@@ -289,7 +305,9 @@ func (u *Updater) fetch(url string) (map[string]Entry, error) {
 		entries, err = parsePlainText(data, url)
 	}
 	if err != nil {
-		return nil, err
+		// USOM kısmi indirmesinde entries dolu olabilir — çağıran (refresh)
+		// hem kısmi veriyi kullanır hem hatayı görür (kısmi tur işareti).
+		return entries, err
 	}
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("feed boş döndü — biçim değişmiş olabilir")
@@ -319,8 +337,8 @@ func (u *Updater) fetchBody(url string) ([]byte, error) {
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < retries {
 			resp.Body.Close()
 			wait := 15 * time.Second << attempt
-			if wait > 5*time.Minute {
-				wait = 5 * time.Minute
+			if wait > 2*time.Minute {
+				wait = 2 * time.Minute
 			}
 			time.Sleep(wait)
 			continue
@@ -340,22 +358,38 @@ func (u *Updater) fetchBody(url string) ([]byte, error) {
 // indirir. Sayfa hatasında o ana kadarki kısmi sonuç kullanılır. Sayfalar
 // arasında kısa beklenir; kalıcı 429'a karşı fetchBody zaten yeniden dener.
 func (u *Updater) fetchUSOMPages(url string, first usomPage) (map[string]Entry, error) {
-	const maxPages = 200 // güvenlik üst sınırı (per-page=5000 → 1M kayıt)
+	const (
+		maxPages           = 200 // güvenlik üst sınırı (per-page=5000 → 1M kayıt)
+		maxConsecutiveFail = 3   // ardışık bu kadar sayfa hata verirse bırak
+	)
 	entries := map[string]Entry{}
 	addUSOM(entries, first)
 	seen := len(first.Models)
+	consecFail := 0
 	for page := 2; page <= maxPages && seen < first.TotalCount; page++ {
-		time.Sleep(time.Second)
+		time.Sleep(u.pageDelay)
 		data, err := u.fetchBody(fmt.Sprintf("%s&page=%d", url, page))
 		if err != nil {
-			break
+			// Tek sayfa hatası TÜM feed'i düşürmez: bu sayfayı atla, sonrakini
+			// dene. Yalnız üst üste birçok sayfa başarısız olursa (kalıcı
+			// rate-limit) elde olanla dön. fetchBody 429'da zaten yeniden dener.
+			if consecFail++; consecFail >= maxConsecutiveFail {
+				return entries, fmt.Errorf("USOM sayfa %d'de durdu (%d ardışık hata): %w", page, consecFail, err)
+			}
+			continue
 		}
+		consecFail = 0
 		var p usomPage
 		if json.Unmarshal(data, &p) != nil || len(p.Models) == 0 {
-			break
+			break // gerçek son sayfa (boş yanıt)
 		}
 		addUSOM(entries, p)
 		seen += len(p.Models)
+	}
+	// Beklenen toplama ulaşamadıysak kısmi olduğunu bildir; çağıran (refresh)
+	// bunu görüp iyi veriyi kısmi sonuçla ezmemeye karar verir.
+	if seen < first.TotalCount {
+		return entries, fmt.Errorf("USOM eksik: %d/%d kayıt", seen, first.TotalCount)
 	}
 	return entries, nil
 }
