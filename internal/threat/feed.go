@@ -31,7 +31,9 @@ import (
 
 // Varsayılanlar. URL ve aralık rules.yaml'dan değiştirilebilir.
 // USOM sayfalıdır (per-page sayfa boyutudur, üst sınır değil) — totalCount
-// doluncaya dek tüm sayfalar indirilir: ~15K IP + ~460K domain.
+// doluncaya dek tüm sayfalar indirilir. Kaynaklar IP + domain karışıktır;
+// düz metin listeler IP, domain ve hosts-file ("0.0.0.0 domain") biçimini
+// kabul eder (parsePlainText).
 var DefaultFeedURLs = []string{
 	"https://threatfox.abuse.ch/export/json/ip-port/recent/",
 	"https://feodotracker.abuse.ch/downloads/ipblocklist.json",
@@ -40,6 +42,12 @@ var DefaultFeedURLs = []string{
 	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
 	"https://cinsscore.com/list/ci-badguys.txt",
 	"https://lists.blocklist.de/lists/all.txt",
+	// Nitelikli zararlı domain/IP kaynakları (malware/C2 dağıtımı).
+	"https://urlhaus.abuse.ch/downloads/hostfile/",
+	"https://osint.digitalside.it/Threat-Intel/lists/latestdomains.txt",
+	"https://osint.digitalside.it/Threat-Intel/lists/latestips.txt",
+	"https://www.botvrij.eu/data/ioclist.domain",
+	"https://www.botvrij.eu/data/ioclist.ip-dst",
 }
 
 // SourceName, bir feed URL'sini insan-okur kaynak adına çevirir; UI ve
@@ -66,6 +74,12 @@ func SourceName(url string) string {
 		return "CINS Army"
 	case "lists.blocklist.de":
 		return "blocklist.de"
+	case "urlhaus.abuse.ch":
+		return "abuse.ch URLhaus"
+	case "osint.digitalside.it":
+		return "DigitalSide OSINT"
+	case "www.botvrij.eu":
+		return "Botvrij.eu"
 	}
 	return host
 }
@@ -81,6 +95,9 @@ var txtFeedMeta = map[string]struct {
 	"rules.emergingthreats.net": {"Emerging Threats: ele geçirilmiş sunucu", StatusMalicious},
 	"cinsscore.com":             {"CINS Army: aktif saldırgan IP", StatusSuspicious},
 	"lists.blocklist.de":        {"blocklist.de: saldırgan IP", StatusSuspicious},
+	"urlhaus.abuse.ch":          {"URLhaus: zararlı dağıtım", StatusMalicious},
+	"osint.digitalside.it":      {"DigitalSide: malware IOC", StatusMalicious},
+	"www.botvrij.eu":            {"Botvrij: IOC", StatusMalicious},
 }
 
 const (
@@ -503,13 +520,27 @@ func parsePlainText(data []byte, feedURL string) (map[string]Entry, error) {
 	entries := map[string]Entry{}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
-		if net.ParseIP(line) == nil {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		entries[line] = Entry{Status: meta.status, Note: meta.note}
+		cand := fields[0]
+		// Hosts-file biçimi ("0.0.0.0 kotu.com" / "127.0.0.1 kotu.com"): asıl
+		// IOC ikinci alandaki domain'dir, yönlendirme IP'si değil.
+		if len(fields) >= 2 && net.ParseIP(cand) != nil {
+			cand = fields[1]
+		}
+		if net.ParseIP(cand) != nil {
+			entries[cand] = Entry{Status: meta.status, Note: meta.note}
+			continue
+		}
+		// IP değilse domain olarak dene (feed domain listeleri).
+		if d := normalizeDomain(cand); validDomain(d) {
+			entries[d] = Entry{Status: meta.status, Note: meta.note}
+		}
 	}
 	return entries, nil
 }

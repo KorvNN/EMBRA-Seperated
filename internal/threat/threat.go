@@ -213,5 +213,13 @@ func validDomain(name string) bool {
 			return false
 		}
 	}
-	return true
+	// TLD (son etiket) en az bir harf içermeli: "999.999.1.1" gibi bozuk
+	// IP'ler ya da tümü rakam diziler domain sayılmaz.
+	tld := name[strings.LastIndex(name, ".")+1:]
+	for i := 0; i < len(tld); i++ {
+		if tld[i] >= 'a' && tld[i] <= 'z' {
+			return true
+		}
+	}
+	return false
 }

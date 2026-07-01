@@ -350,3 +350,36 @@ func TestPartialFeedDoesNotClobber(t *testing.T) {
 		t.Fatalf("kısmi tur iyi veriyi ezdi: %d (beklenen %d korunur)", got, total)
 	}
 }
+
+// TestPlainTextMixedFormats: düz metin parser'ı IP, domain ve hosts-file
+// ("0.0.0.0 domain") satırlarını alır; bozuk IP ve çöp atılır.
+func TestPlainTextMixedFormats(t *testing.T) {
+	body := "# başlık\n" +
+		"9.9.9.9\n" + // düz IP
+		"evil.example.com\n" + // düz domain
+		"0.0.0.0 malware.example.net\n" + // hosts-file → domain alınır
+		"127.0.0.1 c2.example.org\n" + // hosts-file → domain alınır
+		"999.999.1.1\n" + // bozuk IP → atlanır
+		"çöp satır\n" // çöp → atlanır
+	srv := newFeedServer(t, body, http.StatusOK)
+	db := New()
+	u := NewUpdater(db, srv.URL, time.Hour, "", nil)
+	u.refresh()
+
+	if got := db.Lookup("9.9.9.9"); got == StatusClean {
+		t.Fatal("düz IP alınmalıydı")
+	}
+	for _, d := range []string{"evil.example.com", "malware.example.net", "c2.example.org"} {
+		if st, _ := db.LookupDomain(d); st == StatusClean {
+			t.Fatalf("domain alınmalıydı: %s", d)
+		}
+	}
+	// hosts-file yönlendirme IP'si (0.0.0.0/127.0.0.1) IOC olarak alınmamalı.
+	if got := db.Lookup("0.0.0.0"); got != StatusClean {
+		t.Fatal("hosts-file sink IP'si (0.0.0.0) IOC sayılmamalıydı")
+	}
+	// 1 IP + 3 domain = 4; bozuk IP ve çöp elenmeli.
+	if s := u.Status(); s.Count != 4 || s.Domains != 3 {
+		t.Fatalf("1 IP + 3 domain beklenirdi: %+v", s)
+	}
+}
