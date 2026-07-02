@@ -5,10 +5,11 @@
 // aralıklarla feed'leri indirir, DB'ye kaynak bazlı işler ve diske cache'ler.
 // Restart'ta önce cache yüklenir (offline başlar), arkada tazesi gelir.
 //
-// Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker
-// (botnet C2 IP'leri), USOM ulusal listesi (IP + ~460K zararlı domain),
-// Emerging Threats / CINS Army / blocklist.de (düz metin IP listeleri).
-// Domain kayıtları dnsmon'un DNS sorgu eşleştirmesinde kullanılır.
+// Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker +
+// URLhaus, USOM ulusal listesi (IP + ~460K zararlı domain), Emerging Threats /
+// CINS Army / blocklist.de (düz metin IP listeleri) ve FireHOL Level 1 (CIDR
+// blokları — yüz milyonlarca zararlı IP'yi kapsar). Domain kayıtları dnsmon'un
+// DNS sorgu eşleştirmesinde kullanılır; CIDR blokları IP aralığı eşleştirmesinde.
 //
 // Lookup'lar tamamen lokaldir — VirusTotal gibi sorgu API'lerinin aksine
 // hiçbir bağlantı hedefi dış servise gönderilmez. abuse.ch indirmeler için
@@ -42,12 +43,11 @@ var DefaultFeedURLs = []string{
 	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
 	"https://cinsscore.com/list/ci-badguys.txt",
 	"https://lists.blocklist.de/lists/all.txt",
-	// Nitelikli zararlı domain/IP kaynakları (malware/C2 dağıtımı).
+	// abuse.ch URLhaus: aktif zararlı dağıtım domain'leri (hosts biçimi).
 	"https://urlhaus.abuse.ch/downloads/hostfile/",
-	"https://osint.digitalside.it/Threat-Intel/lists/latestdomains.txt",
-	"https://osint.digitalside.it/Threat-Intel/lists/latestips.txt",
-	"https://www.botvrij.eu/data/ioclist.domain",
-	"https://www.botvrij.eu/data/ioclist.ip-dst",
+	// FireHOL Level 1: Spamhaus DROP + DShield + Feodo + bogon agregatı,
+	// CIDR blokları — birkaç bin blok, ~yüz milyonlarca zararlı IP'yi kapsar.
+	"https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
 }
 
 // SourceName, bir feed URL'sini insan-okur kaynak adına çevirir; UI ve
@@ -76,10 +76,10 @@ func SourceName(url string) string {
 		return "blocklist.de"
 	case "urlhaus.abuse.ch":
 		return "abuse.ch URLhaus"
-	case "osint.digitalside.it":
-		return "DigitalSide OSINT"
-	case "www.botvrij.eu":
-		return "Botvrij.eu"
+	case "raw.githubusercontent.com":
+		if strings.Contains(parsed.Path, "firehol") {
+			return "FireHOL Level 1"
+		}
 	}
 	return host
 }
@@ -96,8 +96,7 @@ var txtFeedMeta = map[string]struct {
 	"cinsscore.com":             {"CINS Army: aktif saldırgan IP", StatusSuspicious},
 	"lists.blocklist.de":        {"blocklist.de: saldırgan IP", StatusSuspicious},
 	"urlhaus.abuse.ch":          {"URLhaus: zararlı dağıtım", StatusMalicious},
-	"osint.digitalside.it":      {"DigitalSide: malware IOC", StatusMalicious},
-	"www.botvrij.eu":            {"Botvrij: IOC", StatusMalicious},
+	"raw.githubusercontent.com": {"FireHOL Level1: zararlı ağ bloğu", StatusMalicious},
 }
 
 const (
@@ -283,7 +282,7 @@ func (u *Updater) refresh() {
 	n := u.db.ReplaceSource(SourceFeed, merged)
 	domains := 0
 	for k := range merged {
-		if net.ParseIP(k) == nil {
+		if net.ParseIP(k) == nil && !strings.Contains(k, "/") {
 			domains++
 		}
 	}
@@ -542,7 +541,12 @@ func parsePlainText(data []byte, feedURL string) (map[string]Entry, error) {
 			entries[cand] = Entry{Status: meta.status, Note: meta.note}
 			continue
 		}
-		// IP değilse domain olarak dene (feed domain listeleri).
+		// CIDR bloğu (firehol gibi netset listeleri) — aralık olarak saklanır.
+		if _, _, err := net.ParseCIDR(cand); err == nil {
+			entries[cand] = Entry{Status: meta.status, Note: meta.note}
+			continue
+		}
+		// IP/CIDR değilse domain olarak dene (feed domain listeleri).
 		if d := normalizeDomain(cand); validDomain(d) {
 			entries[d] = Entry{Status: meta.status, Note: meta.note}
 		}
@@ -596,7 +600,7 @@ func (u *Updater) loadCache() (int, time.Time, error) {
 	n := u.db.ReplaceSource(SourceFeed, c.Entries)
 	domains := 0
 	for k := range c.Entries {
-		if net.ParseIP(k) == nil {
+		if net.ParseIP(k) == nil && !strings.Contains(k, "/") {
 			domains++
 		}
 	}

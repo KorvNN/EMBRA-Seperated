@@ -40,10 +40,20 @@ type Entry struct {
 	Source string `json:"-"`              // SourceStatic / SourceFeed
 }
 
-// DB, zararlı IP'lerin thread-safe bir tablosudur.
+// cidrEntry, bir CIDR bloğu ve onun tehdit kaydıdır (aralık eşleştirme için
+// derlenmiş biçim). Tekil IP'ler set'te tutulur; bloklar burada.
+type cidrEntry struct {
+	net   *net.IPNet
+	entry Entry
+}
+
+// DB, zararlı IP/domain'lerin thread-safe bir tablosudur. Tekil kayıtlar
+// set'te O(1) aranır; CIDR blokları (firehol gibi agregat listeler) cidrs'te
+// aralık olarak eşleştirilir.
 type DB struct {
-	mu  sync.RWMutex
-	set map[string]Entry
+	mu    sync.RWMutex
+	set   map[string]Entry
+	cidrs []cidrEntry
 }
 
 // New, boş bir DB döndürür; yalnız EMBRA_THREATLIST ayarlıysa o kullanıcı
@@ -101,9 +111,12 @@ func (d *DB) ReplaceSource(source string, entries map[string]Entry) int {
 	n := 0
 	for k, e := range entries {
 		if net.ParseIP(k) == nil {
-			k = normalizeDomain(k)
-			if !validDomain(k) {
-				continue
+			// IP değil: CIDR bloğu mu, yoksa domain mi?
+			if _, _, err := net.ParseCIDR(k); err != nil {
+				k = normalizeDomain(k)
+				if !validDomain(k) {
+					continue
+				}
 			}
 		}
 		e.Source = source
@@ -113,7 +126,22 @@ func (d *DB) ReplaceSource(source string, entries map[string]Entry) int {
 		d.set[k] = e
 		n++
 	}
+	d.rebuildCIDRsLocked()
 	return n
+}
+
+// rebuildCIDRsLocked, set'teki CIDR anahtarlarını aralık eşleştirme için
+// derlenmiş cidrs slice'ına yeniden kurar. Çağıran d.mu (yazma) kilidini tutar.
+func (d *DB) rebuildCIDRsLocked() {
+	d.cidrs = d.cidrs[:0]
+	for k, e := range d.set {
+		if !strings.Contains(k, "/") {
+			continue
+		}
+		if _, n, err := net.ParseCIDR(k); err == nil {
+			d.cidrs = append(d.cidrs, cidrEntry{net: n, entry: e})
+		}
+	}
 }
 
 // Insert, tek bir kaydı ekler/günceller (dnsmon'un çözümlenen IP'leri
@@ -143,20 +171,48 @@ func (d *DB) SnapshotSource(source string) map[string]Entry {
 }
 
 // Lookup, bir IP'nin tehdit durumunu döndürür (bilinmiyorsa StatusClean).
+// Önce tekil kayıt, sonra CIDR blokları kontrol edilir.
 func (d *DB) Lookup(ip string) string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if e, ok := d.set[ip]; ok {
 		return e.Status
 	}
+	if c := d.matchCIDRLocked(ip); c != nil {
+		return c.entry.Status
+	}
 	return StatusClean
+}
+
+// matchCIDRLocked, IP'yi CIDR bloklarıyla eşleştirir (yoksa nil). Çağıran
+// d.mu okuma kilidini tutar.
+func (d *DB) matchCIDRLocked(ip string) *cidrEntry {
+	if len(d.cidrs) == 0 {
+		return nil
+	}
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return nil
+	}
+	for i := range d.cidrs {
+		if d.cidrs[i].net.Contains(parsed) {
+			return &d.cidrs[i]
+		}
+	}
+	return nil
 }
 
 // Note, zararlı bir IP'nin bağlam notunu döndürür (yoksa boş).
 func (d *DB) Note(ip string) string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.set[ip].Note
+	if e, ok := d.set[ip]; ok {
+		return e.Note
+	}
+	if c := d.matchCIDRLocked(ip); c != nil {
+		return c.entry.Note
+	}
+	return ""
 }
 
 // LookupDomain, bir alan adının tehdit durumunu ve notunu döndürür.
@@ -198,9 +254,12 @@ func (d *DB) Counts() (ips, domains int) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	for k := range d.set {
-		if net.ParseIP(k) != nil {
+		switch {
+		case strings.Contains(k, "/"): // CIDR bloğu — IP uzayı sayılır
 			ips++
-		} else {
+		case net.ParseIP(k) != nil:
+			ips++
+		default:
 			domains++
 		}
 	}
