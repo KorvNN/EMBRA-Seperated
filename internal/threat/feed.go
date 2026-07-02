@@ -269,11 +269,16 @@ func (u *Updater) refresh() {
 	prevCount := u.status.Count
 	u.mu.Unlock()
 	if errText != "" && prevCount > 0 && len(merged)*10 < prevCount*7 {
-		u.mu.Lock()
-		u.status.LastError = errText
-		u.mu.Unlock()
-		u.log("kısmi feed (%d < önceki %d) — mevcut veri korundu, güncellenmedi: %s", len(merged), prevCount, errText)
-		return
+		// Kısmi tur: EZME yerine BİRLEŞTİR — mevcut kayıtlar korunur, bu turun
+		// yeni kayıtları (ör. yeni eklenen kaynaklar) eklenir. Böylece geçici
+		// USOM hatası ne iyi veriyi düşürür ne de yeni kaynakları gizler.
+		// (Bayat kayıt budaması yalnız sağlıklı turda yapılır.)
+		for k, e := range u.db.SnapshotSource(SourceFeed) {
+			if _, ok := merged[k]; !ok {
+				merged[k] = e
+			}
+		}
+		u.log("kısmi feed — mevcut veriyle birleştirildi (%d IOC, hata: %s)", len(merged), errText)
 	}
 	n := u.db.ReplaceSource(SourceFeed, merged)
 	domains := 0
@@ -597,8 +602,16 @@ func (u *Updater) loadCache() (int, time.Time, error) {
 	}
 	u.mu.Lock()
 	u.status.Domains = domains
-	if len(c.Sources) > 0 {
-		u.status.Sources = c.Sources
+	// Cache'teki sayıları YAPILANDIRILMIŞ kaynak listesine (NewUpdater'da kurulan
+	// tüm URL'ler) işle — cache eski/az kaynak içerse bile yeni kaynaklar listede
+	// kalır (sayıları ilk yenilemede dolar), cache 7 kaynağı 12'yi ezmez.
+	for i := range u.status.Sources {
+		for _, cs := range c.Sources {
+			if cs.Name == u.status.Sources[i].Name {
+				u.status.Sources[i].Count = cs.Count
+				break
+			}
+		}
 	}
 	u.mu.Unlock()
 	return n, c.FetchedAt, nil

@@ -128,6 +128,20 @@ func (d *DB) Insert(key string, e Entry) {
 	d.set[key] = e
 }
 
+// SnapshotSource, verilen kaynağın tüm kayıtlarının kopyasını döndürür
+// (feed'in kısmi turda mevcut veriyi birleştirmesi için).
+func (d *DB) SnapshotSource(source string) map[string]Entry {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make(map[string]Entry)
+	for k, e := range d.set {
+		if e.Source == source {
+			out[k] = e
+		}
+	}
+	return out
+}
+
 // Lookup, bir IP'nin tehdit durumunu döndürür (bilinmiyorsa StatusClean).
 func (d *DB) Lookup(ip string) string {
 	d.mu.RLock()
