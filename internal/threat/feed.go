@@ -5,8 +5,8 @@
 // aralıklarla feed'leri indirir, DB'ye kaynak bazlı işler ve diske cache'ler.
 // Restart'ta önce cache yüklenir (offline başlar), arkada tazesi gelir.
 //
-// Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker +
-// URLhaus, USOM ulusal listesi (IP + ~460K zararlı domain), Emerging Threats /
+// Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker,
+// USOM ulusal listesi (IP + ~460K zararlı domain), Emerging Threats /
 // CINS Army / blocklist.de (düz metin IP listeleri) ve FireHOL Level 1 (CIDR
 // blokları — yüz milyonlarca zararlı IP'yi kapsar). Domain kayıtları dnsmon'un
 // DNS sorgu eşleştirmesinde kullanılır; CIDR blokları IP aralığı eşleştirmesinde.
@@ -43,8 +43,6 @@ var DefaultFeedURLs = []string{
 	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
 	"https://cinsscore.com/list/ci-badguys.txt",
 	"https://lists.blocklist.de/lists/all.txt",
-	// abuse.ch URLhaus: aktif zararlı dağıtım domain'leri (hosts biçimi).
-	"https://urlhaus.abuse.ch/downloads/hostfile/",
 	// FireHOL Level 1: Spamhaus DROP + DShield + Feodo + bogon agregatı,
 	// CIDR blokları — birkaç bin blok, ~yüz milyonlarca zararlı IP'yi kapsar.
 	"https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
@@ -74,8 +72,6 @@ func SourceName(url string) string {
 		return "CINS Army"
 	case "lists.blocklist.de":
 		return "blocklist.de"
-	case "urlhaus.abuse.ch":
-		return "abuse.ch URLhaus"
 	case "raw.githubusercontent.com":
 		if strings.Contains(parsed.Path, "firehol") {
 			return "FireHOL Level 1"
@@ -95,7 +91,6 @@ var txtFeedMeta = map[string]struct {
 	"rules.emergingthreats.net": {"Emerging Threats: ele geçirilmiş sunucu", StatusMalicious},
 	"cinsscore.com":             {"CINS Army: aktif saldırgan IP", StatusSuspicious},
 	"lists.blocklist.de":        {"blocklist.de: saldırgan IP", StatusSuspicious},
-	"urlhaus.abuse.ch":          {"URLhaus: zararlı dağıtım", StatusMalicious},
 	"raw.githubusercontent.com": {"FireHOL Level1: zararlı ağ bloğu", StatusMalicious},
 }
 
