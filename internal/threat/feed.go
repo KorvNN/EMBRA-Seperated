@@ -7,9 +7,8 @@
 //
 // Varsayılan feed'ler (hepsi ücretsiz): abuse.ch ThreatFox + Feodo Tracker,
 // USOM ulusal listesi (IP + ~460K zararlı domain), Emerging Threats /
-// CINS Army / blocklist.de (düz metin IP listeleri) ve FireHOL Level 1 (CIDR
-// blokları — yüz milyonlarca zararlı IP'yi kapsar). Domain kayıtları dnsmon'un
-// DNS sorgu eşleştirmesinde kullanılır; CIDR blokları IP aralığı eşleştirmesinde.
+// CINS Army / blocklist.de (düz metin IP listeleri). Domain kayıtları dnsmon'un
+// DNS sorgu eşleştirmesinde kullanılır.
 //
 // Lookup'lar tamamen lokaldir — VirusTotal gibi sorgu API'lerinin aksine
 // hiçbir bağlantı hedefi dış servise gönderilmez. abuse.ch indirmeler için
@@ -43,9 +42,6 @@ var DefaultFeedURLs = []string{
 	"https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
 	"https://cinsscore.com/list/ci-badguys.txt",
 	"https://lists.blocklist.de/lists/all.txt",
-	// FireHOL Level 1: Spamhaus DROP + DShield + Feodo + bogon agregatı,
-	// CIDR blokları — birkaç bin blok, ~yüz milyonlarca zararlı IP'yi kapsar.
-	"https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
 }
 
 // SourceName, bir feed URL'sini insan-okur kaynak adına çevirir; UI ve
@@ -72,10 +68,6 @@ func SourceName(url string) string {
 		return "CINS Army"
 	case "lists.blocklist.de":
 		return "blocklist.de"
-	case "raw.githubusercontent.com":
-		if strings.Contains(parsed.Path, "firehol") {
-			return "FireHOL Level 1"
-		}
 	}
 	return host
 }
@@ -91,7 +83,6 @@ var txtFeedMeta = map[string]struct {
 	"rules.emergingthreats.net": {"Emerging Threats: ele geçirilmiş sunucu", StatusMalicious},
 	"cinsscore.com":             {"CINS Army: aktif saldırgan IP", StatusSuspicious},
 	"lists.blocklist.de":        {"blocklist.de: saldırgan IP", StatusSuspicious},
-	"raw.githubusercontent.com": {"FireHOL Level1: zararlı ağ bloğu", StatusMalicious},
 }
 
 const (
@@ -277,7 +268,7 @@ func (u *Updater) refresh() {
 	n := u.db.ReplaceSource(SourceFeed, merged)
 	domains := 0
 	for k := range merged {
-		if net.ParseIP(k) == nil && !strings.Contains(k, "/") {
+		if net.ParseIP(k) == nil {
 			domains++
 		}
 	}
@@ -536,12 +527,7 @@ func parsePlainText(data []byte, feedURL string) (map[string]Entry, error) {
 			entries[cand] = Entry{Status: meta.status, Note: meta.note}
 			continue
 		}
-		// CIDR bloğu (firehol gibi netset listeleri) — aralık olarak saklanır.
-		if _, _, err := net.ParseCIDR(cand); err == nil {
-			entries[cand] = Entry{Status: meta.status, Note: meta.note}
-			continue
-		}
-		// IP/CIDR değilse domain olarak dene (feed domain listeleri).
+		// IP değilse domain olarak dene (feed domain listeleri).
 		if d := normalizeDomain(cand); validDomain(d) {
 			entries[d] = Entry{Status: meta.status, Note: meta.note}
 		}
@@ -595,7 +581,7 @@ func (u *Updater) loadCache() (int, time.Time, error) {
 	n := u.db.ReplaceSource(SourceFeed, c.Entries)
 	domains := 0
 	for k := range c.Entries {
-		if net.ParseIP(k) == nil && !strings.Contains(k, "/") {
+		if net.ParseIP(k) == nil {
 			domains++
 		}
 	}
