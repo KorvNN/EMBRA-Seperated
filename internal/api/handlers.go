@@ -311,6 +311,24 @@ func EventsHandler(st store.Store) http.HandlerFunc {
 	}
 }
 
+// ClearAlertsHandler, geçmiş anomalileri (alarm + yüksek/kritik event'ler)
+// timeline'dan siler. Kalıcı veri sildiği için token korumalıdır.
+func ClearAlertsHandler(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n, err := st.ClearAlerts()
+		if err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "clear_alerts", Message: "anomaliler silinemedi: " + err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "clear_alerts",
+			Message: fmt.Sprintf("%d anomali kaydı silindi", n),
+		})
+	}
+}
+
 // SystemHandler, makinenin anlık CPU/RAM kullanımını ve statik donanım/OS
 // künyesini sunar. Dashboard'daki canlı kaynak panelini besler.
 func SystemHandler() http.HandlerFunc {

@@ -1,12 +1,13 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { ScrollText, ShieldCheck, PauseCircle, Skull, ChevronUp, ChevronDown, BadgeCheck } from "lucide-react"
+import { ScrollText, ShieldCheck, PauseCircle, Skull, ChevronUp, ChevronDown, BadgeCheck, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { normalizeSeverity, sevBadgeStyle, type Alert, type ProcessNode } from "@/lib/api"
 import { fmtTime } from "@/lib/events"
 import { useI18n, sevKey, type TKey } from "@/lib/i18n"
 import { AlertDetailModal } from "@/components/panels/alert-detail-modal"
+import { ConfirmDialog } from "@/components/panels/confirm-dialog"
 
 export function SevBadge({ severity }: { severity: string }) {
   const { t } = useI18n()
@@ -49,6 +50,7 @@ export function AlertsPanel({
   onSelect,
   onAction,
   onApprove,
+  onClear,
   search,
 }: {
   alerts: Alert[]
@@ -56,9 +58,11 @@ export function AlertsPanel({
   onSelect: (pid: number) => void
   onAction: (action: "kill" | "suspend" | "resume", pid: number) => void
   onApprove?: (a: Alert) => Promise<{ ok: boolean; text: string }>
+  onClear?: () => void
   search: string
 }) {
   const { t } = useI18n()
+  const [clearOpen, setClearOpen] = useState(false)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   // Satıra tıklama alarmın kendi detayını açar (süreç ölse de incelenir).
   const [detail, setDetail] = useState<Alert | null>(null)
@@ -131,6 +135,17 @@ export function AlertsPanel({
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">
           {visible.length} {t("common.records")}
         </span>
+        {onClear && alerts.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setClearOpen(true)}
+            title={t("alerts.clearTitle")}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="size-3" aria-hidden />
+            {t("alerts.clear")}
+          </button>
+        )}
       </div>
       {approveMsg && (
         <p className={cn("mb-2 text-[11px]", approveMsg.ok ? "text-[#15803d]" : "text-destructive")}>
@@ -311,6 +326,19 @@ export function AlertsPanel({
           onClose={() => setDetail(null)}
         />
       )}
+
+      <ConfirmDialog
+        open={clearOpen}
+        title={t("alerts.clear")}
+        text={t("alerts.clearConfirm")}
+        confirmLabel={t("alerts.clear")}
+        danger
+        onConfirm={() => {
+          setClearOpen(false)
+          onClear?.()
+        }}
+        onCancel={() => setClearOpen(false)}
+      />
     </section>
   )
 }

@@ -350,6 +350,7 @@ func main() {
 		pr.Post("/api/kill", api.KillHandler())
 		pr.Post("/api/suspend", api.SuspendHandler())
 		pr.Post("/api/resume", api.ResumeHandler())
+		pr.Post("/api/alerts/clear", api.ClearAlertsHandler(st))
 		pr.Post("/api/respond/enable", api.RespondEnableHandler(resp))
 		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
 		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))

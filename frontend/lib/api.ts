@@ -347,6 +347,9 @@ export const resetBaseline = (token: string) => postBaseline("/api/baseline/rese
 // Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
 export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
+// clearAlerts, geçmiş anomalileri (alarm + yüksek/kritik event) timeline'dan siler.
+export const clearAlerts = (token: string) => postBaseline("/api/alerts/clear", "{}", token)
+
 // Oto-tepki (auto-suspend) durumu ve aç/kapa.
 export const getRespond = async () =>
   (await get<{ enabled: boolean }>("/api/respond")) ?? { enabled: false }

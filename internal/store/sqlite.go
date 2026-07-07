@@ -179,5 +179,17 @@ func (s *SQLite) Prune(olderThan time.Duration, maxRows int64) error {
 	return nil
 }
 
+// ClearAlerts, anomali paneli neyi gösteriyorsa onu siler: kural/korelasyon
+// alarmları (type=alert) ve yüksek/kritik güvenlik olayları. Bilgi amaçlı
+// telemetri (exec/exit, düşük önem) dokunulmaz. Silinen satır sayısını döndürür.
+func (s *SQLite) ClearAlerts() (int64, error) {
+	res, err := s.db.Exec(
+		"DELETE FROM events WHERE type = 'alert' OR severity IN ('high','critical')")
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Close, veritabanını kapatır.
 func (s *SQLite) Close() error { return s.db.Close() }

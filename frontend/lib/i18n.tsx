@@ -78,6 +78,12 @@ const dict = {
 
   /* --- Anomaliler paneli --- */
   "alerts.title": { tr: "Anomali Tespiti", en: "Anomaly Detection" },
+  "alerts.clear": { tr: "Temizle", en: "Clear" },
+  "alerts.clearTitle": { tr: "Geçmiş anomalileri sil (timeline'dan)", en: "Delete past anomalies (from timeline)" },
+  "alerts.clearConfirm": {
+    tr: "Geçmiş anomaliler (alarm + yüksek/kritik olaylar) timeline'dan kalıcı silinir. Canlı tespit etkilenmez; yeni olaylar yeniden birikir. Devam edilsin mi?",
+    en: "Past anomalies (alerts + high/critical events) will be permanently deleted from the timeline. Live detection is unaffected; new events will accumulate again. Continue?",
+  },
   "alerts.severity": { tr: "Önem", en: "Severity" },
   "alerts.reason": { tr: "Sebep", en: "Reason" },
   "alerts.action": { tr: "Aksiyon", en: "Action" },
