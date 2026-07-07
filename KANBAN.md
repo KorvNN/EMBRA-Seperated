@@ -1,7 +1,7 @@
 # EMBRA — İş Panosu
 
 > Kısa durum panosu. Faz detayları ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-> Son güncelleme: 2026-07-10.
+> Son güncelleme: 2026-07-11.
 
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Karar: 8 günde geniş bir dikey
 > dilim kuruldu (collector matrisi, Sigma motoru, korelasyon, threat-intel +
@@ -32,40 +32,64 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
       (ham soket), Lateral kapsam dışı (tek host) — genişlik+derinlik görünür
 - [x] Regresyon tablosu: teknik → alarm/severity → doğrulayan test → `docs/DETECTIONS.md` (2026-07-10)
 - [x] dnsmon: `dig` zararlı domain → dns_query + IP flag (2026-07-10)
-- [ ] Saldırı simülasyon seti (canlı, tekrarlanabilir betik) — birim testleri var,
-      canlı uçtan-uca senaryo betiği kalan iş
-  - [ ] Sigma: en az 3 bilinen TTP (curl indir-çalıştır, `chmod +x`, `wget|sh`)
+- [~] Saldırı simülasyon seti — `scripts/simulate-detections.sh` güvenli `/tmp`
+      + loopback senaryolarıyla collector→Sigma→SQLite API hattını ve dört kural
+      ID'sini doğrular; komut→Sigma eşleşme regresyonu testli. Çalışan EMBRA
+      olmadığı için ilk canlı koşum/sonuç kaydı bekliyor (2026-07-11)
+  - [x] Sigma senaryoları: curl indir-çalıştır, `chmod +x /tmp`, wget→`/tmp`
+        ve `wget|sh` pipe-to-shell desenleri
 
 ### S2 · FP disiplini
-- [ ] **LOLBin sıralı event zinciri**: yaşam-boyu syscall kümesinden correlate
-      katmanındaki sıralı zincire taşı — "curl → Download and execute" FP'sinin
-      kök çözümü (1. tur yamayı kalıcılaştırır)
-- [ ] Canlı FP taraması: baseline "profil dışı syscall" gürültüsü + normal
-      süreç alarmları; öğrenme eşiği / bilinen-süreç muafiyeti backend ayarı
-      (şimdilik yalnız UI'da gizleme var)
+- [x] **LOLBin sıralı event zinciri**: shipped curl `[connect, execve]`
+      yaşam-boyu kuralı kaldırıldı; `curl/wget connect → aynı parent altında
+      /tmp|/var/tmp|/dev/shm exec` sıra + parent + pencere korelasyonuna taşındı.
+      Normal sibling, farklı parent, loopback ve expiry FP testli (2026-07-11)
+- [x] Baseline backend tuning: `min_deviation_syscalls` eşiği ve
+      `ignore_processes` muafiyeti; yalnız dinamik baseline'ı etkiler, statik/
+      Sigma/korelasyon çalışmaya devam eder. Shipped eşik 2 (2026-07-11)
+- [ ] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
+      alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle
 
 ### S5 · Lokal-ajan zaafını kapatma
 Tespit ≠ önleme; gözlemci + kanıt aynı kutuda = tek nokta.
-- [~] **Opt-in oto-tepki** (yapılıyor): yüksek-güven sinyalinde (correlation
+- [x] **Opt-in oto-tepki**: yüksek-güven sinyalinde (correlation
       zincirleri + `mass_delete`) otomatik `suspend` (SIGSTOP, geri dönülebilir)
       — "izler ve önerir" bozulmadan, kullanıcı açıkça açarsa (`EMBRA_AUTO_SUSPEND`)
-      süreci dondurur, panelde resume/kill sunar. Varsayılan KAPALI.
+      süreci dondurur, panelde resume/kill sunar. Varsayılan KAPALI; API, UI ve
+      pozitif/negatif birim testleri tamamlandı (2026-07-10).
 - [ ] **Bildirim / olay dışa-gönderimi** (park): generic webhook sink
       (`EMBRA_WEBHOOK_URL`), Telegram/ntfy doc örneği. Aynı zamanda çok-host
       konsolu + tamper-resistance temeli.
 
 ### S3 · Test kapsamı (çekirdeğe değen katman)
 Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında risk açısından ters.
-- [ ] `internal/collector/stats.go` — /proc parse + ağaç kurma testleri
-- [ ] `internal/netmon` — connect→event + threat note eşleme testi
-- [ ] `internal/api` — handler testleri (threat lookup, baseline, feed durumu)
-- [ ] `internal/hardening` — paket gözden geçir (SysWard mirası) + test
+- [x] `internal/collector/stats.go` — `/proc/status` parse, bozuk PPID,
+      parent-child ağaç kurma ve canlı `/proc` entegrasyon testleri; %77 kapsam
+      (2026-07-11)
+- [x] `internal/netmon` — connect→event, tekrar sayımı, snapshot izolasyonu,
+      severity + threat note/ATT&CK eşleme ve race testi; %70 kapsam (2026-07-11)
+- [x] `internal/api` — threat lookup/durum, event filtreleri, store hata yolu,
+      alarm temizleme, token middleware, responder ve baseline import/export/
+      enable handler testleri (2026-07-11)
+- [x] `internal/hardening` — SUID/SGID, SSH direktifleri, `ss` port çıktısı,
+      özet ve cache parser testleri; komut/parse ayrımı + race testi; %63 kapsam
+      (2026-07-11). `sshd -T` etkin-config işi Faz 4'te kalır.
 
 ### S4 · Dayanıklılık / kenar durumlar
-- [ ] `internal/threat/feed.go` — 429 backoff + kısmi-hata regresyon testi
-      (canlı USOM senkronu tekrar üretilebilir olsun)
-- [ ] dnsmon sınırları doküman + bozuk paket/kesik yük testi genişlet
-- [ ] store/retention davranışı (7 gün / 500K satır) kenar durum testi
+- [x] `internal/threat/feed.go` — 429 katlanan backoff + retry bütçesi,
+      kısmi sayfa/tur koruması ve cache regresyonları; %84 kapsam (2026-07-11)
+- [x] dnsmon — bozuk/kesik IPv4-DNS, cevapsız sorgu, CNAME, AAAA, dedup expiry,
+      publishersız DB işleme ve feed bağlamını koruma testleri; %68 kapsam
+      (2026-07-11)
+- [x] store/retention — birleşik filtre, since/until, varsayılan limit, yaş/satır
+      budama, kapalı DB ve anomali temizleme sınır testleri; %88 kapsam
+      (2026-07-11)
+- [x] Event bus kayıp görünürlüğü — bloklamayan publish sırasında dolu abone
+      kuyruğunda düşen teslimatlar `/api/health` üzerinden `degraded` durumuyla
+      görünür (2026-07-11)
+- [x] Frontend kalite kapısı — ESLint 9 + Next core-web-vitals/TypeScript config,
+      build sırasında gerçek type-check (`ignoreBuildErrors` kaldırıldı), güvenli
+      PostCSS override; lint/build temiz ve `npm audit` 0 bulgu (2026-07-11)
 
 ---
 
@@ -88,7 +112,8 @@ Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında 
   field-mapping 2000-event replay ile doğrulandı; ParentImage eşlemesi tamam
 - **Anomaliler UI + i18n + Ayarlar** — Sigma+baseline birleşik panel,
   sıralanabilir kolonlar, alarm detay modal'ı, feed duraklat/filtre, TR/EN,
-  Ayarlar (dil/yenileme/önem eşiği); önem eşiği varsayılanı orta+
+  Ayarlar (dil/yenileme/önem eşiği); önem eşiği varsayılanı orta+; geçmiş
+  anomalileri token korumalı olarak temizleme
 - **Davranış profilleri (baseline) yönetimi** — snapshot + onay + disk
   kalıcılığı + dışa/içe aktarma + motor aç/kapat + "Yeniden öğren" (reset);
   token korumalı uçlar; canlı doğrulandı
@@ -96,9 +121,10 @@ Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında 
   sayı `suppressed` alanında; alarmlar bastırılmaz; çift-listeleme düzeltildi
 - **Ağ & Tehdit UI** — süreç bazlı gruplama + ilk/son görülme saati;
   canlı doğrulandı (98/98 bağlantı zaman damgalı)
-- **Korelasyon katmanı** (`internal/correlate`) — 4 zincir: fileless (memfd→exec,
+- **Korelasyon katmanı** (`internal/correlate`) — 6 zincir: fileless (memfd→exec,
   T1620), ters kabuk (T1059.004, "bash → nc → sh"), privesc→shell (T1068),
-  rootkit+iz-temizleme (T1014); her zincir ATT&CK etiketli + pozitif/FP testli;
+  rootkit+iz-temizleme (T1014), credential exfil (T1552), downloader→geçici
+  payload exec (T1105); her zincir ATT&CK etiketli + pozitif/FP testli;
   systemd-executor / `sh -c "exec …"` / sudo-su FP korumaları; 2000-event replay 0 FP
 - **Threat-intel feed** (`internal/threat`) — 7 kaynak, **523K IOC (~66K IP +
   ~457K domain)**: abuse.ch ThreatFox/Feodo, USOM (IP+domain, sayfalı,
@@ -108,9 +134,9 @@ Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında 
 - **DNS görünürlüğü** (`internal/dnsmon`) — AF_PACKET/cBPF ile UDP/53 dinleme,
   domain IOC lokal eşleştirme → `dns_query` event + çözümlenen IP işaretleme;
   canlı doğrulandı (`dig` → event + IP flag)
-- **False positive azaltma (1. tur)** — başlangıç execve indirimi (launch
-  execve yasaklı sayılmaz); panel varsayılan eşiği orta+
-  *(kök fix S2'de: LOLBin sıralı zincir)*
+- **False positive azaltma** — başlangıç execve indirimi (launch execve yasaklı
+  sayılmaz); panel varsayılan eşiği orta+; curl indir-çalıştır yaşam-boyu
+  syscall kümesinden sıralı korelasyona taşındı
 
 ---
 
@@ -126,14 +152,14 @@ Bu maddeler **bilinçli beklemede**. Sağlamlaştırma fazı kapanmadan başlanm
 - **VirusTotal isteğe bağlı zenginleştirme**: analist bir IP'ye tıklayınca
   token korumalı tek sorgu (feed değil; kota 4/dk feed'e uymaz)
 - **Faz 5 — Content updater**: sürümlü içerik deposu, Sigma ruleset offline
-  teslimi, threat-intel snapshot
+  teslimi, mevcut yedi threat-intel kaynağının snapshot'ı; FireHOL/CIDR kapsam dışı
 - **Faz 6 — UI/operasyon**: polling→SSE, korelasyon zinciri görselleştirme,
   merkezi modda çoklu-host
 - **Ertelenmiş collector işleri**: bind/listen (gelen bağlantı, sockaddr parse),
   mprotect(PROT_EXEC)/W^X, binary SHA-256 (hash-intel), LSM hook'ları (BPF_LSM)
 - **UX istekleri**: kernel akışı daha anlaşılır; Wireshark-vari yakalama +
-  import; süreç metadata zenginleştirme (anomali incelemesi için); anomalilere
-  etiket → etiket bazlı sekme/filtre
+  import; süreç metadata zenginleştirme (anomali incelemesi için); gözlem
+  sinyallerine kaynak/teknik bazlı filtre
 - **Kural kapsamı büyütme**: auditd/execve kurallarını a0..aN sentezle eşle
   (~30-40 kural), builtin için syslog collector'ı, kendi Sigma kurallarımız
 - sigma-go'ya geçiş (tam spec: base64/cidr/aggregation gerekirse)

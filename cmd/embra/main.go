@@ -282,7 +282,7 @@ func main() {
 	// penceresi + süreç soyağacıyla. Alarmlar aynı akışa (bus) düşer.
 	cor := correlate.New(0, b.Publish)
 	go cor.Run(b.Subscribe(1024))
-	clog.OK("Correlate", "korelasyon devrede — 5 zincir")
+	clog.OK("Correlate", "korelasyon devrede — 6 zincir")
 
 	// 4.7. Opt-in oto-tepki: yüksek-güven sinyallerde (correlation zincirleri
 	// + mass_delete) süreci SIGSTOP ile dondurur. Responder her zaman kurulur
@@ -291,10 +291,7 @@ func main() {
 	// çalışma anında Ayarlar'dan açılıp kapatılabilir. Öldürme değil dondurma:
 	// yanlış pozitif panelden resume ile geri döndürülebilir.
 	resp := respond.New(func(pid int) error {
-		if err := api.ValidatePID(pid); err != nil {
-			return err
-		}
-		return syscall.Kill(pid, syscall.SIGSTOP)
+		return api.SignalPID(pid, syscall.SIGSTOP)
 	}, b.Publish)
 	resp.SetEnabled(envEnabled("EMBRA_AUTO_SUSPEND"))
 	go resp.Run(b.Subscribe(1024))
@@ -332,6 +329,7 @@ func main() {
 	}))
 
 	// Salt-okunur API rotaları (token gerektirmez)
+	r.Get("/api/health", api.HealthHandler(b))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))

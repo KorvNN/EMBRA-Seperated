@@ -45,6 +45,10 @@ func New(cfg *Config) *Engine {
 	if cfg == nil {
 		cfg = &Config{}
 	}
+	// Eksik/0 değer geriye uyumlu biçimde tek yeni syscall'da alarm verir.
+	if cfg.Learning.MinDeviationSyscalls <= 0 {
+		cfg.Learning.MinDeviationSyscalls = 1
+	}
 	return &Engine{
 		cfg:       cfg,
 		startTime: time.Now(),
@@ -296,6 +300,9 @@ func (e *Engine) candidateIsPoisoned(name string, set map[string]struct{}) bool 
 func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 	var alerts []Alert
 	for _, p := range procs {
+		if e.baselineIgnored(p.Name) {
+			continue
+		}
 		base, ok := e.baseline[p.Name]
 		if !ok {
 			continue // bu process için öğrenilmiş normal profil yok
@@ -309,7 +316,7 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 				dev = append(dev, s)
 			}
 		}
-		if len(dev) == 0 {
+		if len(dev) < e.cfg.Learning.MinDeviationSyscalls {
 			continue
 		}
 		sort.Strings(dev)
@@ -324,6 +331,17 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 		})
 	}
 	return alerts
+}
+
+// baselineIgnored, yalnız dinamik baseline sapma katmanından muaf süreçleri
+// söyler. Statik profil, LOLBin, Sigma ve korelasyon motorları etkilenmez.
+func (e *Engine) baselineIgnored(name string) bool {
+	for _, ignored := range e.cfg.Learning.IgnoreProcesses {
+		if name == ignored {
+			return true
+		}
+	}
+	return false
 }
 
 // syscallUsed, sürecin bir syscall'ı "gerçekten" kullanıp kullanmadığını

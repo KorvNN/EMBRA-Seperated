@@ -1,0 +1,309 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"embra/internal/bus"
+	"embra/internal/event"
+	"embra/internal/respond"
+	"embra/internal/rules"
+	"embra/internal/store"
+	"embra/internal/threat"
+)
+
+type fakeStore struct {
+	events      []event.Event
+	queryErr    error
+	lastFilter  store.Filter
+	clearCount  int64
+	clearErr    error
+	clearCalled bool
+}
+
+func (s *fakeStore) Append(*event.Event) error { return nil }
+
+func (s *fakeStore) Query(f store.Filter) ([]event.Event, error) {
+	s.lastFilter = f
+	return s.events, s.queryErr
+}
+
+func (s *fakeStore) Prune(time.Duration, int64) error { return nil }
+
+func (s *fakeStore) ClearAlerts() (int64, error) {
+	s.clearCalled = true
+	return s.clearCount, s.clearErr
+}
+
+func (s *fakeStore) Close() error { return nil }
+
+func serve(handler http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
+	t.Helper()
+	var got actionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("aksiyon cevabı JSON değil: %v (%q)", err, rec.Body.String())
+	}
+	return got
+}
+
+func TestHealthHandlerReportsBusDrops(t *testing.T) {
+	b := bus.New()
+	rec := serve(HealthHandler(b), http.MethodGet, "/api/health", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok","dropped_deliveries":0}` {
+		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// Buffer 1: ilk teslimat kuyruğa girer, ikincisi bloklamadan düşer.
+	b.Subscribe(1)
+	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
+	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
+	rec = serve(HealthHandler(b), http.MethodGet, "/api/health", "")
+	if strings.TrimSpace(rec.Body.String()) != `{"status":"degraded","dropped_deliveries":1}` {
+		t.Fatalf("drop health cevabına yansımadı: %q", rec.Body.String())
+	}
+}
+
+func TestThreatLookupHandlerRequiresQuery(t *testing.T) {
+	rec := serve(ThreatLookupHandler(threat.New()), http.MethodGet, "/api/threat/lookup", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["status"] != "error" {
+		t.Fatalf("beklenmeyen cevap: %#v", got)
+	}
+}
+
+func TestThreatLookupHandlerIPAndDomain(t *testing.T) {
+	db := threat.New()
+	db.Insert("203.0.113.7", threat.Entry{
+		Status: threat.StatusMalicious,
+		Note:   "test C2",
+		Source: threat.SourceFeed,
+	})
+	db.ReplaceSource("test-feed", map[string]threat.Entry{
+		"evil.example": {Status: threat.StatusSuspicious, Note: "test domain"},
+	})
+
+	tests := []struct {
+		name, query, status, note string
+	}{
+		{"ip", "203.0.113.7", threat.StatusMalicious, "test C2"},
+		{"subdomain", "cdn.evil.example.", threat.StatusSuspicious, "test domain"},
+		{"clean", "198.51.100.9", threat.StatusClean, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serve(ThreatLookupHandler(db), http.MethodGet,
+				"/api/threat/lookup?ip="+tt.query, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			var got struct {
+				Status string `json:"status"`
+				Note   string `json:"note"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tt.status || got.Note != tt.note {
+				t.Fatalf("got status=%q note=%q, want status=%q note=%q",
+					got.Status, got.Note, tt.status, tt.note)
+			}
+		})
+	}
+}
+
+func TestThreatHandlerWithoutUpdater(t *testing.T) {
+	db := threat.New()
+	db.Insert("203.0.113.8", threat.Entry{Status: threat.StatusMalicious, Source: threat.SourceStatic})
+	rec := serve(ThreatHandler(db, nil), http.MethodGet, "/api/threat", "")
+
+	var got struct {
+		Total int  `json:"total"`
+		Feed  *any `json:"feed"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Total != 1 || got.Feed != nil {
+		t.Fatalf("beklenmeyen threat durumu: %+v", got)
+	}
+}
+
+func TestEventsHandlerParsesFilters(t *testing.T) {
+	s := &fakeStore{events: []event.Event{*event.New(event.SourceEmbra, event.TypeAlert)}}
+	target := "/api/events?since=2026-07-10T10:00:00Z&until=2026-07-10T11:00:00Z" +
+		"&pid=42&source=embra&type=alert&severity=high&limit=75"
+	rec := serve(EventsHandler(s), http.MethodGet, target, "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	f := s.lastFilter
+	if f.PID != 42 || f.Source != "embra" || f.Type != "alert" ||
+		f.Severity != "high" || f.Limit != 75 {
+		t.Fatalf("filtreler çözümlenmedi: %+v", f)
+	}
+	if f.Since.IsZero() || f.Until.IsZero() {
+		t.Fatalf("zaman filtreleri çözümlenmedi: %+v", f)
+	}
+}
+
+func TestEventsHandlerStoreError(t *testing.T) {
+	s := &fakeStore{queryErr: errors.New("db kapalı")}
+	rec := serve(EventsHandler(s), http.MethodGet, "/api/events", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+}
+
+func TestClearAlertsHandler(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		s := &fakeStore{clearCount: 12}
+		rec := serve(ClearAlertsHandler(s), http.MethodPost, "/api/alerts/clear", "{}")
+		got := decodeAction(t, rec)
+		if rec.Code != http.StatusOK || !got.Success || !s.clearCalled || got.Action != "clear_alerts" {
+			t.Fatalf("beklenmeyen cevap: status=%d body=%+v called=%v", rec.Code, got, s.clearCalled)
+		}
+	})
+
+	t.Run("store error", func(t *testing.T) {
+		s := &fakeStore{clearErr: errors.New("salt okunur")}
+		rec := serve(ClearAlertsHandler(s), http.MethodPost, "/api/alerts/clear", "{}")
+		got := decodeAction(t, rec)
+		if rec.Code != http.StatusInternalServerError || got.Success {
+			t.Fatalf("beklenmeyen cevap: status=%d body=%+v", rec.Code, got)
+		}
+	})
+}
+
+func TestRequireToken(t *testing.T) {
+	const token = "correct-token"
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h := RequireToken(token)(next)
+
+	t.Run("missing", func(t *testing.T) {
+		called = false
+		rec := serve(h, http.MethodPost, "/api/action", "")
+		if rec.Code != http.StatusUnauthorized || called {
+			t.Fatalf("yetkisiz istek geçti: status=%d called=%v", rec.Code, called)
+		}
+	})
+
+	t.Run("bearer", func(t *testing.T) {
+		called = false
+		req := httptest.NewRequest(http.MethodPost, "/api/action", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || !called {
+			t.Fatalf("bearer token reddedildi: status=%d called=%v", rec.Code, called)
+		}
+	})
+
+	t.Run("custom header", func(t *testing.T) {
+		called = false
+		req := httptest.NewRequest(http.MethodPost, "/api/action", nil)
+		req.Header.Set("X-EMBRA-Token", token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || !called {
+			t.Fatalf("özel token başlığı reddedildi: status=%d called=%v", rec.Code, called)
+		}
+	})
+}
+
+func TestSignalPIDRejectsProtectedAndMissingTargets(t *testing.T) {
+	if err := SignalPID(1, syscall.SIGCONT); err == nil {
+		t.Fatal("PID 1 sinyal hedefi olamamalı")
+	}
+	if err := SignalPID(os.Getpid(), syscall.SIGCONT); err == nil {
+		t.Fatal("EMBRA kendi PID'sini hedef alamamalı")
+	}
+	if err := SignalPID(1<<30, syscall.SIGCONT); err == nil {
+		t.Fatal("olmayan PID hata döndürmeli")
+	}
+}
+
+func TestRespondHandlers(t *testing.T) {
+	rsp := respond.New(func(int) error { return nil }, func(*event.Event) {})
+
+	rec := serve(RespondStatusHandler(rsp), http.MethodGet, "/api/respond", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false}` {
+		t.Fatalf("başlangıç durumu hatalı: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(RespondEnableHandler(rsp), http.MethodPost, "/api/respond/enable", `{"enabled":true}`)
+	got := decodeAction(t, rec)
+	if rec.Code != http.StatusOK || !got.Success || !rsp.Enabled() {
+		t.Fatalf("responder açılamadı: status=%d body=%+v enabled=%v", rec.Code, got, rsp.Enabled())
+	}
+
+	rec = serve(RespondEnableHandler(rsp), http.MethodPost, "/api/respond/enable", `{`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bozuk JSON status = %d", rec.Code)
+	}
+}
+
+func TestBaselineImportExportAndEnable(t *testing.T) {
+	eng := rules.New(nil)
+	data := `{"ready":true,"baseline":{"curl":["connect","execve"]},"approved":{}}`
+	rec := serve(BaselineImportHandler(eng), http.MethodPost, "/api/baseline/import?mode=replace", data)
+	got := decodeAction(t, rec)
+	if rec.Code != http.StatusOK || !got.Success {
+		t.Fatalf("baseline import başarısız: status=%d body=%+v", rec.Code, got)
+	}
+
+	rec = serve(BaselineHandler(eng), http.MethodGet, "/api/baseline", "")
+	var status rules.BaselineStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.Ready || len(status.Processes) != 1 || status.Processes[0].Name != "curl" {
+		t.Fatalf("import snapshot'a yansımadı: %+v", status)
+	}
+
+	rec = serve(BaselineExportHandler(eng), http.MethodGet, "/api/baseline/export", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), "baseline.json") ||
+		!strings.Contains(rec.Body.String(), `"curl"`) {
+		t.Fatalf("export hatalı: status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
+	}
+
+	rec = serve(BaselineEnableHandler(eng), http.MethodPost, "/api/baseline/enable", `{"enabled":false}`)
+	got = decodeAction(t, rec)
+	if rec.Code != http.StatusOK || !got.Success || eng.BaselineSnapshot().Enabled {
+		t.Fatalf("baseline kapatılamadı: status=%d body=%+v", rec.Code, got)
+	}
+}
+
+func TestBaselineImportRejectsInvalidMode(t *testing.T) {
+	eng := rules.New(nil)
+	data := `{"ready":true,"baseline":{"curl":["connect"]},"approved":{}}`
+	rec := serve(BaselineImportHandler(eng), http.MethodPost, "/api/baseline/import?mode=merge", data)
+	got := decodeAction(t, rec)
+	if rec.Code != http.StatusBadRequest || got.Success {
+		t.Fatalf("geçersiz mod kabul edildi: status=%d body=%+v", rec.Code, got)
+	}
+}

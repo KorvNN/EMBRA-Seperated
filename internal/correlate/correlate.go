@@ -16,6 +16,8 @@
 //     soket) ardından log yolunda silme — rootkit + iz temizleme → critical [T1014]
 //   - cred_exfil: kimlik-bilgisi dosyası okuma (shadow / ssh özel anahtar)
 //     ardından dış bağlantı — kimlik bilgisi sızdırma → high [T1552]
+//   - download_exec: curl/wget dış bağlantısından sonra aynı shell altında
+//     /tmp, /var/tmp veya /dev/shm payload yürütme → high [T1105]
 //
 // Soyağacı: her exec kaydedilir; alarm mesajına "bash → nc → sh" zinciri
 // eklenir ki analist tek bakışta bağlamı görsün.
@@ -53,6 +55,12 @@ var netTools = map[string]struct{}{
 	"lua": {}, "openssl": {}, "telnet": {},
 	// Tek-satır ters kabuk için kötüye kullanılan yorumlayıcılar.
 	"awk": {}, "gawk": {}, "mawk": {}, "tclsh": {}, "expect": {}, "rlwrap": {},
+}
+
+// Downloader'lar: dış bağlantıdan sonra aynı shell'in geçici dizinden bir
+// payload yürütmesi sıralı download→execute zinciridir.
+var downloaders = map[string]struct{}{
+	"curl": {}, "wget": {},
 }
 
 // Meşru yetki-yükseltme yardımcıları: root'a geçip iş yapmaları normaldir,
@@ -94,23 +102,31 @@ type credRec struct {
 	t    time.Time
 }
 
+type downloadRec struct {
+	pid  uint32
+	tool string
+	dst  string
+	t    time.Time
+}
+
 // Correlator, bus'tan gelen event'leri izleyip zincir alarmları yayınlar.
 type Correlator struct {
 	publish func(*event.Event)
 	window  time.Duration
 	now     func() time.Time // testlerde sahte saat
 
-	mu        sync.Mutex
-	memfd     map[uint32]memfdRec  // pid → son memfd_create (adıyla)
-	shellExec map[uint32]time.Time // pid → kabuk exec zamanı
-	conn      map[uint32]connRec   // pid → son dış (loopback olmayan) bağlantı
-	lineage   map[uint32]procRec   // pid → exec kimliği (soyağacı)
-	escalated map[uint32]time.Time // pid → root'a yetki yükseltme anı (privesc zinciri)
-	credRead  map[uint32]credRec   // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
-	stealthAt time.Time            // son gizli-yetenek yüklemesi anı (rootkit zinciri)
-	stealthWhat string             // ne yüklendiği (alarm mesajı için)
-	emitted   map[string]time.Time // alarm tekilleştirme
-	lastPrune time.Time
+	mu          sync.Mutex
+	memfd       map[uint32]memfdRec    // pid → son memfd_create (adıyla)
+	shellExec   map[uint32]time.Time   // pid → kabuk exec zamanı
+	conn        map[uint32]connRec     // pid → son dış (loopback olmayan) bağlantı
+	lineage     map[uint32]procRec     // pid → exec kimliği (soyağacı)
+	escalated   map[uint32]time.Time   // pid → root'a yetki yükseltme anı (privesc zinciri)
+	credRead    map[uint32]credRec     // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
+	download    map[uint32]downloadRec // shell/tool PID → son downloader bağlantısı
+	stealthAt   time.Time              // son gizli-yetenek yüklemesi anı (rootkit zinciri)
+	stealthWhat string                 // ne yüklendiği (alarm mesajı için)
+	emitted     map[string]time.Time   // alarm tekilleştirme
+	lastPrune   time.Time
 }
 
 // New, verilen pencereyle bir Correlator döndürür. window <= 0 ise
@@ -129,6 +145,7 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		lineage:   map[uint32]procRec{},
 		escalated: map[uint32]time.Time{},
 		credRead:  map[uint32]credRec{},
+		download:  map[uint32]downloadRec{},
 		emitted:   map[string]time.Time{},
 	}
 }
@@ -176,6 +193,20 @@ func (c *Correlator) Handle(ev *event.Event) {
 			return
 		}
 
+		// Downloader bağlantısından sonra aynı shell altında geçici dizinden
+		// payload yürütme. Yaşam-boyu syscall kümesinin aksine sıra, parent
+		// ilişkisi, zaman penceresi ve şüpheli hedef yol birlikte aranır.
+		if dr, ok := c.recentDownloadLocked(ev, now); ok && isSuspiciousExec(ev) {
+			key := fmt.Sprintf("downloadexec|%d", ev.PPID)
+			if c.shouldEmitLocked(key, now) {
+				c.alertLocked(ev, "download_exec", "high", "T1105", fmt.Sprintf(
+					"İndir-çalıştır zinciri: %s → %s bağlantısından sonra geçici dizinden yürütme — %s (%s)",
+					dr.tool, dr.dst, execTarget(ev), c.chainLocked(ev.PID)))
+			}
+			delete(c.download, dr.pid)
+			delete(c.download, ev.PPID)
+		}
+
 		if _, isShell := shells[base]; !isShell {
 			// Kabuk başka görüntüye exec oldu (sh -c "exec node ..." aynı
 			// PID'de kalır) — artık kabuk değil, kaydı düşür ki sonraki
@@ -215,6 +246,17 @@ func (c *Correlator) Handle(ev *event.Event) {
 			return
 		}
 		c.conn[ev.PID] = connRec{dst: dst, t: now}
+		// curl/wget dış bağlantısı: aynı sürecin doğrudan exec'i veya aynı
+		// shell'in sonraki çocuğu için download→execute başlangıcı.
+		if rec, ok := c.lineage[ev.PID]; ok {
+			if _, downloader := downloaders[path.Base(rec.binary)]; downloader {
+				dr := downloadRec{pid: ev.PID, tool: path.Base(rec.binary), dst: dst, t: now}
+				c.download[ev.PID] = dr
+				if rec.ppid != 0 {
+					c.download[rec.ppid] = dr
+				}
+			}
+		}
 		// Kimlik bilgisi sızdırma: az önce shadow/ssh-key okuyan süreç
 		// dışarı bağlanıyor. Bağlantının hedefi dış servise gönderilmez;
 		// yalnız yerel korelasyon.
@@ -280,6 +322,7 @@ func (c *Correlator) Handle(ev *event.Event) {
 		delete(c.conn, ev.PID)
 		delete(c.escalated, ev.PID)
 		delete(c.credRead, ev.PID)
+		delete(c.download, ev.PID)
 	}
 }
 
@@ -409,6 +452,11 @@ func (c *Correlator) pruneLocked(now time.Time) {
 			delete(c.credRead, pid)
 		}
 	}
+	for pid, r := range c.download {
+		if now.Sub(r.t) > c.window {
+			delete(c.download, pid)
+		}
+	}
 	// Soyağacı zincir metni için biraz daha uzun yaşar.
 	for pid, r := range c.lineage {
 		if now.Sub(r.t) > 10*c.window {
@@ -442,6 +490,37 @@ func (c *Correlator) recentMemfdLocked(ev *event.Event, now time.Time) bool {
 	}
 	if r, ok := c.memfd[ev.PPID]; ok && now.Sub(r.t) <= c.window && r.name != systemdExecutorMemfd {
 		return true
+	}
+	return false
+}
+
+// recentDownloadLocked, exec'in kendisi veya parent shell'i için yakın bir
+// downloader bağlantısı döndürür.
+func (c *Correlator) recentDownloadLocked(ev *event.Event, now time.Time) (downloadRec, bool) {
+	if r, ok := c.download[ev.PID]; ok && now.Sub(r.t) <= c.window {
+		return r, true
+	}
+	if r, ok := c.download[ev.PPID]; ok && now.Sub(r.t) <= c.window {
+		return r, true
+	}
+	return downloadRec{}, false
+}
+
+func execTarget(ev *event.Event) string {
+	if ev.Binary != "" {
+		return ev.Binary
+	}
+	return ev.Message
+}
+
+// isSuspiciousExec, geçici/yazılabilir dizinden yürütme kanıtını binary yolu
+// veya yakalanan komut satırında arar.
+func isSuspiciousExec(ev *event.Event) bool {
+	target := ev.Binary + " " + ev.Message
+	for _, prefix := range []string{"/tmp/", "/var/tmp/", "/dev/shm/"} {
+		if strings.Contains(target, prefix) {
+			return true
+		}
 	}
 	return false
 }

@@ -137,3 +137,132 @@ func TestQueryLimitClamp(t *testing.T) {
 		t.Fatalf("limit=4 için 4 kayıt bekleniyordu, %d geldi", len(got))
 	}
 }
+
+func TestQueryCombinedFiltersAndUntil(t *testing.T) {
+	s := openTemp(t)
+	base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	events := []*event.Event{
+		{Time: base, Source: event.SourceEmbra, Type: event.TypeAlert, PID: 10, Severity: "high"},
+		{Time: base.Add(time.Minute), Source: event.SourceTetragon, Type: event.TypeAlert, PID: 10, Severity: "high"},
+		{Time: base.Add(2 * time.Minute), Source: event.SourceEmbra, Type: event.TypeNetConnect, PID: 10, Severity: "high"},
+		{Time: base.Add(3 * time.Minute), Source: event.SourceEmbra, Type: event.TypeAlert, PID: 11, Severity: "high"},
+	}
+	for _, ev := range events {
+		if err := s.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := s.Query(Filter{
+		Until: base.Add(30 * time.Second), PID: 10,
+		Source: event.SourceEmbra, Type: event.TypeAlert, Severity: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Time.UnixMilli() != base.UnixMilli() {
+		t.Fatalf("birleşik filtre yanlış kayıt döndürdü: %+v", got)
+	}
+}
+
+func TestQueryDefaultLimit(t *testing.T) {
+	s := openTemp(t)
+	for i := 0; i < defaultLimit+5; i++ {
+		if err := s.Append(event.New(event.SourceEmbra, event.TypeNetConnect)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Query(Filter{Limit: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != defaultLimit {
+		t.Fatalf("negatif limit varsayılan %d olmalıydı: %d", defaultLimit, len(got))
+	}
+}
+
+func TestPruneAgeOnlyWhenRowLimitDisabled(t *testing.T) {
+	s := openTemp(t)
+	old := event.New(event.SourceEmbra, event.TypeNetConnect)
+	old.Time = time.Now().Add(-72 * time.Hour)
+	if err := s.Append(old); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		if err := s.Append(event.New(event.SourceEmbra, event.TypeNetConnect)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Prune(24*time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Query(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("yalnız eski kayıt silinmeliydi: %d", len(got))
+	}
+}
+
+func TestClearAlertsMatchesAnomalyPanel(t *testing.T) {
+	s := openTemp(t)
+	tests := []struct {
+		typ, severity string
+		deleted       bool
+	}{
+		{event.TypeAlert, "medium", true},
+		{event.TypeNetConnect, "high", true},
+		{event.TypeFileOpen, "critical", true},
+		{event.TypeNetConnect, "medium", false},
+		{event.TypeProcessExec, "info", false},
+		{event.TypeProcessExit, "low", false},
+	}
+	for i, tt := range tests {
+		ev := event.New(event.SourceEmbra, tt.typ)
+		ev.PID = uint32(i + 1)
+		ev.Severity = tt.severity
+		if err := s.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := s.ClearAlerts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("3 anomali silinmeliydi: %d", n)
+	}
+	left, err := s.Query(Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 3 {
+		t.Fatalf("3 telemetri kaydı kalmalıydı: %+v", left)
+	}
+	for _, ev := range left {
+		if ev.Type == event.TypeAlert || ev.Severity == "high" || ev.Severity == "critical" {
+			t.Fatalf("anomali kaydı silinmeden kaldı: %+v", ev)
+		}
+	}
+}
+
+func TestClosedStoreReturnsErrors(t *testing.T) {
+	s := openTemp(t)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(event.New(event.SourceEmbra, event.TypeNetConnect)); err == nil {
+		t.Error("kapalı store Append hatası döndürmeli")
+	}
+	if _, err := s.Query(Filter{}); err == nil {
+		t.Error("kapalı store Query hatası döndürmeli")
+	}
+	if err := s.Prune(time.Hour, 10); err == nil {
+		t.Error("kapalı store Prune hatası döndürmeli")
+	}
+	if _, err := s.ClearAlerts(); err == nil {
+		t.Error("kapalı store ClearAlerts hatası döndürmeli")
+	}
+}

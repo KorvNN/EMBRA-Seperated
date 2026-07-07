@@ -5,6 +5,12 @@
 learning:
   min_uptime_minutes: 30
   reject_if_lolbin_active: true
+  # Tek yeni syscall kısa ömürlü normal varyasyonlarda gürültü olabilir.
+  # 1 = eski/hassas davranış; 2 = shipped dengeli varsayılan.
+  min_deviation_syscalls: 2
+  # Yalnız dinamik baseline sapmasından muaf süreç adları. Sigma, statik
+  # profil ve korelasyon tespitleri çalışmaya devam eder.
+  ignore_processes: []
 
 # Tekrarlayan telemetri bastırıcısı: pencere içinde aynı olayın (aynı
 # ebeveynin aynı binary'yi spawn etmesi, aynı hedefe tekrar connect…)
@@ -52,11 +58,6 @@ lolbins:
       - syscalls: [socket, connect, execve]
         description: "Python ağ sonrası process spawn"
         severity: high
-  - name: curl
-    combinations:
-      - syscalls: [connect, execve]
-        description: "Download and execute"
-        severity: critical
   - name: nc
     combinations:
       - syscalls: [socket, execve]

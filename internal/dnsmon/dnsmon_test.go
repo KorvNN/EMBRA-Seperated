@@ -2,6 +2,7 @@ package dnsmon
 
 import (
 	"testing"
+	"time"
 
 	"embra/internal/event"
 	"embra/internal/threat"
@@ -105,8 +106,123 @@ func TestGarbagePacketIgnored(t *testing.T) {
 	db := threat.New()
 	m, got := newTestMonitor(db)
 	m.handlePacket([]byte{0x45, 1, 2})
+	m.handlePacket(make([]byte, 28)) // IPv4 değil
+	badIHL := make([]byte, 28)
+	badIHL[0] = 0x44 // IHL 16 byte: geçersiz
+	m.handlePacket(badIHL)
+	truncatedIHL := make([]byte, 28)
+	truncatedIHL[0] = 0x46 // IHL 24 + UDP 8 gerekir, paket kısa
+	m.handlePacket(truncatedIHL)
 	m.handlePacket(ipv4Packet([]byte("dns degil")))
 	if len(*got) != 0 {
 		t.Fatalf("bozuk paket event üretmemeliydi: %d", len(*got))
+	}
+}
+
+func TestMaliciousQueryWithoutAnswerStillAlerts(t *testing.T) {
+	db := threat.New()
+	db.ReplaceSource(threat.SourceFeed, map[string]threat.Entry{
+		"evil.example.com": {Status: threat.StatusMalicious},
+	})
+	m, got := newTestMonitor(db)
+	m.handlePacket(ipv4Packet(buildResponse(t, "evil.example.com.")))
+
+	if len(*got) != 1 {
+		t.Fatalf("cevapsız zararlı sorgu görünür olmalı: %d", len(*got))
+	}
+	if _, ok := (*got)[0].Fields["resolved_ips"]; ok {
+		t.Fatalf("adres cevabı yokken resolved_ips olmamalı: %+v", (*got)[0].Fields)
+	}
+}
+
+func TestCNAMEAndAAAAResponse(t *testing.T) {
+	db := threat.New()
+	db.ReplaceSource(threat.SourceFeed, map[string]threat.Entry{
+		"evil.example.com": {Status: threat.StatusMalicious, Note: "CNAME IOC"},
+	})
+	m, got := newTestMonitor(db)
+
+	query := dnsmessage.MustNewName("clean.example.org.")
+	bad := dnsmessage.MustNewName("evil.example.com.")
+	msg := dnsmessage.Message{
+		Header:    dnsmessage.Header{Response: true},
+		Questions: []dnsmessage.Question{{Name: query, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET}},
+		Answers: []dnsmessage.Resource{
+			{
+				Header: dnsmessage.ResourceHeader{Name: query, Type: dnsmessage.TypeCNAME, Class: dnsmessage.ClassINET},
+				Body:   &dnsmessage.CNAMEResource{CNAME: bad},
+			},
+			{
+				Header: dnsmessage.ResourceHeader{Name: bad, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET},
+				Body: &dnsmessage.AAAAResource{AAAA: [16]byte{
+					0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7,
+				}},
+			},
+		},
+	}
+	payload, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.handlePacket(ipv4Packet(payload))
+
+	if len(*got) != 1 || (*got)[0].Fields["domain"] != "evil.example.com" ||
+		(*got)[0].Fields["resolved_ips"] != "2001:db8::7" {
+		t.Fatalf("CNAME/AAAA zinciri yakalanmadı: %+v", *got)
+	}
+	if db.Lookup("2001:db8::7") != threat.StatusMalicious {
+		t.Fatal("AAAA adresi threat DB'ye eklenmeliydi")
+	}
+}
+
+func TestInspectWithoutPublisherStillMarksResolvedIP(t *testing.T) {
+	db := threat.New()
+	db.ReplaceSource(threat.SourceFeed, map[string]threat.Entry{
+		"evil.example.com": {Status: threat.StatusSuspicious},
+	})
+	m := New(db, nil)
+	m.inspect(buildResponse(t, "evil.example.com.", [4]byte{192, 0, 2, 55}))
+	if db.Lookup("192.0.2.55") != threat.StatusSuspicious {
+		t.Fatal("publisher olmadan da DNS çözümü DB'ye işlenmeli")
+	}
+}
+
+func TestDNSResolutionDoesNotOverwriteFeedContext(t *testing.T) {
+	db := threat.New()
+	db.ReplaceSource(threat.SourceFeed, map[string]threat.Entry{
+		"evil.example.com": {Status: threat.StatusMalicious},
+		"198.51.100.44":    {Status: threat.StatusMalicious, Note: "Feodo: özgün aile"},
+	})
+	m, _ := newTestMonitor(db)
+	m.inspect(buildResponse(t, "evil.example.com.", [4]byte{198, 51, 100, 44}))
+	if note := db.Note("198.51.100.44"); note != "Feodo: özgün aile" {
+		t.Fatalf("DNS notu feed bağlamının üstüne yazdı: %q", note)
+	}
+}
+
+func TestMarkSeenExpiresAndPrunesOldDomains(t *testing.T) {
+	m := New(threat.New(), nil)
+	m.seen["old.example"] = time.Now().Add(-dedupWindow - time.Second)
+	if !m.markSeen("old.example") {
+		t.Fatal("süresi dolan domain yeniden yayınlanabilmeli")
+	}
+	if m.markSeen("old.example") {
+		t.Fatal("pencere içindeki tekrar bastırılmalı")
+	}
+	m.seen["stale.example"] = time.Now().Add(-dedupWindow - time.Second)
+	if !m.markSeen("fresh.example") {
+		t.Fatal("yeni domain yayınlanabilmeli")
+	}
+	if _, ok := m.seen["stale.example"]; ok {
+		t.Fatal("süresi dolmuş dedup kaydı budanmalı")
+	}
+}
+
+func TestDNSHelpers(t *testing.T) {
+	if severity(threat.StatusMalicious) != "critical" || severity(threat.StatusSuspicious) != "medium" {
+		t.Fatal("DNS severity eşlemesi hatalı")
+	}
+	if htons(0x1234) != 0x3412 {
+		t.Fatalf("htons byte sırası hatalı: %#x", htons(0x1234))
 	}
 }

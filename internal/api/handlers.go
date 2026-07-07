@@ -4,6 +4,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"embra/internal/bus"
 	"embra/internal/collector"
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
@@ -23,7 +25,27 @@ import (
 	"embra/internal/store"
 	"embra/internal/sysinfo"
 	"embra/internal/threat"
+
+	"golang.org/x/sys/unix"
 )
+
+// HealthHandler, event bus teslimat kayıplarını görünür kılar. Bus publish'i
+// bloklamaz; dolu abone kuyruğunda teslimat düşerse status degraded olur.
+func HealthHandler(b *bus.Bus) http.HandlerFunc {
+	type response struct {
+		Status            string `json:"status"`
+		DroppedDeliveries uint64 `json:"dropped_deliveries"`
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		dropped := b.Dropped()
+		status := "ok"
+		if dropped > 0 {
+			status = "degraded"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response{Status: status, DroppedDeliveries: dropped})
+	}
+}
 
 func TreeHandler(objs *ebpf.SyscallCounterObjects) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -449,7 +471,7 @@ func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 			})
 			return
 		}
-		if err := syscall.Kill(req.PID, sig); err != nil {
+		if err := SignalPID(req.PID, sig); err != nil {
 			writeAction(w, http.StatusInternalServerError, actionResponse{
 				PID: req.PID, Action: action, Message: "sinyal gönderilemedi: " + err.Error(),
 			})
@@ -460,6 +482,37 @@ func processAction(action string, sig syscall.Signal) http.HandlerFunc {
 			Message: fmt.Sprintf("PID %d için '%s' uygulandı", req.PID, action),
 		})
 	}
+}
+
+// SignalPID, hedef süreci pidfd ile sabitleyip yeniden doğruladıktan sonra
+// sinyal yollar. Böylece ValidatePID ile kill arasındaki PID yeniden-kullanım
+// penceresi kapanır. pidfd desteklemeyen eski kernel'de mevcut doğrula+kill
+// davranışına kontrollü olarak geri düşer.
+func SignalPID(pid int, sig syscall.Signal) error {
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOSYS) {
+			if err := ValidatePID(pid); err != nil {
+				return err
+			}
+			return syscall.Kill(pid, sig)
+		}
+		return fmt.Errorf("pidfd açılamadı: %w", err)
+	}
+	defer unix.Close(fd)
+
+	// pidfd süreci sabitledikten sonra koruma politikasını aynı hedef üzerinde
+	// yeniden uygula; aradaki exit/reuse artık başka sürece sinyal gönderemez.
+	if err := ValidatePID(pid); err != nil {
+		return err
+	}
+	if err := unix.PidfdSendSignal(fd, unix.Signal(sig), nil, 0); err != nil {
+		if errors.Is(err, unix.ENOSYS) {
+			return syscall.Kill(pid, sig)
+		}
+		return err
+	}
+	return nil
 }
 
 // ValidatePID, bir aksiyonun güvenli olup olmadığını denetler. Korunanlar:

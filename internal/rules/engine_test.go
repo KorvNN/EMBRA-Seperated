@@ -131,6 +131,48 @@ func TestBaselineDeviation(t *testing.T) {
 	}
 }
 
+func TestBaselineMinimumDeviationThreshold(t *testing.T) {
+	cfg := testConfig()
+	cfg.Learning.MinDeviationSyscalls = 2
+	e := New(cfg)
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+
+	// Tek yeni syscall eşik altında: gürültü olarak bastırılır.
+	if a := findAlert(e.Evaluate([]ProcessProfile{{
+		PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write"),
+	}}), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("tek sapma eşik=2 iken alarm üretmemeliydi: %+v", a)
+	}
+
+	// İki yeni syscall birlikte anlamlı sapmadır.
+	a := findAlert(e.Evaluate([]ProcessProfile{{
+		PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "connect"),
+	}}), SourceBaseline, "myapp")
+	if a == nil || len(a.Syscalls) != 2 {
+		t.Fatalf("iki sapma alarm üretmeliydi: %+v", a)
+	}
+}
+
+func TestBaselineIgnoredProcess(t *testing.T) {
+	cfg := testConfig()
+	cfg.Learning.IgnoreProcesses = []string{"noisy-agent"}
+	e := New(cfg)
+	e.Evaluate([]ProcessProfile{{PID: 200, Name: "noisy-agent", Syscalls: syscallSet("read")}})
+	alerts := e.Evaluate([]ProcessProfile{{
+		PID: 200, Name: "noisy-agent", Syscalls: syscallSetExec("read", "connect", "execve"),
+	}})
+	if a := findAlert(alerts, SourceBaseline, "noisy-agent"); a != nil {
+		t.Fatalf("muaf süreç baseline sapması üretmemeliydi: %+v", a)
+	}
+}
+
+func TestBaselineDeviationDefaultThresholdIsOne(t *testing.T) {
+	e := New(&Config{})
+	if e.cfg.Learning.MinDeviationSyscalls != 1 {
+		t.Fatalf("eksik eşik geriye uyumlu olarak 1 olmalı: %d", e.cfg.Learning.MinDeviationSyscalls)
+	}
+}
+
 func TestPoisonedBaselineRejected(t *testing.T) {
 	e := New(testConfig())
 	// Öğrenme anında nginx zaten yasaklı execve kullanıyor → baseline'a alınmamalı.

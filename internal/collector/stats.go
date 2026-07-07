@@ -28,12 +28,22 @@ type ProcessNode struct {
 // GetTree, eBPF map'i ve /proc'u birleştirip process tree'nin kök
 // düğümlerini döndürür.
 func GetTree(objs *ebpf.SyscallCounterObjects) []*ProcessNode {
-	nodeMap := buildNodes(objs)
+	return linkTree(buildNodes(objs))
+}
 
+// linkTree, düz PID tablosunu PPID ilişkileriyle ağaca bağlar. /proc veya
+// eBPF erişimi yapmadığı için ağaç mantığı ayrı olarak test edilebilir.
+func linkTree(nodeMap map[uint32]*ProcessNode) []*ProcessNode {
 	// PPID ilişkilerine göre ağacı kur; ebeveyni olmayanlar köktür.
 	var roots []*ProcessNode
 	for pid, node := range nodeMap {
+		if node.Children == nil {
+			node.Children = make(map[uint32]*ProcessNode)
+		}
 		if parent, ok := nodeMap[node.PPID]; ok && node.PPID != pid {
+			if parent.Children == nil {
+				parent.Children = make(map[uint32]*ProcessNode)
+			}
 			parent.Children[pid] = node
 		} else {
 			roots = append(roots, node)
@@ -118,15 +128,26 @@ func getProcessInfo(pid uint32) (name string, ppid uint32, username string, stat
 	if err != nil {
 		return "bilinmiyor", 0, "bilinmiyor", "bilinmiyor"
 	}
+	name, ppid, uid, state := parseProcessStatus(data)
 
-	var uid string
+	username = uid
+	if u, err := user.LookupId(uid); err == nil {
+		username = u.Username
+	}
+	return name, ppid, username, state
+}
+
+// parseProcessStatus, /proc/<pid>/status içeriğinden EMBRA'nın kullandığı
+// alanları ayrıştırır. Bilinmeyen veya bozuk alanlar sıfır değerinde kalır.
+func parseProcessStatus(data []byte) (name string, ppid uint32, uid string, state string) {
 	for _, line := range strings.Split(string(data), "\n") {
 		switch {
 		case strings.HasPrefix(line, "Name:\t"):
 			name = strings.TrimSpace(strings.TrimPrefix(line, "Name:\t"))
 		case strings.HasPrefix(line, "PPid:\t"):
-			p, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "PPid:\t")))
-			ppid = uint32(p)
+			if p, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "PPid:\t")), 10, 32); err == nil {
+				ppid = uint32(p)
+			}
 		case strings.HasPrefix(line, "State:\t"):
 			state = strings.TrimSpace(strings.TrimPrefix(line, "State:\t"))
 		case strings.HasPrefix(line, "Uid:\t"):
@@ -135,10 +156,5 @@ func getProcessInfo(pid uint32) (name string, ppid uint32, username string, stat
 			}
 		}
 	}
-
-	username = uid
-	if u, err := user.LookupId(uid); err == nil {
-		username = u.Username
-	}
-	return name, ppid, username, state
+	return name, ppid, uid, state
 }

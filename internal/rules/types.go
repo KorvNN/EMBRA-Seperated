@@ -30,8 +30,10 @@ type Noise struct {
 
 // Learning, dinamik baseline öğrenme parametreleri.
 type Learning struct {
-	MinUptimeMinutes     int  `yaml:"min_uptime_minutes"`
-	RejectIfLolbinActive bool `yaml:"reject_if_lolbin_active"`
+	MinUptimeMinutes     int      `yaml:"min_uptime_minutes"`
+	RejectIfLolbinActive bool     `yaml:"reject_if_lolbin_active"`
+	MinDeviationSyscalls int      `yaml:"min_deviation_syscalls"`
+	IgnoreProcesses      []string `yaml:"ignore_processes"`
 }
 
 // Profile, bilinen bir process için beklenen/yasak syscall kümeleri.

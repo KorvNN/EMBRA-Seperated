@@ -1,6 +1,6 @@
 # EMBRA Yol Haritası
 
-> Son güncelleme: 2026-07-10
+> Son güncelleme: 2026-07-11
 >
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Faz 0–3 + korelasyon + threat-intel
 > (domain IOC dahil) + DNS görünürlüğü kuruldu. Bundan sonra yeni faz **açılmadan**
@@ -18,19 +18,20 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 
 1. **Kendi hafif collector'ımız birincil; harici ajanlar opsiyonel.**
    *(Pivot — 2026-07: başta "kendi collector yazma, Tetragon/Falco ingest et" planlanmıştı;
-   standalone modda tek binary + sıfır bağımlılık hedefi ağır bastığı için kendi eBPF
+   standalone modda tek binary + harici ajan gerektirmeme hedefi ağır bastığı için kendi eBPF
    collector'ımızı birincil yaptık.)* CO-RE tabanlı kendi eBPF collector'ımız
    (`internal/collector/execmon` + `bpf/`) exec/exit soyağacını ve güvenlik açısından
    kritik syscall metadata'sını (openat, ptrace, setuid ailesi, kmod, memfd) doğrudan
-   toplar; hiçbir harici ajan **gerekmez**. Tetragon/Falco/Kunai **opsiyonel
-   zenginleştirmedir**: kuruluysa ince adapter'lar (`internal/collector/*`) event'lerini
-   bizim modelimize çevirir (container kimliği, daha geniş kural seti). Kaynak kodları
-   repoya kopyalanmaz, binary gömülmez; yalnız arayüz sınırından (JSON/gRPC) konuşulur.
+   toplar; hiçbir harici ajan **gerekmez**. Tetragon **opsiyonel
+   zenginleştirmedir**: kuruluysa `internal/collector/tetragon` JSON export
+   event'lerini bizim modelimize çevirir. Falco/Tracee/Kunai yalnız tespit fikri
+   kaynağıdır; kodları repoya kopyalanmaz ve binary'leri gömülmez.
    Yüksek-frekanslı syscall sayacı bilinçli olarak yalnız sayar; metadata yalnız
    düşük-frekanslı, güvenlik-ilgili syscall'lar için özel tracepoint'lerle yakalanır
    (Tetragon'un jenerik sayaç yerine kprobe kullanması gibi).
 2. **Tek kural formatı: Sigma (satıcı-bağımsız açık standart).** Motor YALNIZ
-   Sigma parse eder (Go için Sigmalite/sigma-go). Sebep — bağımlılık tek tip
+   Sigma parse eder; bugün `internal/detect` içindeki testli alt-küme değerlendirici
+   kullanılır, ihtiyaç oluşursa aynı arayüz arkasında sigma-go'ya geçilir. Sebep — bağımlılık tek tip
    değildir: Sigma çok-satıcılı topluluk standardıdır (kendimiz de kural
    yazarız), Falco'nun koşul dili ise tek projenin iç DSL'idir. Falco DSL'ine
    parser yazmak, kaçtığımız satıcı bağımlılığını runtime'dan parse-time'a taşır
@@ -43,13 +44,16 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 3. **Motor ≠ İçerik.** EMBRA binary'si seyrek güncellenir; kurallar/feed'ler/policy'ler
    kendi kadanslarında akar (content updater, Faz 5). Tespit içeriği otomatik
    güncellenebilir; **enforcement içeriği asla otomatik güncellenmez** (pin + elle onay).
-4. **Modüler dağıtım.** Aynı kod iki modda çalışır: **standalone** (tek makine, gömülü
-   SQLite, tek binary) ve **merkezi** (agent'lar event'leri ana sunucuya yollar; merkez
-   feed/kural güncellemelerini tek noktadan indirip dağıtır — agent'lar internete çıkmaz).
+4. **Modüler dağıtım.** Mevcut ürün **standalone** çalışır (tek makine, gömülü
+   SQLite, tek binary). Gelecekteki **merkezi** modda agent'lar event'leri ana
+   sunucuya yollar; merkez feed/kural güncellemelerini tek noktadan indirip
+   dağıtır ve agent'lar internete çıkmaz.
    Bu yüzden store bir interface'tir; SQLite referans backend'dir, merkez tarafına
    ClickHouse/Postgres aynı interface arkasına eklenebilir.
-5. **EMBRA izler ve önerir, değiştirmez.** Remediation ayrı katmandır (harun-main
-   bundle'ı); hardening bulguları öneri + ilgili harun fazına referans taşır.
+5. **EMBRA izler ve önerir.** Hardening taraması sistemi değiştirmez. Kullanıcı
+   onaylı kill/suspend ve varsayılan-kapalı oto-tepki bunun açık, denetlenebilir
+   istisnalarıdır. Remediation ayrı katmandır (harun-main bundle'ı); hardening
+   bulguları öneri + ilgili harun fazına referans taşır.
 6. **Lisans disiplini.** Runtime bağımlılığı = yükümlülük yok. Kod/kural kopyalanırsa
    ilgili lisans şartı uygulanır (Apache/MIT: notice korunur; Sigma: author alanı
    korunur). GPL'li projelerden (Kunai, Wazuh) kod kopyalanmaz — yalnız çıktı/format
@@ -102,10 +106,10 @@ tek arayüzde birleştirir ve sıkılaştırma önerileri verir.
 - Karar: ayrı bir Falco çalıştırılmayacak; Falco'nun koşul-dili DSL'ine parser
   yazmak satıcı bağımlılığını parse-time'a taşırdı (bkz. İlke 2). Falco artık
   yalnız **fikir kaynağı**; tespit içeriği Sigma üzerinden gelir (Faz 3).
-- Runtime ingestion boru hattı (`/api/ingest/*`) yine de opsiyonel olarak
-  Tetragon adapter'ı için durur; Falco'ya özel yol açılmaz.
+- Tetragon entegrasyonu HTTP ingest açmaz; mevcut adapter yerel JSON export
+  akışını okur. Falco'ya özel bir yol açılmaz.
 
-### Faz 3 — Korelasyon (Sigma-only motor)  🔨 *(devam ediyor — iskelet `0633822`)*
+### Faz 3 — Korelasyon (Sigma-only motor)  🔨 *(çekirdek tamam; FP işleri sürüyor)*
 Tek kural formatı Sigma (İlke 2).
 
 **Durum:** `internal/detect` testli (taxonomy + rule + match + engine + detector)
@@ -115,11 +119,13 @@ duman testiyle doğrulandı). **SigmaHQ Linux ruleset gömülü (2026-07-08):**
 133 kural (`configs/sigma/linux*/`, DRL + attribution); motor bunun için joker
 (`*`/`?`), null semantiği ve bilinmeyen-modifier reddiyle güçlendirildi;
 field-mapping canlı 2000-event replay ile doğrulandı; ParentImage eşlemesi tamam.
-**Korelasyon katmanı devrede (2026-07-10):** `internal/correlate` — memfd→exec
-dosyasız yürütme zinciri (critical) + ters kabuk zinciri (kabuk→dış bağlantı /
-ağ aracı→kabuk çocuğu, high), exec soyağacıyla ("bash → nc → sh") zincir metni;
-systemd-executor ve `sh -c "exec ..."` desenlerine karşı yanlış-pozitif
-korumalı, canlı 2000-event replay'de 0 FP. Sıradaki: LOLBin sıralı event zinciri.
+**Korelasyon katmanı devrede:** `internal/correlate` altı zincir
+çalıştırır: memfd→exec dosyasız yürütme, ters kabuk, yetki yükseltme→shell,
+rootkit yeteneği→iz temizleme, credential okuma→dış bağlantı ve
+curl/wget bağlantısı→aynı parent altında geçici payload exec. Exec soyağacı
+alarmda ("bash → nc → sh") biçiminde gösterilir; systemd-executor,
+`sh -c "exec ..."`, meşru sudo/su ve normal curl sibling desenleri FP
+testleriyle korunur. Curl yaşam-boyu syscall kuralı sıralı zincire taşınmıştır.
 
 Bileşenler:
 - **Sigma değerlendirici**: şu an gömülü alt-küme değerlendirici (`internal/detect`
@@ -133,8 +139,8 @@ Bileşenler:
   attribution korunur. Falco/Tracee/Kunai tespitlerinden karşılığı olmayanlar
   kendi Sigma kuralımız/korelasyonumuz olarak yazılır (fikir devralınır)
 - **Kendi korelasyonumuz** (Sigma'nın tek-event modelinin ötesi): exec soyağacı
-  + zaman penceresi + ağ event zinciri (LOLBin tespiti "yaşam boyu syscall
-  kümesi"nden sıralı event zincirine evrilir); memfd→exec fileless zinciri
+  + zaman penceresi + ağ event zinciri; memfd→exec fileless ve downloader
+  bağlantısı→geçici payload exec sıralı zincirleri
 - Baseline anahtarı comm → binary path + parent zinciri; periyodik yeniden öğrenme
 
 ### Sağlamlaştırma Fazı — "iyi demo" → "güvenilir araç"  🎯 *(mevcut odak — 2026-07-10)*
@@ -146,15 +152,16 @@ kalitesi **iddia edildi, ölçülmedi**; algılama katmanı (collector/netmon/ap
   FP üretmediğini kaydeden tekrarlanabilir simülasyon seti — korelasyon (ters kabuk,
   memfd→exec), Faz 1.6 event'leri, Sigma TTP'leri; teknik→alarm regresyon tablosu.
   *(dnsmon bu yöntemle canlı doğrulandı: `dig` → dns_query + IP flag.)*
-- **FP disiplini**: LOLBin tespitini yaşam-boyu syscall kümesinden **sıralı event
-  zincirine** taşı (curl "indir-çalıştır" FP kök fix); baseline gürültüsü için
-  backend eşik/muafiyet ayarı.
+- **FP disiplini**: curl "indir-çalıştır" yaşam-boyu syscall kuralı sıralı
+  parent+pencere korelasyonuna taşındı. Baseline için minimum sapma eşiği ve
+  süreç muafiyet ayarı eklendi; kalan iş canlı normal-yük FP ölçümüdür.
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
   `hardening`) test altına alınır — mantık katmanı zaten testli.
 - **Dayanıklılık**: feed 429/kısmi-hata regresyonu, dnsmon kenar durumları,
   store/retention kenar testleri.
-- **Lokal-ajan zaafı (S5)**: tespit ≠ önleme. Opt-in oto-tepki (yüksek-güven
-  sinyalde `suspend`, geri dönülebilir, varsayılan kapalı) tespiti korumaya çevirir.
+- **Lokal-ajan zaafı (S5)**: opt-in oto-tepki tamamlandı; yüksek-güven
+  korelasyonlarında ve `mass_delete` sinyalinde geri döndürülebilir `SIGSTOP`
+  uygular, varsayılan kapalıdır ve çalışma anında panelden yönetilir.
   Bildirim/olay dışa-gönderimi (generic webhook, Telegram/ntfy örneği)
   tamper-resistance + "panele sürekli bakma" derdini çözer; **park edildi**,
   oto-tepkiden sonra.
@@ -176,18 +183,21 @@ katmanı testli, bilinen FP sınıfları kökten kapalı. Bu ölçüt karşılan
   parser + interval + pin)
 - Sürümlü depolama (`/var/lib/embra/content/<kaynak>/<sürüm>/`, atomik `current`
   symlink, rollback); doğrulama önce (checksum/imza), dry-run yükleme sonra aktivasyon
-- Threat intel fetcher: FireHOL level1 + abuse.ch (Feodo/ThreatFox); CIDR destekli
-  lookup; CrowdSec community blocklist aday
-- Falco kuralları için falcoctl'e delege; her EMBRA release'i test edilmiş içerik
-  snapshot'ı taşır (offline/air-gap)
+- Threat-intel ve Sigma içeriği için kaynak manifest'i; mevcut yedi feed'in
+  sürümlü/offline snapshot'ı, atomik aktivasyon ve rollback. FireHOL/CIDR bilinçli
+  olarak kapsamdan çıkarıldı; yeniden ekleme planlanmıyor.
+- Her EMBRA release'i doğrulanmış Sigma + threat-intel içerik snapshot'ı taşır
+  (offline/air-gap)
 
 ### Faz 6 — UI / operasyon
-- Timeline görünümü, event drill-down, korelasyon zinciri görselleştirme
+- Mevcut event akışının ötesinde gelişmiş timeline sorgusu, event drill-down ve
+  korelasyon zinciri görselleştirme
 - Polling yerine SSE; merkezi modda çoklu-host görünümü
 
 ## Açık Konular
 - Tetragon 1.x minimum kernel (BTF) — eski Debian hedefleriyle uyum; eBPF çalışmayan
   yerde B planı: auditd + LAUREL
-- Tetragon + Falco aynı hostta kaynak tüketimi ölçümü
+- Opsiyonel Tetragon ile birlikte çalışma durumunda kaynak tüketimi ölçümü
 - Merkezi mod transport'u (agent → merkez): protokol/kimlik doğrulama tasarımı
-- Repodaki `tetragon/` kaynak kopyası referans amaçlı; işi bitince kaldırılacak
+- Opsiyonel Tetragon adapter'ının desteklenen export şeması ve minimum sürümü
+  netleştirilecek

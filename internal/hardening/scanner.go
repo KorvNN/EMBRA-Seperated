@@ -214,6 +214,12 @@ func scanSUID(ctx context.Context) ([]SuidFile, error) {
 		}
 	}
 
+	return parseSUIDOutput(out)
+}
+
+// parseSUIDOutput, GNU find -printf çıktısını SUID/SGID bulgularına çevirir.
+// Sistem komutundan ayrıdır; bozuk/kesik satırlar güvenle atlanır.
+func parseSUIDOutput(out []byte) ([]SuidFile, error) {
 	var files []SuidFile
 	sc := bufio.NewScanner(strings.NewReader(string(out)))
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -236,7 +242,7 @@ func scanSUID(ctx context.Context) ([]SuidFile, error) {
 			Suspicious: !known,
 		})
 	}
-	return files, nil
+	return files, sc.Err()
 }
 
 // ---------- 2) SSH konfigürasyonu ----------
@@ -251,8 +257,14 @@ func scanSSH() SSHReport {
 		return rep
 	}
 	rep.Exists = true
+	rep.Findings = evaluateSSH(parseSSHValues(data))
+	return rep
+}
 
-	// Etkin değer = son (yorumsuz) tanım kazanır.
+// parseSSHValues, sshd_config'in global, yorumsuz direktiflerini anahtar/değer
+// tablosuna çevirir. Tam etkin yapılandırma (Include/Match) Faz 4'te sshd -T
+// üzerinden ele alınacaktır.
+func parseSSHValues(data []byte) map[string]string {
 	values := make(map[string]string)
 	sc := bufio.NewScanner(strings.NewReader(string(data)))
 	for sc.Scan() {
@@ -266,8 +278,11 @@ func scanSSH() SSHReport {
 		}
 		values[strings.ToLower(fields[0])] = strings.ToLower(fields[1])
 	}
+	return values
+}
 
-	rep.Findings = []SSHFinding{
+func evaluateSSH(values map[string]string) []SSHFinding {
+	return []SSHFinding{
 		evalSSH(values, "PermitRootLogin", "prohibit-password", func(v string) string {
 			switch v {
 			case "yes":
@@ -307,7 +322,6 @@ func scanSSH() SSHReport {
 			return StatusOK
 		}, "Brute-force riskini azaltmak için MaxAuthTries değerini düşük tutun (<=6)."),
 	}
-	return rep
 }
 
 // evalSSH, bir direktifin etkin değerini bulur (yoksa varsayılanı kullanır)
@@ -338,6 +352,11 @@ func scanPorts(ctx context.Context) ([]OpenPort, error) {
 		}
 	}
 
+	return parsePortsOutput(out)
+}
+
+// parsePortsOutput, `ss -tlnp` çıktısını dinleyen port kayıtlarına çevirir.
+func parsePortsOutput(out []byte) ([]OpenPort, error) {
 	var ports []OpenPort
 	sc := bufio.NewScanner(strings.NewReader(string(out)))
 	first := true
@@ -367,7 +386,7 @@ func scanPorts(ctx context.Context) ([]OpenPort, error) {
 			Exposed:   isExposed(host),
 		})
 	}
-	return ports, nil
+	return ports, sc.Err()
 }
 
 func splitHostPort(s string) (host, port string) {

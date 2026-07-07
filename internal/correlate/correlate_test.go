@@ -346,3 +346,87 @@ func TestLoopbackExfilIgnored(t *testing.T) {
 		t.Fatalf("loopback bağlantı exfil üretmemeliydi: %d", len(*out))
 	}
 }
+
+func TestDownloadExecSiblingChain(t *testing.T) {
+	// shell → curl(connect) → /tmp payload: curl ile payload kardeş süreçtir,
+	// ortak parent + sıra + geçici yol zinciri alarm üretmeli.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 900, 1, "/bin/sh", nil))
+	c.Handle(ev(event.TypeProcessExec, 901, 900, "/usr/bin/curl", nil))
+	c.Handle(ev(event.TypeNetConnect, 901, 900, "",
+		map[string]string{"dst_ip": "203.0.113.20", "dst_port": "443"}))
+	payload := ev(event.TypeProcessExec, 902, 900, "/tmp/embra-payload", nil)
+	payload.Message = "/tmp/embra-payload --silent"
+	c.Handle(payload)
+
+	if len(*out) != 1 {
+		t.Fatalf("download→exec 1 alarm üretmeliydi: %d", len(*out))
+	}
+	a := (*out)[0]
+	if a.Fields["correlation"] != "download_exec" || a.Fields["technique"] != "T1105" || a.Severity != "high" {
+		t.Fatalf("beklenmeyen download_exec alarmı: %+v", a)
+	}
+	if !strings.Contains(a.Message, "curl") || !strings.Contains(a.Message, "/tmp/embra-payload") {
+		t.Fatalf("alarm bağlamı eksik: %s", a.Message)
+	}
+}
+
+func TestDownloadExecDirectReplacement(t *testing.T) {
+	// Downloader aynı PID'de geçici payload'a exec olursa da zincir yakalanır.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 910, 1, "/usr/bin/wget", nil))
+	c.Handle(ev(event.TypeNetConnect, 910, 1, "",
+		map[string]string{"dst_ip": "198.51.100.30", "dst_port": "80"}))
+	c.Handle(ev(event.TypeProcessExec, 910, 1, "/dev/shm/payload", nil))
+	if len(*out) != 1 || (*out)[0].Fields["correlation"] != "download_exec" {
+		t.Fatalf("aynı PID download→exec yakalanmalıydı: %+v", *out)
+	}
+}
+
+func TestDownloadThenNormalSiblingIgnored(t *testing.T) {
+	// curl sonrası normal sistem binary'si çalıştırmak yaygındır; geçici yol
+	// kanıtı yoksa alarm üretilmez.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 920, 1, "/bin/bash", nil))
+	c.Handle(ev(event.TypeProcessExec, 921, 920, "/usr/bin/curl", nil))
+	c.Handle(ev(event.TypeNetConnect, 921, 920, "",
+		map[string]string{"dst_ip": "203.0.113.40", "dst_port": "443"}))
+	c.Handle(ev(event.TypeProcessExec, 922, 920, "/usr/bin/grep", nil))
+	if len(*out) != 0 {
+		t.Fatalf("normal curl→grep yanlış pozitif üretti: %+v", *out)
+	}
+}
+
+func TestDownloadExecDifferentParentIgnored(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 931, 930, "/usr/bin/curl", nil))
+	c.Handle(ev(event.TypeNetConnect, 931, 930, "",
+		map[string]string{"dst_ip": "203.0.113.50", "dst_port": "443"}))
+	c.Handle(ev(event.TypeProcessExec, 941, 940, "/tmp/unrelated", nil))
+	if len(*out) != 0 {
+		t.Fatalf("farklı parent zinciri alarm üretmemeliydi: %+v", *out)
+	}
+}
+
+func TestDownloadExecWindowExpiry(t *testing.T) {
+	c, out, clock := newTest(5 * time.Second)
+	c.Handle(ev(event.TypeProcessExec, 951, 950, "/usr/bin/wget", nil))
+	c.Handle(ev(event.TypeNetConnect, 951, 950, "",
+		map[string]string{"dst_ip": "198.51.100.60", "dst_port": "80"}))
+	*clock = clock.Add(6 * time.Second)
+	c.Handle(ev(event.TypeProcessExec, 952, 950, "/var/tmp/late-payload", nil))
+	if len(*out) != 0 {
+		t.Fatalf("pencere dışı download→exec alarm üretmemeliydi: %+v", *out)
+	}
+}
+
+func TestDownloadLoopbackIgnored(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 961, 960, "/usr/bin/curl", nil))
+	c.Handle(ev(event.TypeNetConnect, 961, 960, "",
+		map[string]string{"dst_ip": "127.0.0.1", "dst_port": "8080"}))
+	c.Handle(ev(event.TypeProcessExec, 962, 960, "/tmp/local-helper", nil))
+	if len(*out) != 0 {
+		t.Fatalf("loopback indirme zinciri alarm üretmemeliydi: %+v", *out)
+	}
+}

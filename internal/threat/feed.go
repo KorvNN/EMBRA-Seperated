@@ -160,6 +160,7 @@ type Updater struct {
 	authKey   string
 	logf      func(format string, args ...any) // nil olabilir
 	pageDelay time.Duration                    // USOM sayfaları arası pacing (test 0 yapar)
+	sleep     func(time.Duration)              // backoff/pacing; testte beklemeden doğrulanır
 
 	mu     sync.Mutex
 	status FeedStatus
@@ -189,6 +190,7 @@ func NewUpdater(db *DB, url string, interval time.Duration, cachePath string, lo
 		authKey:   os.Getenv(EnvAuthKey),
 		logf:      logf,
 		pageDelay: usomPageDelay,
+		sleep:     time.Sleep,
 		status:    FeedStatus{Enabled: true, URLs: urls, Sources: sources},
 	}
 }
@@ -347,7 +349,7 @@ func (u *Updater) fetchBody(url string) ([]byte, error) {
 			if wait > 2*time.Minute {
 				wait = 2 * time.Minute
 			}
-			time.Sleep(wait)
+			u.sleep(wait)
 			continue
 		}
 		defer resp.Body.Close()
@@ -374,7 +376,7 @@ func (u *Updater) fetchUSOMPages(url string, first usomPage) (map[string]Entry, 
 	seen := len(first.Models)
 	consecFail := 0
 	for page := 2; page <= maxPages && seen < first.TotalCount; page++ {
-		time.Sleep(u.pageDelay)
+		u.sleep(u.pageDelay)
 		data, err := u.fetchBody(fmt.Sprintf("%s&page=%d", url, page))
 		if err != nil {
 			// Tek sayfa hatası TÜM feed'i düşürmez: bu sayfayı atla, sonrakini

@@ -141,6 +141,62 @@ func TestFeedAuthErrorMessage(t *testing.T) {
 	}
 }
 
+func TestFeed429BackoffThenSuccess(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := atomic.AddInt32(&requests, 1)
+		if n <= 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, sampleFeed)
+	}))
+	defer srv.Close()
+
+	u := NewUpdater(New(), srv.URL, time.Hour, "", nil)
+	var waits []time.Duration
+	u.sleep = func(d time.Duration) { waits = append(waits, d) }
+	body, err := u.fetchBody(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) == 0 || atomic.LoadInt32(&requests) != 3 {
+		t.Fatalf("429 sonrası başarı bekleniyordu: requests=%d body=%d", requests, len(body))
+	}
+	want := []time.Duration{15 * time.Second, 30 * time.Second}
+	if len(waits) != len(want) {
+		t.Fatalf("backoff sayısı = %d, want %d (%v)", len(waits), len(want), waits)
+	}
+	for i := range want {
+		if waits[i] != want[i] {
+			t.Fatalf("backoff[%d] = %s, want %s", i, waits[i], want[i])
+		}
+	}
+}
+
+func TestFeed429StopsAfterRetryBudget(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	u := NewUpdater(New(), srv.URL, time.Hour, "", nil)
+	var waits []time.Duration
+	u.sleep = func(d time.Duration) { waits = append(waits, d) }
+	_, err := u.fetchBody(srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 429") {
+		t.Fatalf("kalıcı 429 hata dönmeliydi: %v", err)
+	}
+	if atomic.LoadInt32(&requests) != 7 || len(waits) != 6 {
+		t.Fatalf("retry bütçesi hatalı: requests=%d waits=%v", requests, waits)
+	}
+	if waits[len(waits)-1] != 2*time.Minute {
+		t.Fatalf("backoff 2 dakikada sınırlanmalıydı: %v", waits)
+	}
+}
+
 func TestFeedCacheRoundtrip(t *testing.T) {
 	srv := newFeedServer(t, sampleFeed, http.StatusOK)
 	cache := filepath.Join(t.TempDir(), "threatfeed.json")

@@ -19,7 +19,7 @@ her prosedürünü yakalamaz; amaç yaygın olanları yakalamak ve kaçırdığ�
 
 | Taktik | Kapsam | Durum |
 |---|---|---|
-| Execution | revshell, fileless | 🟢 |
+| Execution | revshell, fileless, downloader→geçici payload exec | 🟢 |
 | Privilege Escalation | setid, privesc→shell | 🟢 |
 | Defense Evasion | memfd, ptrace, unlink, bpf/kmod, rootkit+evasion | 🟢 |
 | Command & Control | zararlı IP + DNS | 🟢 |
@@ -87,6 +87,7 @@ pozitif burada — her zincir hem pozitif hem yanlış-pozitif testiyle korunur.
 | `privesc_shell` | root'a yükselme (setuid 0) → kabuk | T1068 | high | `TestPrivescShellChain`, `TestPrivescChildShellChain` | `TestSudoDoesNotTriggerPrivesc`, `TestPrivilegeDropDoesNotTrigger` |
 | `rootkit_evasion` | gizli yükleme (kmod/bpf/rawsock) → log yolunda silme | T1014 | critical | `TestRootkitEvasionChain` | `TestUnlinkWithoutStealthIgnored`, `TestStealthThenNonLogUnlinkIgnored` |
 | `cred_exfil` | shadow/ssh-key okuma → dış bağlantı | T1552 | high | `TestCredExfilChain`, `TestSSHKeyExfilChain` | `TestCredReadWithoutConnectIgnored`, `TestNonCredReadNoExfil`, `TestLoopbackExfilIgnored` |
+| `download_exec` | curl/wget dış bağlantı → aynı parent altında geçici dizinden exec | T1105 | high | `TestDownloadExecSiblingChain`, `TestDownloadExecDirectReplacement` | `TestDownloadThenNormalSiblingIgnored`, `TestDownloadExecDifferentParentIgnored`, `TestDownloadExecWindowExpiry`, `TestDownloadLoopbackIgnored` |
 
 ## Çekirdek hız sayacı (Impact)
 
@@ -112,6 +113,16 @@ etiketsizse tetikleyen event'in tekniği devralınır.
 ```bash
 go test ./internal/correlate/ ./internal/detect/ ./internal/collector/...
 ```
+
+Çalışan EMBRA üzerinde collector → Sigma → SQLite API hattını zararsız `/tmp`
+ve loopback senaryolarıyla uçtan uca doğrulamak için:
+
+```bash
+./scripts/simulate-detections.sh
+```
+
+Senaryoların güvenlik sınırı ve beklenen kural ID'leri:
+[`SIMULATION.md`](SIMULATION.md).
 
 Yeni bir tespit "eklendi" sayılmadan önce: (1) senaryosunu ateşleyen bir test,
 (2) yakın bir temiz durumda ateşlenmediğini gösteren bir test bu dosyaya
