@@ -58,7 +58,7 @@ export function AlertsPanel({
   onSelect: (pid: number) => void
   onAction: (action: "kill" | "suspend" | "resume", pid: number) => void
   onApprove?: (a: Alert) => Promise<{ ok: boolean; text: string }>
-  onClear?: () => void
+  onClear?: () => Promise<{ ok: boolean; text: string }>
   search: string
 }) {
   const { t } = useI18n()
@@ -70,6 +70,7 @@ export function AlertsPanel({
   // geçmiş kayıt olduğundan satır listeden düşmez, buton "eklendi"ye döner.
   const [approvedKeys, setApprovedKeys] = useState<Set<string>>(new Set())
   const [approveMsg, setApproveMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [clearMsg, setClearMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // null = varsayılan sıralama (aktif süreçler önce, sonra önem + zaman).
   const [sort, setSort] = useState<Sort | null>(null)
   const term = search.trim().toLowerCase()
@@ -150,6 +151,11 @@ export function AlertsPanel({
       {approveMsg && (
         <p className={cn("mb-2 text-[11px]", approveMsg.ok ? "text-[#15803d]" : "text-destructive")}>
           {approveMsg.text}
+        </p>
+      )}
+      {clearMsg && (
+        <p className={cn("mb-2 text-[11px]", clearMsg.ok ? "text-[#15803d]" : "text-destructive")}>
+          {clearMsg.text}
         </p>
       )}
 
@@ -333,9 +339,9 @@ export function AlertsPanel({
         text={t("alerts.clearConfirm")}
         confirmLabel={t("alerts.clear")}
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
           setClearOpen(false)
-          onClear?.()
+          if (onClear) setClearMsg(await onClear())
         }}
         onCancel={() => setClearOpen(false)}
       />

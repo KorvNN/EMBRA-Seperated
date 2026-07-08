@@ -229,16 +229,16 @@ function Console() {
 
   // Geçmiş anomalileri sil: timeline'dan alarm + yüksek/kritik event kayıtları
   // temizlenir. Token gerekir (kalıcı veri siler); sonrası panel yenilenir.
-  const clearAnoms = useCallback(async () => {
+  const clearAnoms = useCallback(async (): Promise<{ ok: boolean; text: string }> => {
     const tk = token.trim()
-    if (!tk) return setActionMsg({ ok: false, text: t("page.noToken") })
-    if (!validToken(tk)) return setActionMsg({ ok: false, text: t("page.badToken") })
+    if (!tk) return { ok: false, text: t("page.noToken") }
+    if (!validToken(tk)) return { ok: false, text: t("page.badToken") }
     try {
       const r = await clearAlerts(tk)
-      setActionMsg({ ok: r.success, text: r.message || t("page.noHttp") })
       if (r.success) refresh()
+      return { ok: r.success, text: r.message || t("page.noHttp") }
     } catch (e) {
-      setActionMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+      return { ok: false, text: `${t("page.reqFail")} ${e}` }
     }
   }, [token, t, refresh])
 
