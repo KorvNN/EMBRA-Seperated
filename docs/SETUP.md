@@ -39,14 +39,6 @@ Arayüz: <http://localhost:8080>.
 BPF wrapper kodunu yeniden üretmek için: `go generate ./internal/ebpf/`
 (clang gerektirir).
 
-### Frontend geliştirme
-
-Statik export'u her seferinde derlemeden, hot-reload ile çalışmak için:
-
-```bash
-cd frontend && npm run dev     # :3000, API'yi otomatik :8080'e yönlendirir
-```
-
 ## Açılışta otomatik başlatma
 
 eBPF sayaçları EMBRA başlayınca sıfırdan sayar; sistemi boot'tan itibaren izlemek

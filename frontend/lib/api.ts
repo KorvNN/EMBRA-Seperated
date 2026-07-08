@@ -1,14 +1,9 @@
 // EMBRA API istemcisi — backend tipleri ve fetch yardımcıları.
 //
-// Arayüz normalde Go binary'si tarafından aynı origin'de servis edilir
-// (fetch "/api/..."). `next dev` (port 3000) ile geliştirme yaparken
-// backend'e http://localhost:8080 üzerinden gidilir.
+// Arayüz Go binary'si tarafından aynı origin'de servis edilir (fetch "/api/...").
+// Gerekirse NEXT_PUBLIC_EMBRA_API ile farklı bir origin'e yönlendirilebilir.
 
-export const API_BASE =
-  process.env.NEXT_PUBLIC_EMBRA_API ??
-  (typeof window !== "undefined" && window.location.port === "3000"
-    ? "http://localhost:8080"
-    : "")
+export const API_BASE = process.env.NEXT_PUBLIC_EMBRA_API ?? ""
 
 /* ---------- Tipler (internal/collector, rules, netmon, hardening) ---------- */
 
