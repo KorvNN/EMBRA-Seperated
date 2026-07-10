@@ -146,7 +146,11 @@ Bileşenler:
 ### Sağlamlaştırma Fazı — "iyi demo" → "güvenilir araç"  🎯 *(mevcut odak — 2026-07-10)*
 Yeni yüzey açmadan önce mevcut yetenekleri sağlamlaştırma fazı. Gerekçe: 8 günde
 genişliğine gidildi (özellik açma hızı, derinliğine kapatma hızını geçti); tespit
-kalitesi **iddia edildi, ölçülmedi**; algılama katmanı (collector/netmon/api) testsiz.
+kalitesi başlangıçta **iddia edilmiş ama ölçülmemişti**; algılama katmanının
+collector/netmon/api/hardening test açığı bu fazda kapatıldı. Kalan ölçüm, çalışan
+ajan üzerindeki normal-yük yanlış-pozitif gözlemi ve bu gözlemin ortaya çıkardığı
+baseline alarm-modeli düzeltmesidir. Saldırı simülasyonunun dört Sigma senaryosu
+canlı collector → Sigma → SQLite API hattında doğrulandı.
 
 - **Tespit kalitesi (ölçüm)**: her yeteneği bilerek tetikleyip yakalandığını **ve**
   FP üretmediğini kaydeden tekrarlanabilir simülasyon seti — korelasyon (ters kabuk,
@@ -154,9 +158,18 @@ kalitesi **iddia edildi, ölçülmedi**; algılama katmanı (collector/netmon/ap
   *(dnsmon bu yöntemle canlı doğrulandı: `dig` → dns_query + IP flag.)*
 - **FP disiplini**: curl "indir-çalıştır" yaşam-boyu syscall kuralı sıralı
   parent+pencere korelasyonuna taşındı. Baseline için minimum sapma eşiği ve
-  süreç muafiyet ayarı eklendi; kalan iş canlı normal-yük FP ölçümüdür.
+  süreç muafiyet ayarı eklendi. İlk canlı 5 dakikalık gözlem, öğrenilmemiş ham
+  syscall kümelerinin `zsh`, `plasmashell`, `codex`, `gitstatusd` gibi normal ama
+  geniş davranışlı süreçleri tekrarlı medium alarm kaynağına çevirdiğini gösterdi.
+  Bu, makine-özel ignore listesiyle örtülmeyecek: baseline destekleyici low/anomali
+  sinyali olacak; aynı süreç/profil sapmaları zaman penceresinde birleştirilecek;
+  severity ancak riskli kombinasyon veya bağımsız güçlü sinyalle yükselecek.
+  Statik/Sigma/korelasyon/hassas eBPF tespitleri bu değişiklikten etkilenmeyecek.
+  Çıkış kanıtı temiz öğrenme sonrası tekrar/cooldown regresyonları ve ayrı 5 dakikalık
+  normal-yük ölçümüdür.
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
-  `hardening`) test altına alınır — mantık katmanı zaten testli.
+  `hardening`) test altına alındı; eBPF loader memlock hata yolu da kontrollü
+  kapanış için regresyon testine bağlandı — mantık katmanı zaten testli.
 - **Dayanıklılık**: feed 429/kısmi-hata regresyonu, dnsmon kenar durumları,
   store/retention kenar testleri.
 - **Lokal-ajan zaafı (S5)**: opt-in oto-tepki tamamlandı; yüksek-güven

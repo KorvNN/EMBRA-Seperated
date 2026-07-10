@@ -18,6 +18,10 @@ detection:
         CommandLine|startswith:
             - 'sh -c '
             - 'bash -c '
+            - '/bin/sh -c '
+            - '/usr/bin/sh -c '
+            - '/bin/bash -c '
+            - '/usr/bin/bash -c '
     selection_exec:
         - CommandLine|contains:
               - '| bash '

@@ -45,3 +45,38 @@ Beklenen kurallar:
 Betik yalnız canlı EMBRA üzerinde anlamlıdır. Ünite seviyesinde aynı komut
 desenlerinin yüklü Sigma kurallarıyla eşleşmesi `internal/detect` testlerinde
 ayrıca doğrulanır.
+
+İlk tam canlı koşum 2026-07-12 tarihinde dört kuralın tamamını
+collector → Sigma → SQLite API hattında doğruladı. Bu koşumda ortaya çıkan
+gerçek-komut farkı nedeniyle pipe-to-shell kuralı `bash -c`/`sh -c` yanında
+`/bin/...` ve `/usr/bin/...` mutlak argv biçimlerini de kapsar.
+
+## Normal-yük yanlış pozitif ölçümü
+
+Ölçümden önce baseline'ın ölçülecek makinenin güncel ve temsili iş yüküyle
+öğrenilmiş olması gerekir. Eski/eksik profil çok sayıda yapay sapma üretirse
+paneldeki Baseline bölümünden **Yeniden öğren** seçilir ve en az 30 dakika normal
+kullanım yapılır. Bu süre boyunca günlükte kullanılan shell, masaüstü, geliştirme
+ve servis süreçleri gerçekten çalıştırılmalıdır.
+
+Baseline hazır olduktan sonra, saldırı simülasyonu çalıştırmadan normal masaüstü
+veya sunucu iş yükünü beş dakika gözleyip alarm dağılımını JSON raporu olarak
+almak için `jq` ile:
+
+```bash
+./scripts/fp-observe.sh 300 > fp-report.json
+```
+
+Betik başlangıç zamanından sonraki en fazla 5000 alarmı toplar; kaynak dağılımı,
+severity dağılımı, en sık kural/korelasyonlar ve baseline süreç/nedenlerini
+özetler. Dört yerleşik simülasyon kuralını ayrıca sayar; böylece aynı pencereye
+bir test koşumu girdiyse normal-yük toplamından ayırt edilebilir. Farklı API adresi
+`EMBRA_API` ile verilebilir. Rapor kişisel süreç adları ve alarm mesajları
+içerebileceğinden paylaşmadan önce gözden geçirilmelidir.
+
+`info` ve `low` Sigma eşleşmeleri çoğunlukla discovery/araç kullanım
+görünürlüğüdür; tuning kararı yalnız toplam sayıya bakılarak verilmez.
+`actionable_observed_alerts`, bilinen simülasyon kayıtları çıkarıldıktan sonra
+medium/high/critical kalanları gösterir. Baseline muafiyeti ancak temiz öğrenme
+sonrasında aynı süreçte tekrarlanan ve gerçekten normal olduğu doğrulanan sapmalar
+için düşünülmelidir.

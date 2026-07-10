@@ -2,11 +2,14 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -62,6 +65,18 @@ func findBase() string {
 		}
 	}
 	return "."
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		// Hardening refresh en fazla 60 saniye sürebilir; cevap için pay bırak.
+		WriteTimeout: 90 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
 }
 
 func main() {
@@ -374,7 +389,31 @@ func main() {
 		display = "localhost" + display
 	}
 	clog.Ready("http://" + display)
-	if err := http.ListenAndServe(addr, r); err != nil {
-		clog.Fatal("HTTP", err)
+	srv := newHTTPServer(addr, r)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case sig := <-sigCh:
+		clog.Info("Shutdown", "%s alındı — bağlantılar kapatılıyor", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			clog.Errorf("HTTP", "graceful shutdown tamamlanamadı: %v", err)
+			// Deadline aşılırsa errCh'yi ve kalan bağlantıları kesin kapat.
+			_ = srv.Close()
+		}
+		if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			clog.Errorf("HTTP", "sunucu kapanış hatası: %v", err)
+		}
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			// main'den normal dönüş defer'lerin (DB/eBPF/socket) çalışmasını sağlar.
+			clog.Errorf("HTTP", "sunucu durdu: %v", err)
+		}
 	}
 }

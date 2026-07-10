@@ -1,7 +1,7 @@
 # EMBRA — İş Panosu
 
 > Kısa durum panosu. Faz detayları ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-> Son güncelleme: 2026-07-11.
+> Son güncelleme: 2026-07-12.
 
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Karar: 8 günde geniş bir dikey
 > dilim kuruldu (collector matrisi, Sigma motoru, korelasyon, threat-intel +
@@ -32,10 +32,11 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
       (ham soket), Lateral kapsam dışı (tek host) — genişlik+derinlik görünür
 - [x] Regresyon tablosu: teknik → alarm/severity → doğrulayan test → `docs/DETECTIONS.md` (2026-07-10)
 - [x] dnsmon: `dig` zararlı domain → dns_query + IP flag (2026-07-10)
-- [~] Saldırı simülasyon seti — `scripts/simulate-detections.sh` güvenli `/tmp`
+- [x] Saldırı simülasyon seti — `scripts/simulate-detections.sh` güvenli `/tmp`
       + loopback senaryolarıyla collector→Sigma→SQLite API hattını ve dört kural
-      ID'sini doğrular; komut→Sigma eşleşme regresyonu testli. Çalışan EMBRA
-      olmadığı için ilk canlı koşum/sonuç kaydı bekliyor (2026-07-11)
+      ID'sini doğrular; komut→Sigma eşleşme regresyonu testli. Dört alarm çalışan
+      EMBRA üzerinde canlı doğrulandı; pipe-to-shell kuralına mutlak `/bin` ve
+      `/usr/bin` shell argv varyantları eklendi (2026-07-12)
   - [x] Sigma senaryoları: curl indir-çalıştır, `chmod +x /tmp`, wget→`/tmp`
         ve `wget|sh` pipe-to-shell desenleri
 
@@ -47,8 +48,28 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
 - [x] Baseline backend tuning: `min_deviation_syscalls` eşiği ve
       `ignore_processes` muafiyeti; yalnız dinamik baseline'ı etkiler, statik/
       Sigma/korelasyon çalışmaya devam eder. Shipped eşik 2 (2026-07-11)
-- [ ] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
-      alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle
+- [ ] **Baseline alarm modelini düzelt**: tek başına öğrenilmemiş syscall
+      kümeleri normal, geniş davranışlı süreçleri (`zsh`, masaüstü shell'i,
+      geliştirme araçları vb.) medium alarm üreticisine dönüştürmemeli.
+      Baseline ana tespit değil destekleyici risk sinyali olacak:
+  - [ ] Ham syscall yeniliğinin varsayılan severity'sini low/anomali seviyesine indir
+  - [ ] Aynı süreç/profil sapmalarını zaman penceresinde birleştir; yeni PID ve
+        küçük reason varyasyonlarının timeline'ı tekrar tekrar doldurmasını önle
+  - [ ] Yalnız riskli kombinasyon veya başka güçlü sinyalle birleşince severity yükselt
+  - [ ] Statik profil, Sigma, korelasyon, hassas eBPF event'leri ve oto-tepki
+        davranışını değiştirmediğini pozitif/negatif + tekrar/cooldown testleriyle kanıtla
+  - [ ] Temiz öğrenme sonrası 5 dk normal-yük koşumunda baseline alarm oranını
+        ölç; shipped makine-özel `ignore_processes` eklemeden sonucu kaydet
+- [~] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
+      alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle.
+      `scripts/fp-observe.sh` süreli kaynak/kural/baseline raporunu hazırlar;
+      ilk 5 dk koşum 121 alarm (85 Sigma, 36 baseline) üretti ancak canlı
+      simülasyon koşumları aynı pencereye girdi. Sigma'nın çoğu info/low
+      discovery/araç görünürlüğü; baseline'da zsh/plasmashell/codex/gitstatusd
+      eksik profil gürültüsü görüldü. Rapor severity ve bilinen simülasyon
+      alarmlarını artık ayrı sayıyor. Bulgular baseline alarm modelinin yukarıdaki
+      yapısal düzeltmesini gerektiriyor; temiz yeniden-öğrenme koşumu bekliyor
+      (2026-07-12)
 
 ### S5 · Lokal-ajan zaafını kapatma
 Tespit ≠ önleme; gözlemci + kanıt aynı kutuda = tek nokta.
@@ -62,7 +83,8 @@ Tespit ≠ önleme; gözlemci + kanıt aynı kutuda = tek nokta.
       konsolu + tamper-resistance temeli.
 
 ### S3 · Test kapsamı (çekirdeğe değen katman)
-Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında risk açısından ters.
+Mantık ve çekirdek algılama katmanları artık testli; aşağıdaki başlangıç açığı
+sağlamlaştırma fazında kapatıldı.
 - [x] `internal/collector/stats.go` — `/proc/status` parse, bozuk PPID,
       parent-child ağaç kurma ve canlı `/proc` entegrasyon testleri; %77 kapsam
       (2026-07-11)
@@ -90,6 +112,25 @@ Mantık katmanı testli; **algılama katmanı testsiz** — güvenlik aracında 
 - [x] Frontend kalite kapısı — ESLint 9 + Next core-web-vitals/TypeScript config,
       build sırasında gerçek type-check (`ignoreBuildErrors` kaldırıldı), güvenli
       PostCSS override; lint/build temiz ve `npm audit` 0 bulgu (2026-07-11)
+- [x] Süreç aksiyonu PID güvenliği — kill/suspend/resume ve oto-tepki hedefi
+      pidfd ile sabitlenip koruma politikası aynı process üzerinde yeniden
+      doğrulanır; eski kernel için kontrollü fallback, gerçek child
+      SIGSTOP/SIGCONT testi (2026-07-12)
+- [x] HTTP sunucu dayanıklılığı — header/read/write/idle timeout'ları eklendi;
+      60 saniyelik hardening refresh için güvenli write payı ve config testi
+      (2026-07-12)
+- [x] Hardening tarama baskısı — eşzamanlı refresh'ler tek taramada birleşir,
+      HTTP yeniden-tarama 30 saniyelik cache penceresi kullanır; periyodik tarama
+      değişmez (2026-07-12)
+- [x] CI kalite kapısı — push/PR üzerinde Go test+vet, eBPF clang derlemesi,
+      kilitli npm kurulumu, lint, type-check ve production frontend build
+      (2026-07-12)
+- [x] Graceful servis kapanışı — SIGINT/SIGTERM sonrası HTTP shutdown için
+      10 saniye tanınır; main normal döner ve SQLite/eBPF/ring-buffer/DNS
+      defer'leri çalışır (2026-07-12)
+- [x] eBPF loader hata sınırı — memlock hazırlama hatası paket içinde süreci
+      doğrudan sonlandırmak yerine bağlamlı hata olarak main'e döner; hata yolu
+      kaynak sızıntısız regresyon testiyle korunur (2026-07-12)
 
 ---
 

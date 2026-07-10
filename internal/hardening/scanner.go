@@ -108,6 +108,7 @@ var knownSUID = map[string]struct{}{
 // Scanner, önbelleğe alınmış raporu ve yenileme döngüsünü yönetir.
 type Scanner struct {
 	timeout time.Duration
+	scanMu  sync.Mutex // aynı anda yalnız bir pahalı sistem taraması
 	mu      sync.RWMutex
 	latest  Report
 }
@@ -144,6 +145,35 @@ func (s *Scanner) Report() Report {
 
 // Refresh, tüm taramaları çalıştırır, raporu üretip önbelleğe alır ve döndürür.
 func (s *Scanner) Refresh() Report {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	return s.refreshLocked()
+}
+
+// RefreshIfStale, yakın zamanda tamamlanmış rapor varsa onu döndürür; aksi
+// halde tek bir yeni tarama çalıştırır. Kilidi aldıktan sonra cache tekrar
+// kontrol edilir, böylece eşzamanlı HTTP istekleri peş peşe find başlatmaz.
+func (s *Scanner) RefreshIfStale(minAge time.Duration) Report {
+	if rep, ok := s.recent(minAge); ok {
+		return rep
+	}
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if rep, ok := s.recent(minAge); ok {
+		return rep
+	}
+	return s.refreshLocked()
+}
+
+func (s *Scanner) recent(minAge time.Duration) (Report, bool) {
+	s.mu.RLock()
+	rep := s.latest
+	s.mu.RUnlock()
+	return rep, !rep.GeneratedAt.IsZero() && time.Since(rep.GeneratedAt) < minAge
+}
+
+// refreshLocked, scanMu tutulurken gerçek sistem taramasını yapar.
+func (s *Scanner) refreshLocked() Report {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 

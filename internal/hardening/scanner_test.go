@@ -128,3 +128,14 @@ func TestScannerReportReturnsSnapshot(t *testing.T) {
 		t.Fatalf("önbellek raporu hatalı: %+v", rep)
 	}
 }
+
+func TestRefreshIfStaleUsesRecentCache(t *testing.T) {
+	want := Report{GeneratedAt: time.Now(), Summary: Summary{ExposedPorts: 3}}
+	// timeout=0 yeni tarama yapılırsa üretilen rapor değişir; yakın cache
+	// doğrudan dönmelidir.
+	s := &Scanner{timeout: 0, latest: want}
+	got := s.RefreshIfStale(time.Minute)
+	if !got.GeneratedAt.Equal(want.GeneratedAt) || got.Summary.ExposedPorts != 3 {
+		t.Fatalf("yakın cache yerine tarama çalıştı: got=%+v want=%+v", got, want)
+	}
+}

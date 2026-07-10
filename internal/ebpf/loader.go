@@ -2,18 +2,20 @@
 package ebpf
 
 import (
-	"log"
+	"fmt"
 
 	cebpf "github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/rlimit"
 )
 
+var removeMemlock = rlimit.RemoveMemlock
+
 //go:generate go run github.com/cilium/ebpf/cmd/bpf2go -cc clang -cflags "-O2 -g -Wall -I../../bpf" -target native SyscallCounter ../../bpf/syscall_counter.c
 
 func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
-	if err := rlimit.RemoveMemlock(); err != nil {
-		log.Fatal("Memlock kaldırılamadı:", err)
+	if err := removeMemlock(); err != nil {
+		return nil, nil, fmt.Errorf("memlock sınırı kaldırılamadı: %w", err)
 	}
 
 	objs := SyscallCounterObjects{}

@@ -1,6 +1,9 @@
 # Go derleme çıktıları
 bin/
 
+# eBPF derleme çıktıları
+bpf/*.o
+
 # Yerel event veritabanı
 *.db
 *.db-wal

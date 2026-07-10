@@ -283,7 +283,7 @@ func HardeningHandler(sc *hardening.Scanner) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var rep hardening.Report
 		if r.URL.Query().Get("refresh") == "1" {
-			rep = sc.Refresh()
+			rep = sc.RefreshIfStale(30 * time.Second)
 		} else {
 			rep = sc.Report()
 		}

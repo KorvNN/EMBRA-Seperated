@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -245,6 +247,69 @@ func TestSignalPIDRejectsProtectedAndMissingTargets(t *testing.T) {
 	if err := SignalPID(1<<30, syscall.SIGCONT); err == nil {
 		t.Fatal("olmayan PID hata döndürmeli")
 	}
+}
+
+func TestSignalPIDStopsAndResumesOwnedChild(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("sleep başlatılamadı: %v", err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	if err := SignalPID(pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("çocuk dondurulamadı: %v", err)
+	}
+	if !waitProcessState(pid, "T", time.Second) {
+		t.Fatalf("PID %d stopped durumuna geçmedi", pid)
+	}
+	if err := SignalPID(pid, syscall.SIGCONT); err != nil {
+		t.Fatalf("çocuk sürdürülemedi: %v", err)
+	}
+	if !waitProcessNotState(pid, "T", time.Second) {
+		t.Fatalf("PID %d stopped durumundan çıkmadı", pid)
+	}
+}
+
+func processState(pid int) string {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "State:\t") {
+			fields := strings.Fields(strings.TrimPrefix(line, "State:\t"))
+			if len(fields) > 0 {
+				return fields[0]
+			}
+		}
+	}
+	return ""
+}
+
+func waitProcessState(pid int, want string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if processState(pid) == want {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+func waitProcessNotState(pid int, unwanted string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if state := processState(pid); state != "" && state != unwanted {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
 }
 
 func TestRespondHandlers(t *testing.T) {
