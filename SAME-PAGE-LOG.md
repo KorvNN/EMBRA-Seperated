@@ -1,0 +1,27 @@
+# Same Page Meeting — Baseline demotion (S2)
+
+## Round 1
+### Integrator findings (Codex, verbatim)
+- [FIX] PID'siz anahtar, önceki benign düşük alarmın aynı process+reason ile başlayan yeni PID'deki gerçek saldırıyı beş dakika gizlemesine izin verir -> Medium'a yükselmiş baseline alarmlarında PID'yi koruyun ve cooldown'u yalnız korelesiz low tekrarlarına uygulayın.
+- [FIX] Dedup anahtarında severity bulunmadığından önce yayınlanan low alarm aynı anahtarlı sonraki medium alarmı bastırabilir -> Severity yükselişini her zaman yeni yayın sayın.
+- [FIX] Aynı process adı farklı kullanıcı/container/executable örneklerini tek kimlikte birleştirerek güven sınırlarını aşar -> PID düşürülecekse anahtara en az kullanıcı ve container/exe kimliği ekleyin.
+- [FIX] Reason tam sapma kümesini içerdiği için saldırgan cooldown'u kümeyi değiştirerek aşabilir -> Coalescing kimliğini kararlı process bağlamına dayandırın.
+- [FIX] Süresi dolan lastBaselinePublished girdileri silinmezse sınırsız büyüyen bellek sızıntısı oluşur -> Aynı kilit altında expiry temizliği + map boyutu testi.
+- [FIX] Cooldown map ancak tüm işlemler e.mu altında yapılırsa yarışsızdır; plan bunu belirtmiyor -> Kilit sahipliğini tanımla, go test -race ile eşzamanlı Evaluate testi.
+- [FIX] Evaluate çağrıları serialize edilmezse duplicate publish / eski latest yazabilir -> Durum geçişini tek kritik bölümde sırala.
+- [FIX] Mevcut prevKeys cooldown sonrası da bastıracağından "pencere sonrası tekrar publish" kanıtı gerçek akışta başarısız olabilir -> Baseline yayın kararını prevKeys'ten ayır.
+- [KILL] Riskli-syscall kümesi bağımsız güçlü sinyal değil, aynı baseline gözleminin yeniden etiketlenmesidir; Core Focus'taki "başka güçlü sinyalle korelasyon" şartını karşılamaz -> Riskli-syscall OR yükseltmesini çıkar.
+- [KILL] socket/connect gibi yaygın syscall'ları bağlamsız riskli saymak Firefox/ağ istemcisi gürültüsünü yeniden medium'a taşır -> Bağlamsız listeyi kaldır.
+- [FIX] ptrace/module/bpf/mount/ns'i tek medium'da toplamak execmon'daki kullanıcı/operasyon/argüman risk ayrımını kaybeder -> Engine içinde kopya risk sınıflandırması üretme.
+- [KILL] Aynı PID statik/lolbin alarmı zaten kendi alarmını yayınladığı için baseline'ı da medium yapmak kapsam artırmadan çift sinyal üretir -> Statik alarmı tek birincil bırak, baseline low kalsın.
+- [FIX] Aynı-tur koşulu zamansal korelasyon değildir; kümülatif sayaçlarda eski statik hit ile yeni sapmayı nedensel gibi birleştirir -> Açık zaman penceresi gerektir yoksa yükseltme.
+- [FIX] Tek örnekte sıfır TP, tüm medium baseline'ı güvenle düşürmeye yetmez; severity'ye bağlı tüketiciler etkilenebilir -> Etiketli replay ile kaçırma oranı + tüketici denetimi kabul eşiği koy.
+- [FIX] latest'te low kalması "destekleyici" yapmıyor; hangi güçlü alarmı desteklediğine dair ilişki yok -> Sonucu dürüstçe "low anomaly telemetry" olarak sınırla veya ilişkilendirmeyi ayrı rock'a ertele.
+- [FIX] Sabit listeyi aynalayan unit testler geçse de gerçek gürültü azalması/saldırı görünürlüğü bozuk kalabilir -> 521 benign + saldırı PID-değişimi senaryosunu replay eden davranışsal regresyon.
+- [FIX] "no-impact" testi rules paketinden respond davranışını doğrulayamaz -> Bus üzerinde baseline/correlation/mass_delete geçirip yalnız son ikisinin tepki oluşturduğunu sına.
+- [DEFER] Gerçek bağımsız Sigma/korelasyon/eBPF sinyallerini Engine'e bağlamak paketler-arası mimari gerektirir -> Issues List'e cross-subscriber enrichment rock'ı.
+- [FIX] En basit Core-Focus uyumlu değişiklik tüm baseline'ı low bırakıp güçlü statik/hassas-event alarmlarını korumaktır; plan gereksiz escalation+cooldown ekliyor -> Bu cycle'ı demotion + güvenli low-only coalescing ile sınırla.
+- VERDICT: NOT YET
+
+### Visionary response (Fable) — user onayı bekliyor
+(round 2 öncesi kullanıcıyla tartışılacak; aşağıdaki öneri.)

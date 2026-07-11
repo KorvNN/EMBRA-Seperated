@@ -1,87 +1,68 @@
-# PLAN — Baseline'ı destekleyici sinyale indir (S2)
+# PLAN — A: Ham-syscall baseline'ı alarm kaynağından emekli et
 
 ## Core Focus (tek cümle)
-EMBRA'nın dinamik baseline katmanını birincil alarm kaynağından çıkarıp, yalnız
-başka güçlü bir sinyalle korele olduğunda öne çıkan **düşük-gürültülü
-destekleyici** bir sinyale indirmek — Sigma, korelasyon, statik profil, hassas
-eBPF event'leri ve oto-tepki davranışına **dokunmadan** ve **yeni config
-parametresi eklemeden**.
+Dinamik baseline'ın "öğrenilmemiş ham syscall = alarm" davranışını timeline
+alarm kaynağı olmaktan çıkarmak; öğrenilen profilleri veri olarak korumak; tehlikeli
+"olağan akış dışı çağrı" tespitini zaten bunu bağlama duyarlı yapan sensör
+katmanına (execmon güvenlik event'leri) bırakmak — Sigma, korelasyon, statik
+profil, lolbin ve oto-tepkiye dokunmadan.
 
 ## Gerekçe (ölçülmüş)
-Çalışan örnekte 1116 alarmın 521'i baseline; hepsi **medium** ve hepsi zararsız
-(Firefox iç süreçleri "Web Content"/"Isolated Web Co"/"RDD Process"/forkserver,
-plasmashell, pipewire/wireplumber, zsh, codex). Baseline'da **tek bir true
-positive yok**. Panel varsayılan eşiği "orta+" olduğundan bu gürültü tam görünür
-eşikte patlıyor. Ayrılacak sinyal olmadığı için parametre ayarı değil, yapısal
-geri-çekme doğru hamle.
+- Çalışan örnek: 1116 alarmın 521'i baseline, hepsi medium, hepsi zararsız
+  (Firefox iç süreçleri, plasmashell, pipewire, zsh, codex). Baseline'da tek TP yok.
+- Tehlikeli çağrılar zaten sensör tarafından bağımsız ve bağlama duyarlı
+  yakalanıyor: ptrace high/critical, modül/bpf/ham-soket high, setuid→root
+  critical, yetki bırakma info, mount/ns medium/high (296 teknik-etiketli olay).
+- Yani ham-syscall baseline, sensörün üstüne yalnız gürültü ekliyor; benzersiz
+  tespit değeri yok. "Yeni syscall" düşük bilgili sinyal: read/write/mmap her
+  yerde; 30 dk sonra donan profil her yeni kod yolunda "başlangıç anomalisi" basar.
 
-## Kapsam DIŞI (bilinçli)
-- Sigma/korelasyon sonuçlarını engine'e geri besleyip çapraz-korelasyonla
-  yükseltme: bu paketler-arası mimari değişiklik; ayrı rock. Bu rock'ta
-  korelasyon **engine-içi** sinyallerle (statik profil/lolbin + riskli syscall
-  seti) yapılır.
-- Yeni "anomaly" severity katmanı / taksonomi genişletmesi. Mevcut `low`
-  kullanılır (panel eşiği zaten medium+, `low` default görünümden düşer).
-- Yeni `configs/rules.yaml` knob'u. Riskli syscall seti ve coalescing penceresi
-  kod sabiti.
+## Kapsam DIŞI (bilinçli — ayrı işler)
+- **C (ayrı tur):** Sensör severity'lerinin kendi FP'si (ör. ham soket, DNS
+  resolver thread'lerinde bile sabit high). Bağlama duyarlı severity ayrı rock.
+- **B (ayrı tur):** Ağ/dosya kimliği düzeyinde yenilik tespiti ("bu süreç ilk kez
+  dış IP'ye bağlandı / ilk kez /etc'ye yazdı") — yeni yetenek.
+- **A2 (takip):** Öğrenilen profili sensör/diğer event'lere "bu süreç için yeni"
+  bağlamı olarak ilikleme (paketler-arası enrichment). Bu turda profil KORUNUR
+  ama enrichment wiring'i yapılmaz.
 
-## Rock 1 — Baseline severity demotion + engine-içi korelasyon + PID-bağımsız coalescing
+## Rock 1 — Baseline sapma alarmını timeline'dan kaldır, öğrenmeyi koru
+Tek dosya odağı: `internal/rules/engine.go` (+ `engine_test.go`).
 
-Tek dosya odağı: `internal/rules/engine.go` (+ `engine_test.go`). Üç parça:
-
-### A. Severity demotion
-`detectDeviationsLocked` (engine.go ~328) baseline sapma alarmının sabit
-`Severity: "medium"` değeri **`"low"`** olur. Böylece korele olmayan ham syscall
-yeniliği panelin varsayılan medium+ eşiğinin altına iner.
-
-### B. Engine-içi korelasyonla yükseltme
-Bir baseline sapması, YALNIZ aşağıdakilerden biri varsa `medium`'a yükselir
-(aksi halde `low` kalır):
-- Sapma kümesi kod-sabiti **riskli syscall seti**nden en az birini içeriyorsa
-  (ptrace, memfd_create, init_module, finit_module, delete_module, bpf, mount,
-  setns, unshare, socket, connect). Bu set execmon'ın hassas-event mantığıyla
-  aynı TTP ailesinden türetilir.
-- VEYA aynı süreç (aynı PID) o turda statik profil / lolbin alarmı da üretmişse
-  (Evaluate zaten iki katmanı da aynı turda görür; PID ile eşleştir).
-
-Yükseltme mantığı Evaluate içinde, iki katman da üretildikten sonra çalışır;
-paket-dışı bağımlılık yok.
-
-### C. PID-bağımsız coalescing + cooldown (yalnız baseline)
-- Dedup anahtarı baseline alarmları için `Source|PID|Reason`'dan
-  **`Source|Process|Reason`**'a iner (PID düşer): aynı süreç+sapma yeni PID'de
-  timeline'ı tekrar doldurmaz.
-- `prevKeys` yalnız ardışık turu bastırıyor; baseline için gerçek zaman
-  penceresi eklenir: `lastBaselinePublished map[string]time.Time` + kod-sabiti
-  cooldown (5 dk). Aynı baseline anahtarı pencere dolmadan tekrar publish
-  edilmez. `latest` (panel snapshot'ı) etkilenmez — yalnız timeline'a publish
-  akışı seyrelir.
-- Statik/lolbin alarmların dedup davranışı **değişmez** (PID + reason korunur);
-  birincil tespitin sadakati bozulmaz.
+1. `detectDeviationsLocked` artık **timeline alarmı ÜRETMEZ** (baseline sapması
+   Evaluate'in yayınladığı alert listesine girmez). Firefox/zsh gibi süreçlerin
+   ham syscall yeniliği hiç alarm olmaz.
+2. **Öğrenme ve profiller korunur**: `updateBaseline` gözlem toplamaya, finalize
+   etmeye, `candidateIsPoisoned` filtresine, disk kalıcılığına ve `/api/baseline`
+   snapshot'ına aynen devam eder. Baseline paneli (profiller, onaylılar, öğrenme
+   durumu) değişmez — yalnız alarm akışı kesilir.
+3. **Diğer katmanlara dokunulmaz**: statik profil (`checkProfile`), lolbin
+   (`checkLolbins`), Sigma (`internal/detect`), korelasyon (`internal/correlate`),
+   execmon güvenlik event'leri ve oto-tepki (`internal/respond`, correlation +
+   mass_delete tetikleyicisi) davranışsal olarak aynı kalır.
+4. `min_deviation_syscalls` / `ignore_processes` gibi baseline-sapma
+   ayarları artık alarm üretmediğinden işlevsizleşir; konfig şeması geriye uyumlu
+   bırakılır (kaldırma ayrı temizlik), yalnız sapma-alarmı yolu susar.
 
 ## Done looks like
-- Zararsız baseline sapması `low` severity üretir, panel default (medium+)
-  görünümünde çıkmaz.
-- Riskli-syscall içeren VEYA aynı PID'de statik/lolbin alarmı olan baseline
-  sapması `medium` üretir.
-- Aynı süreç+sapma yeni PID'de veya sonraki turlarda 5 dk içinde timeline'a
-  tekrar basılmaz.
-- Statik profil, lolbin, Sigma, korelasyon, eBPF event'leri ve oto-tepki
-  (correlation + mass_delete tetikleyicisi) **davranışsal olarak değişmez**.
+- Zararsız baseline sapması timeline'a HİÇ alarm basmaz (panelde 521→0 baseline).
+- `/api/baseline` hâlâ öğrenilen profilleri, onaylıları ve öğrenme durumunu döner.
+- Statik profil ve lolbin alarmları eskisi gibi üretilir ve severity'leri değişmez.
+- Sigma, korelasyon, sensör event'leri ve oto-tepki davranışı ölçülebilir biçimde
+  değişmez.
 
 ## Proof
 ```
 go test ./internal/rules/... -v
 go test ./... && go vet ./...
 ```
-Yeni/güncellenmiş testler (`engine_test.go`) kanıtlamalı:
-1. **demotion**: öğrenilmiş profil + zararsız yeni syscall → alarm `low`.
-2. **escalate-risky**: sapma kümesi riskli syscall içerir → `medium`.
-3. **escalate-corroborated**: aynı PID statik/lolbin alarmı da üretmiş → `medium`.
-4. **coalesce-pid**: aynı süreç+sapma iki farklı PID → timeline'a bir kez publish.
-5. **coalesce-cooldown**: aynı anahtar pencere içinde tekrar → publish yok;
-   pencere sonrası → tekrar publish.
-6. **no-impact**: statik profil alarmı hâlâ kendi severity'sinde; lolbin
-   severity'si değişmez; baseline demotion oto-tepki trigger'ını etkilemez
-   (respond yalnız correlation + mass_delete dinler — regresyonla doğrula).
+Testler (`engine_test.go`) kanıtlamalı:
+1. **no-baseline-alarm**: finalize edilmiş baseline + zararsız yeni syscall →
+   Evaluate baseline kaynaklı alarm yayınlamaz (publish sayısı 0).
+2. **profiller-korunur**: aynı senaryoda `BaselineSnapshot` öğrenilen profili ve
+   onaylıları hâlâ döndürür; öğrenme durumu bozulmaz.
+3. **statik-korunur**: yasaklı syscall yapan süreç hâlâ `checkProfile` alarmı
+   üretir (severity değişmez); lolbin kombinasyonu hâlâ alarm üretir.
+4. **respond-etkilenmez**: baseline yolunun susması oto-tepki trigger'ını
+   etkilemez (respond yalnız correlation + mass_delete dinler — regresyon).
 ```
