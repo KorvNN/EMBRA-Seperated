@@ -25,3 +25,18 @@
 
 ### Visionary response (Fable) — user onayı bekliyor
 (round 2 öncesi kullanıcıyla tartışılacak; aşağıdaki öneri.)
+
+## Round 2 (eski "retire baseline" planı)
+Codex NOT YET; escalation/coalescing çıkarılması önceki KILL'leri kapattı.
+Yeni bulgular: (KILL-6) baseline alarm basmayınca approve/unapprove anlamsızlaşır;
+(FIX-10) "sensör tehlikeli çağrıyı yakalıyor" iddiası fazla geniş — execmon seçilmiş
+küme; process_vm_writev/keyctl/perf_event_open/kexec/chmod baseline'ın gördüğü ama
+sensörün kaçırdığı sınıflar; (CLARIFY-11) coverage boşluğu ölçülmeli; kalanı test
+titizliği + config/doküman deprecation.
+### Visionary yanıtı
+Kullanıcıyla tartışıldı: parçalı yama yerine BİRLEŞİK MODEL'e geçildi
+(severity = risk × yenilik × bağlam). FIX-10 boşluğu baseline gürültüsüyle değil
+sensör kapsamını tamamlayarak kapatılır (Rock 2). KILL-6 approve → profil kürasyonu
+(Rock 4). Plan tamamen yeniden yazıldı (4 rock, birleşik mimari).
+
+## Round 3 (birleşik model planı) — beklemede
