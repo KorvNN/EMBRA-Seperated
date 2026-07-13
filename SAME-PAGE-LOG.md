@@ -40,3 +40,22 @@ sensör kapsamını tamamlayarak kapatılır (Rock 2). KILL-6 approve → profil
 (Rock 4). Plan tamamen yeniden yazıldı (4 rock, birleşik mimari).
 
 ## Round 3 (birleşik model planı) — beklemede
+
+## Round 3 (birleşik model) — Codex NOT YET, model onaylandı, rigor istendi
+41 bulgu; yön reddi yok. Yapısal olanlar plana işlendi:
+- Kimlik = device+inode+ns+start_time parmak izi (path/isim değil) → Adım 0.
+- Novelty ±1 kademe, düşük-risk cap medium, kritik sınıf floor (asla düşürme),
+  novelty durumları (unknown/learning/error → fail-safe base_risk).
+- Poisoning: yüksek-risk otomatik öğrenilmez (onay şart); başarılı-eylem (exit rc);
+  sticky pencere.
+- io_uring_setup KILL → "cover" değil kör-nokta ilanı (accept); gerçek op görünürlüğü
+  LSM adımı. chmod/bind best-effort/defer.
+- Rock 2 = tehdit→gözlemlenebilir→hook→kapsam→boşluk matrisi, her satır cover/defer/accept.
+- Fail-closed: probe durumu görünür, degraded; per-program attach izolasyonu.
+- Coupling: execmon'a enjekte novelty callback (rules'a doğrudan bağımlılık yok);
+  puanlanan olaylar whitelist (mass_delete/korelasyon severity değişmez).
+- Feature-gate: Adım 3'e kadar severity etkisi yok; her ara commit deploy edilebilir.
+### Visionary yanıtı
+Hepsi kabul; plan Adım 0 + 5 adım + açık puanlama karar tablosuna yeniden yazıldı.
+
+## Round 4 (titiz plan) — beklemede

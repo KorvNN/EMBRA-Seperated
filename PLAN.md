@@ -1,138 +1,166 @@
 # PLAN — Birleşik davranış tespit motoru (risk × yenilik × bağlam)
 
 ## Core Focus (tek cümle)
-EMBRA'nın çalışma-zamanı tespitini tek bir modele oturtmak: güvenlik-ilgili her
-eylem **öz riski × o süreç için yeni olup olmadığı × bağlamı (kullanıcı/yetki/
-hedef)** ile puanlanır; ham-syscall baseline'ın "yeni syscall = alarm" gürültü
-katmanı emekli edilir, değeri (süreç-normalliği) bu puanlamanın bir çarpanı olarak
-sensöre içerilir. Sigma ve korelasyon bu modelin yanında (dizisel/bilinen-kötü)
-kalır.
+EMBRA'nın çalışma-zamanı tespitini tek modele oturtmak: güvenlik-ilgili her eylem
+**öz riski × o süreç için yeni olup olmadığı (yenilik) × bağlamı** ile puanlanır;
+ham-syscall baseline'ın "yeni syscall = alarm" gürültüsü emekli edilir, değeri
+(süreç-normalliği) puanlamanın çarpanı olur. Sigma/korelasyon yanında kalır.
 
-## Neden (ölçülmüş, yere basan)
-- Şu an iki ayrı gürültülü katman var: baseline (521 medium alarm, hepsi zararsız,
-  0 TP) ve sensör (296 teknik-etiketli olay ama bazıları bağlamsız: ham soket
-  Firefox DNS thread'lerinde bile sabit high).
-- Baseline "yeni syscall mı?" sorusu düşük bilgili (read/write/mmap her yerde);
-  30 dk sonra donan profil her yeni kod yolunu "başlangıç anomalisi" yapar.
-- Doğru soru: "bu süreç, kendisi için YENİ ve öz-riskli bir eylem mi yaptı?"
-  Bu iki katmanın işini tek tutarlı puanda birleştirir.
-
-## Model
-Bir güvenlik-ilgili sensör olayının severity'si:
-
-    severity = base_risk(eylem_sınıfı)
-               ├─ novelty(süreç_kimliği, eylem_sınıfı)   // profil kaynağından
-               └─ context(kullanıcı, yetki, hedef_yolu, argüman)
-
-- `base_risk`: eylem sınıfının içsel riski (ör. process injection > mount).
-- `novelty`: bu süreç kimliği bu eylem sınıfını daha önce yaptı mı? (profil).
-  Yeni = yükseltir, bilinen-normal = düşürür.
-- `context`: setuid→root (critical) vs yetki bırakma (info) gibi mevcut bağlam
-  kuralları; hedef yol hassas mı; argüman riskli mi.
-
-Süreç kimliği = binary path + (mümkünse) parent zinciri; yalnız `comm` adı DEĞİL
-(Firefox "Web Content" hepsini birleştirme sorununu kapatır).
-
-## Mimari (katmanlar)
-1. **Sensör kapsam katmanı** (`bpf/` + `execmon/secevents`): güvenlik-ilgili
-   eylemlerin yetkili kümesi + öz risk + bağlam kuralları. Kapsam Rock 2'de
-   tamamlanır.
-2. **Süreç profili / yenilik kaynağı** (`internal/rules` baseline'dan evrilir):
-   süreç kimliği başına hangi eylem sınıflarının normal olduğunu öğrenir; kendi
-   alarmını BASMAZ, yalnız severity'ye `novelty` çarpanı verir.
-3. **Puanlama** (execmon severity kararı): olay severity'si = risk × novelty ×
-   context.
-4. **Sigma + korelasyon**: değişmez, yanında durur.
+## Neden (ölçülmüş)
+Şu an iki gürültülü katman var: baseline (521 medium, 0 gerçek tehdit) ve sensör
+(296 olay ama bazıları bağlamsız: ham soket Firefox DNS thread'inde bile high).
+Doğru soru "yeni syscall mı?" değil, "bu süreç kendisi için YENİ ve öz-riskli bir
+eylem mi yaptı?".
 
 ---
 
-## Rock 1 — Ham-syscall baseline'ı alarm kaynağından emekli et; profili yenilik-kaynağına çevir
-Odak: `internal/rules/engine.go`, `baseline.go` (+ testler).
+## Model ve puanlama karar tablosu (açık, tek uygulama)
+`severity = floor/cap kurallarıyla( base_risk(sınıf), novelty(kimlik,sınıf), context )`
+
+**base_risk** — eylem sınıfının içsel riski, ayrık kademe:
+`info(0) < low(1) < medium(2) < high(3) < critical(4)`.
+
+**novelty** — ayrık durumlar, her biri tanımlı:
+`normal` (bu kimlik bu sınıfı onaylı/olgun olarak yapmış) · `novel` (ilk kez) ·
+`learning` (kimlik henüz olgunlaşmadı) · `unknown` (kimlik çözülemedi) ·
+`disabled` (profil kapalı) · `error` (lookup hata/timeout).
+
+**Kurallar (değişmez):**
+1. **Yenilik tek başına risk üretmez:** en fazla **±1 kademe** oynatır.
+   `novel` → +1, `normal` → −1, diğerleri → 0 (fail-safe: base_risk aynen).
+2. **Düşük-risk tavanı:** `base_risk ≤ low` olan olay, yenilik yüzünden
+   **`medium`'u geçemez** (io_uring/perf/keyring/bind "yeni" diye high olmaz).
+3. **Kritik floor:** `base_risk ≥ high` sınıflar (process injection, kernel
+   tamper, root escalation) yenilikle **ASLA düşürülmez** (`normal` olsa bile
+   base_risk taban kalır — "alıştım" saldırıyı gizleyemez).
+4. **context vetosu:** bağlam kuralları (setuid→root critical, yetki bırakma info,
+   hedef hassas yol) base_risk'i override edebilir; yenilikten ÖNCE uygulanır.
+5. **fail-safe:** `unknown/learning/disabled/error` → severity = context'li
+   base_risk (yenilik etkisi yok). Eksik profil asla severity düşürmez.
+
+Bu tablo Adım 3'te saf fonksiyon + tam kombinasyon tablo-testi olarak kanıtlanır.
+
+---
+
+## Adım 0 — Ortak sözleşmeler: kimlik + eylem-sınıfı + puanlama arayüzü + feature-gate
+Diğer tüm adımlar bunun üstüne oturur; tek başına davranış değiştirmez.
+- **ProcessIdentity**: exec anında kernel verisinden `device+inode` (+ mümkünse
+  build-id/digest), `mount-ns/container`, ve `PID + start_time (task cookie)`.
+  Path yalnız **gösterim**; anahtar değil. Parent bir **bağlam özniteliği**, stabil
+  anahtarın parçası değil (systemd/shell/tarayıcı aynı binary'yi bölmesin).
+- **PID yaşam döngüsü**: identity `PID+start_time` ile anahtarlanır; exit'te
+  temizlik; PID reuse eski kimliği yeni sürece taşımaz.
+- **ActionClass taksonomisi**: syscall/olay → güvenlik eylem sınıfı eşlemesi
+  (ör. `proc_write_inject`, `keyring_access`, `kernel_module`, `raw_socket`).
+- **Scoring arayüzü**: `Score(class, noveltyState, context) → severity` (saf).
+- **Novelty arayüzü**: execmon'a **enjekte edilen değişmez callback**
+  `Novelty(identity, class) → state`; rules.Engine'e doğrudan bağımlılık YOK;
+  timeout/error → `error` durumu (fail-safe).
+- **Feature-gate**: yeni profil/puanlama üretimde severity'yi Adım 3 aktifleşene
+  kadar ETKİLEMEZ; her ara commit deploy edilebilir (kapı kapalı = eski davranış).
+- **Done/Proof:** arayüzler + contract testleri; identity çözümleme birim testi
+  (device+inode, ns, start_time, path-değişimi, symlink); feature-gate kapalıyken
+  severity'nin bit-aynı kaldığını gösteren test.
+
+## Adım 1 — Ham-syscall baseline'ı alarm kaynağından emekli et; yenilik-kaynağına çevir
+Odak: `internal/rules/engine.go`, `baseline.go`.
 - `detectDeviationsLocked` timeline alarmı üretmez; `updateBaseline` hazır durumda
-  ölü sapma taraması yapmadan doğrudan nil döner (gereksiz CPU yok).
-- Öğrenme/finalize/poisoning-guard (`candidateIsPoisoned`, LOLBin-finalize
-  ertelemesi)/disk kalıcılığı/`/api/baseline` snapshot AYNEN korunur.
-- Profil, süreç kimliği başına "hangi güvenlik-eylem sınıfları normal" sorusunu
-  yanıtlayacak biçimde sorgulanabilir bir API kazanır (`IsNovel(identity, class)`
-  gibi) — Rock 3 bunu tüketir.
-- Ölü config (`min_deviation_syscalls`, `ignore_processes`) parse edilmeye devam
-  eder ama açıkça **deprecated/no-op** işaretlenir (startup log + API görünür).
-- **Done:** zararsız baseline sapması 0 alarm; profiller/öğrenme/handler sözleşmesi
-  korunur; statik profil + lolbin + Sigma + korelasyon + respond davranışı değişmez.
-- **Proof:** `go test ./internal/rules/... -v && go test ./... && go vet ./...`
-  Testler: (a) publisher pozitif-kontrolü — aynı publisher'dan statik alarm ULAŞIR,
-  baseline sapması ULAŞMAZ; (b) profilde sapma gerçekten var ama alarm projeksiyonu
-  boş; (c) poisoning-guard + LOLBin-erteleme regresyonu; (d) `/api/baseline`
-  enabled/ready/processes/approved/finalized_at öğrenme öncesi+sonrası; (e) respond
-  yalnız correlation+mass_delete tetiklenir (bus entegrasyon).
+  ölü tarama yapmadan nil döner.
+- Profil veri modeli **kimlik → gözlenen eylem-sınıfları** olur (isim→syscall-seti
+  değil); Adım 0 kimliğini kullanır; disk şeması migrasyonu + geriye uyum.
+- **Öğrenme politikası (poisoning'e karşı):**
+  - **Yüksek-riskli sınıflar otomatik "normal" öğrenilmez** — yalnız açık kullanıcı
+    onayıyla normalleşir.
+  - **Yalnız başarılı eylem öğrenilir**: entry/exit korelasyonuyla return-code;
+    başarısız injection/kexec/chmod profile yazılmaz.
+  - Poisoning kararı öğrenme penceresinin **tamamındaki** güvenlik olaylarının
+    sticky durumuna dayanır (yalnız son-tur lolbin değil).
+- `min_deviation_syscalls`/`ignore_processes` **deprecated/no-op**; parse edilir,
+  health/API/log'da durum görünür.
+- **Novelty öğrenmesi kaynağı**: 10 sn polling snapshot kısa-ömürlü süreci kaçırır;
+  öğrenme aynı güvenlik-event akışından beslenir **veya** kaçırma oranı ölçülüp
+  açık degraded semantiği tanımlanır.
+- **Thread-safe lookup**: snapshot/version tabanlı; import/reset/approve/finalize
+  sırasında tutarlı; `read-score-publish-then-learn` sırası (ilk olay kendini
+  "normal" öğrenmesin); `go test -race` lifecycle testi.
+- **Done/Proof:** publisher pozitif-kontrol (statik alarm ulaşır, baseline sapması
+  ulaşmaz); poisoning-guard + başarılı-eylem-öğrenme + sticky-window regresyonu;
+  `/api/baseline` sözleşmesi; `go test ./... && go vet ./...`.
 
-## Rock 2 — Sensör kapsamını tamamla (gerçek, kapsamlı eBPF probe'ları)
-Odak: `bpf/syscall_counter.c` (+ `go generate ./internal/ebpf/`), `execmon/`.
-Aşağıdaki ATT&CK-eşlemeli tehdit yüzeyini instrument et. Her biri **opsiyonel**
-(çekirdek desteklemezse sessizce atlanır, mevcut desen). Probe tipi gerçekçi seçilir.
+## Adım 2 — Sensör kapsamı: tehdit→gözlemlenebilir→hook→kapsam→boşluk matrisi
+Odak: `bpf/*.c` (+ `go generate`), `execmon/`. Bir syscall listesi DEĞİL; her satır
+**cover / defer / accept** kararıyla işaretli. Her olay opsiyonel (yoksa **degraded**,
+sessiz atlama değil).
 
-| Sınıf | Syscall/olay | ATT&CK | Probe | Not |
+| Tehdit sınıfı | Gözlemlenebilir | Hook | Karar | Not |
 |---|---|---|---|---|
-| Process injection | process_vm_writev, process_vm_readv, pidfd_getfd | T1055 | tracepoint | ptrace zaten var; bunlar kör nokta |
-| Credential/keyring | keyctl, add_key, request_key | T1552/T1558 | tracepoint | |
-| Boot/kernel tamper | kexec_load, kexec_file_load, reboot | T1542/T1529 | tracepoint | finit/init/delete_module zaten var |
-| Perf/trace abuse | perf_event_open | T1055/T1014 | tracepoint | |
-| Attr/anti-forensics | chmod/fchmodat, chown ailesi, setxattr/removexattr (hassas yol) | T1222/T1070 | tracepoint + yol filtresi | |
-| Fileless exec | execveat(AT_EMPTY_PATH) | T1620 | tracepoint | memfd zaten var |
-| İzleme kaçışı | io_uring_setup | T1562 | tracepoint | bilinen syscall-monitoring kör noktası — açıkça işaretle |
-| FS gizleme | pivot_root, chroot | T1014/T1211 | tracepoint | mount zaten var |
-| Yetki | capset, setgroups | T1548 | tracepoint | setuid/setgid zaten var |
-| Backdoor dinleyici | bind/listen (sockaddr parse) | T1571 | tracepoint | roadmap'te ertelenmişti; kapsam kararı |
+| Bellek yazma injection | process_vm_writev | tracepoint+exit | cover | ayrı sınıf |
+| Bellek okuma | process_vm_readv | tracepoint | cover | farklı capability/intent |
+| Fd ele geçirme | pidfd_getfd | tracepoint | cover | hedef PID/UID context |
+| Keyring | keyctl/add_key/request_key | tracepoint | cover | T1552/T1558 |
+| Boot/kernel tamper | kexec_load/kexec_file_load/reboot | tracepoint+exit | cover | başarı şart |
+| Perf/trace abuse | perf_event_open | tracepoint | cover | capability etiketi |
+| Attr/anti-forensics | chmod/chown/setxattr | tracepoint | **best-effort** | dirfd/symlink/ns çözülmez → LSM'e bağımlı |
+| Fileless exec | execveat(AT_EMPTY_PATH) | tracepoint | cover | |
+| İzleme kör-noktası | io_uring op'ları | — | **accept (ilan)** | setup "cover" DEĞİL; op görünürlüğü LSM/audit adımı |
+| FS gizleme | pivot_root/chroot | tracepoint | cover | context'siz teknik etiketi verme |
+| Yetki | capset/setgroups | tracepoint | cover | |
+| W^X / shellcode | mprotect(PROT_EXEC) | tracepoint | **defer** | JIT gürültüsü, W→X durum takibi ister |
+| seccomp/prctl kaçış | prctl/seccomp | tracepoint | **defer** | context modeli ister |
+| userfaultfd exploit | userfaultfd | tracepoint | **defer** | |
+| eBPF map ops | bpf(MAP_*) | tracepoint | **defer** | PROG_LOAD zaten cover |
+| Backdoor dinleyici | bind+listen lifecycle | — | **defer** | socket state korelasyonu → netmon adımı |
+| Yıkıcı depolama | ioctl(BLK*) / truncate flood | tracepoint | **accept** | mass_delete zaten cover |
 
-- Her yeni olay için: kernel-tarafı ucuz filtre (mevcut prefix/istek-kodu deseni),
-  userspace'te insan-okur mesaj + öz risk + teknik etiketi.
-- **LSM/kprobe alt-katman (bu rock'ta DEĞİL, matris satırı):** TOCTOU-güvenli yol
-  çözümü ve derin hook'lar `BPF_LSM` ister; ayrı rock (roadmap Faz ilerisi). Bu
-  rock tracepoint ile ulaşılabilir yüzeyi kapsar.
-- **Done:** matristeki tracepoint-ulaşılabilir sınıflar event üretir, teknik
-  etiketli, çekirdek desteklemezse atlanır; `bpf2go` yeniden üretildi.
-- **Proof:** `go generate ./internal/ebpf/ && go build ./... && go test ./...`;
-  clang eBPF derlemesi (CI'daki gibi); sınıflandırma saf-fonksiyon + tablo testi;
-  mümkün olan sınıflar için `scripts/simulate-detections.sh`'e güvenli tetikleyici.
+- Her cover: kernel-tarafı ucuz filtre + userspace insan-okur mesaj + öz risk;
+  **teknik etiketi yalnız context yeterliyse**, aksi halde capability etiketi.
+- **Fail-closed:** probe attach durumu health/API/metric'te görünür; zorunlu
+  yüksek-risk probe eksikse **degraded**. **Per-program attach izolasyonu**: bir
+  attach hatası tüm collector'ı düşürmez. Dropped-event sayaçları.
+- **Done/Proof:** matris satırları (cover) event üretir, teknik/capability etiketli;
+  `go generate ./internal/ebpf/ && go build ./... && go test ./...`; clang eBPF
+  derlemesi; eksik-tracepoint kernel fixture testi (skip/degraded assertion);
+  yetkili CI'da en az iki kernel-yeteneği profili.
 
-## Rock 3 — Risk × yenilik × bağlam puanlaması (modelin kalbi)
-Odak: `execmon/secevents.go` severity kararı + Rock 1'in yenilik-kaynağı.
-- Her sensör olayının severity'si sabit yerine `base_risk × novelty × context`
-  ile hesaplanır. Yenilik, Rock 1'in `IsNovel(identity, class)` kaynağından gelir.
-- Ham soket örneği: Firefox DNS thread'i için bilinen-normal → düşük; hiç
-  açmamış süreç → high. mount: systemd credential churn bilinen-normal → düşük.
-- `base_risk` ve context kuralları kod-sabiti + tablo-testli; **yeni config knob'u
-  yok** (kullanıcı "az parametre" istedi).
-- **Done:** ölçülen FP olayları (ham soket Firefox DNS, mount systemd) düşük
-  severity'ye iner; gerçek-yeni riskli eylem high/critical kalır; öz-riski yüksek
-  eylem yenilik bilinmese bile taban severity'nin altına düşmez (fail-safe).
-- **Proof:** `go test ./internal/collector/execmon/... -v`; tablo testi: (sınıf ×
-  yeni/normal × bağlam) → beklenen severity; ölçülen 33 ham-soket + 91 mount FP
-  senaryosunu replay et, düşük severity doğrula; gerçek saldırı senaryosu high.
+## Adım 3 — Puanlama (risk × yenilik × bağlam) — modelin kalbi
+Odak: `execmon/secevents.go` severity kararı; Adım 0 Score/Novelty arayüzleri.
+- Yukarıdaki **karar tablosu** uygulanır. Novelty Adım 0 callback'inden gelir.
+- **Puanlanan olay türleri whitelist'lenir:** mass_delete ve korelasyon-girdisi
+  olaylarının severity'si DEĞİŞMEZ (respond/korelasyon sözleşmesi korunur).
+- **Done/Proof:** (sınıf × novelty-durumu × context) tam kombinasyon tablo-testi
+  floor/cap/veto/fail-safe kurallarını kanıtlar; BPF fixture'dan decode→identity→
+  novelty→score→publish uçtan uca event testi; ölçülen 33 ham-soket + 91 mount FP
+  senaryosu düşük severity'ye iner, gerçek-yeni riskli eylem high/critical kalır;
+  beklenen değerler **bağımsız, elle onaylı tehdit-senaryo manifesti**nden (model
+  sabitinden değil); önce/sonra FP/TP confusion matrix raporu.
 
-## Rock 4 — Onay/UI/config/doküman'ı modele uydur
+## Adım 4 — Onay/UI/config/doküman'ı modele uydur
 Odak: `internal/api`, `frontend/`, `configs/rules.yaml`, `docs/`.
-- "Onayla/Onayı kaldır" yeniden tanımlanır: "bu eylem sınıfı bu süreç için
-  normaldir" (yenilik çarpanını düşürür) = profil kürasyonu. Enrichment gelene
-  kadar anlamsız kalan aksiyon yoksa gizlenir.
-- Deprecated config açıkça işaretlenir; Baseline paneli/API yorumları/DETECTIONS/
-  ROADMAP yeni modeli anlatır (profil = yenilik kaynağı, alarm değil).
-- **Done:** UI/doküman modelle tutarlı; ölü kontrol kullanıcıya etkisiz görünmez.
-- **Proof:** `cd frontend && tsc --noEmit && npm run lint && npm run build`;
-  `/api/baseline` + onay uçları güncel sözleşme testi.
+- "Onayla" = "bu eylem sınıfı bu kimlik için normaldir" (yenilik çarpanını düşürür)
+  = profil kürasyonu; UI **tam identity fingerprint'ini** gösterir, onay binary
+  sürümü/container sınırıyla scope'lanır (path devralma güveni miras alamaz).
+- Deprecated config health/API'de görünür + dokümante migration + kaldırılma sürümü.
+- Baseline paneli/DETECTIONS/ROADMAP yeni modeli anlatır.
+- **Done/Proof:** approve→persist→restart→event→severity düşüşü ve unapprove→geri
+  dönüş uçtan uca; frontend `tsc/lint/build`; `/api/baseline`+onay sözleşme testi.
 
 ---
 
-## Kısıtlar (yere basan)
-- eBPF C değişimi (Rock 2) `go generate ./internal/ebpf/` (bpf2go) + **sudo restart**
-  ister; kullanıcı restart yapar. Yeni tracepoint'ler CO-RE, opsiyonel (yoksa atla).
-- "izler ve önerir": sistem değiştirilmez; oto-tepki varsayılan kapalı kalır.
-- Tehdit lookup'ları lokal; hedefler dışarı gönderilmez.
-- Tek yazar commit; her rock ayrı commit, kullanıcı-kapılı.
+## Kesişen ilkeler
+- **Deploy edilebilirlik:** her ara commit feature-gate arkasında deploy edilebilir;
+  Adım 3 aktifleşene kadar yeni profil severity'yi etkilemez.
+- **Fail-closed > fail-open:** eksik güvenlik kapsamı sağlıklı görünmez; degraded.
+- **Kimlik = parmak izi:** device+inode+ns+start_time; path/isim yalnız gösterim.
+- **Coupling:** execmon → rules doğrudan bağımlı olmaz; enjekte novelty callback.
 
-## Kapsam DIŞI (ayrı iş / gelecek)
-- **B — ağ/dosya kimliği yeniliği**: "ilk kez dış IP'ye bağlandı / ilk kez /etc'ye
-  yazdı" (netmon/dnsmon profili). Ayrı yetenek, model bunu da besleyecek biçimde
-  tasarlandı ama bu turda değil.
-- **BPF_LSM derin hook katmanı** (TOCTOU-güvenli yol) — ayrı rock.
-- Süreç profilini kalıcı çok-oturum kimlikle merkezi moda taşımak.
+## Kısıtlar
+- eBPF C değişimi (Adım 2) `go generate ./internal/ebpf/` + **sudo restart** ister.
+- "izler ve önerir"; oto-tepki varsayılan kapalı. Tehdit lookup lokal.
+- Tek yazar commit; her adım ayrı, kullanıcı-kapılı.
+
+## Kapsam DIŞI (önkoşul-bağlı takip işleri)
+- **BPF_LSM derin hook** (TOCTOU-güvenli yol; chmod/bind/io_uring-op görünürlüğü) —
+  tracepoint sürümü açık kapsam sınırlarıyla ship edilir, bu iş onun önkoşuludur.
+- **Ağ/dosya nesne yeniliği** ("ilk kez dış IP / ilk kez /etc'ye yaz") — netmon/
+  dnsmon profili; model bunu besleyecek biçimde tasarlandı.
+- W^X, seccomp/prctl, userfaultfd, eBPF map ops, bind/listen — matriste `defer`.
