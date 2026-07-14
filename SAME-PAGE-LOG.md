@@ -59,3 +59,19 @@ sensör kapsamını tamamlayarak kapatılır (Rock 2). KILL-6 approve → profil
 Hepsi kabul; plan Adım 0 + 5 adım + açık puanlama karar tablosuna yeniden yazıldı.
 
 ## Round 4 (titiz plan) — beklemede
+
+## Round 4 — Codex NOT YET, 17 FIX (red yok), plana işlendi
+- Kimlik ayrımı: kalıcı=device+inode+ns; PID+start_time yalnız yaşam-döngüsü.
+- Migrasyon: eski dosya yedek + sıfırdan öğren (kırılgan dönüşüm yok).
+- Atomik rollout: Adım 1–3 tek kapı, dormant iner, zorunlu probe sağlıklı+puanlama
+  hazır iken atomik açılır.
+- Puanlama: kesin pseudocode + context kuralları tiplenmiş (override/hard_floor/cap).
+- Poisoning: otomatik olgunlaşma yalnız düşük-risk+temiz dönem; medium+ onay/benign
+  provenance; başarılı-eylem tüm sınıflarda entry/exit; sınıf-bazlı sticky quarantine.
+- Kapsam dürüstlüğü: yıkıcı depolama=defer (mass_delete tetiklemez); chmod=partial;
+  taksonomi cover/partial/defer/accept.
+- Fail-closed: zorunlu-probe kümesi; eksikse kapı KAPALI; readiness sinyalleri.
+- Whitelist: exact event-type; raw_socket puanlanır ama korelasyon canonical fields
+  bit-aynı; her zincir input bit-eşdeğerlik testi.
+
+## Round 5 (titiz plan v2) — beklemede
