@@ -88,3 +88,12 @@ whitelist + immutable canonical (scored kopya/base_severity); Adım 4 aktivasyon
 ## Sonuç — round cap (5) doldu
 Karar KULLANICIYA ait (Owner's Box, Rule 4). Traj-yakınsama net; Visionary önerisi:
 9 düzeltme işlendi, plan inşaya hazır → USER OVERRIDE: SAME PAGE ile Adım 0'a geç.
+
+## Round 6 — Codex NOT YET, 3 bulgu (2 FIX + 1 DEFER), işlendi
+- Degraded fallback: degraded'da legacy baseline yeniden aç (asla kör kalma).
+- event.Type whitelist gerçek tablo olarak yazıldı (score: file_open/ptrace/setid/
+  kmod/memfd/bpf/setgid/mount/namespace/rawsock/unlink+Adım2; preserve: mass_delete/
+  net_connect/dns_query/alert/process_exec/exit; defer: ağ-nesnesi yeniliği→B).
+- Proof netleşti: legacy persistence bit-aynı; shadow store tek izinli yan etki.
+
+## Round 7 (v4) — beklemede

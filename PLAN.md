@@ -127,13 +127,20 @@ sessiz atlama DEĞİL — sağlık sinyaline yansır.
 ## Adım 3 — Puanlama (risk × yenilik × bağlam) — modelin kalbi + atomik açılış
 Odak: `execmon/secevents.go`; Adım 0 arayüzleri.
 - Karar tablosu uygulanır; novelty Adım 0 callback'inden.
-- **Puanlanan olay türleri — normatif tablo:** TÜM `event.Type` değerleri
-  `score / preserve / defer` kararıyla açıkça listelenir. Puanlama **immutable
-  canonical event'i değiştirmez**: scored timeline **kopyası** üretilir veya ayrı
-  `base_severity` alanı tutulur; korelasyon/respond canonical event'i (type/fields/
-  base_severity) bit-aynı görür (subscriber-sırası/race yok). `raw_socket` timeline'da
-  bağımsız puanlanır (Firefox raw-socket düşer) ama korelasyon canonical'ı bozulmaz.
-  Bus contract testi + her zincir input bit-eşdeğerlik testi.
+- **Puanlanan olay türleri — normatif tablo (mevcut event.Type):**
+  - **score** (novelty×context uygulanır): `file_open`, `ptrace`, `setid`, `kmod`,
+    `memfd`, `bpf`, `setgid`, `mount`, `namespace`, `rawsock`, `unlink` + Adım-2'nin
+    yeni sensör sınıfları (proc_vm_*, pidfd_getfd, keyring, kexec, perf, execveat,
+    capset/setgroups, pivot_root/chroot).
+  - **preserve** (severity DEĞİŞMEZ — respond/korelasyon/threat girdisi):
+    `mass_delete` (respond tetikçisi), `net_connect` (korelasyon zinciri girdisi),
+    `dns_query` (IOC eşleşmesi), `alert` (motorun kendi çıktısı), `process_exec`/
+    `process_exit` (kimlik/yaşam-döngüsü).
+  - **defer**: `net_connect`/`dns_query` üzerinden ağ-nesnesi yeniliği → B işi.
+- Puanlama **immutable canonical event'i değiştirmez**: scored timeline **kopyası**
+  üretilir veya ayrı `base_severity` alanı tutulur; korelasyon/respond canonical'ı
+  (type/fields/base_severity) bit-aynı görür (subscriber-sırası/race yok). Bus
+  contract testi + her zincir input bit-eşdeğerlik testi.
 - **Atomik rollout:** Adım 1–3 commit'leri kapı KAPALI (dormant) iner; kapı yalnız
   *zorunlu probe'lar sağlıklı + puanlama hazır* iken açılır — baseline emekliliği +
   yeni severity aynı anda devreye girer, yarım-açık boşluk yok.
@@ -159,6 +166,9 @@ Odak: `internal/api`, `frontend/`, `configs/rules.yaml`, `docs/`.
   yönlü** ve açık koşullu (zorunlu probe sağlıklı + puanlama hazır + Adım 4 dormant-
   deploy edilmiş). Aktivasyon sonrası zorunlu probe sağlığı düşerse **degraded**'a
   geçer (salınım yok); geri dönüş açık **rollback prosedürü**yle.
+- **Degraded fallback (asla kör kalma):** degraded durumda **legacy baseline yeniden
+  etkinleştirilir** (veya eşdeğer yedek sensör) — zorunlu injection/kernel-tamper
+  coverage geri gelene dek görünürlük korunur. Panelde durum açıkça gösterilir.
 - **Gate KAPALI = bugünkü davranış, aynen:** legacy baseline alarmı SÜRER; yeni
   severity YOK. Emeklilik ve yeni puanlama yalnız atomik aktivasyon branch'inde
   gerçekleşir — legacy ve yeni yollar gate ile açıkça dallanır.
@@ -167,7 +177,8 @@ Odak: `internal/api`, `frontend/`, `configs/rules.yaml`, `docs/`.
 - **Adım 4 (UI/onay/doküman) aktivasyonun readiness önkoşuludur** — gate açılmadan
   önce dormant deploy edilir; aktif model yanlış UI/onay davranışı sunmaz.
 - Her ara adımın gate-kapalı proof'u: uçtan uca event seti, severity, respond/
-  korelasyon çıktısı ve persistence diff'i bugünle bit-aynı.
+  korelasyon çıktısı bugünle bit-aynı; **legacy persistence bit-aynı** — versioned
+  shadow store izin verilen **tek** ek yan etkidir.
 
 ## Kesişen ilkeler
 - **Fail-closed:** zorunlu probe yoksa kapı açılmaz.
