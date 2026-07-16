@@ -75,3 +75,16 @@ Hepsi kabul; plan Adım 0 + 5 adım + açık puanlama karar tablosuna yeniden ya
   bit-aynı; her zincir input bit-eşdeğerlik testi.
 
 ## Round 5 (titiz plan v2) — beklemede
+
+## Round 5 (SON tur, cap) — Codex NOT YET, 9 FIX (red yok), plana işlendi
+Yakınsama: tur1 fundamental → tur5 köşe-durum. Hiçbir turda yön reddi olmadı.
+İşlenen 9: floor>cap ⇒ cap=max(classCap,floor); kimliğe inode-gen/ctime+digest;
+readiness=attach+heartbeat/canary (gerçek-event değil); dormant/active/degraded
+durum makinesi + tek-yön aktivasyon + rollback; gate-kapalı=legacy baseline sürer;
+yeni profil versioned shadow store (legacy dosyaya dokunma); normatif event.Type
+whitelist + immutable canonical (scored kopya/base_severity); Adım 4 aktivasyon
+önkoşulu.
+
+## Sonuç — round cap (5) doldu
+Karar KULLANICIYA ait (Owner's Box, Rule 4). Traj-yakınsama net; Visionary önerisi:
+9 düzeltme işlendi, plan inşaya hazır → USER OVERRIDE: SAME PAGE ile Adım 0'a geç.

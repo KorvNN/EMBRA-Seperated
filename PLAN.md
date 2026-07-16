@@ -29,9 +29,9 @@ Kademeler: `info(0) < low(1) < medium(2) < high(3) < critical(4)`.
 r  = base_risk(class)
 r  = apply_context_overrides(r, ctx)          # setuid→root=critical, yetki bırak=info
 floor = hard_floor(class, ctx)                # kritik sınıf/context (injection, kexec, root)
-cap   = class_cap(class)                       # düşük base-risk ⇒ cap=medium
-d = (novel:+1, normal:-1, else:0)              # unknown/learning/disabled/error ⇒ 0 (fail-safe)
-r = clamp(r + d, floor, cap)                   # yenilik yalnız [floor,cap] içinde oynar
+cap   = max(class_cap(class), floor)          # HARD-FLOOR CAP'e üstün: floor>cap ise floor kazanır
+d = (novel:+1, normal:-1, else:0)             # unknown/learning/disabled/error ⇒ 0 (fail-safe)
+r = clamp(r + d, floor, cap)                  # yenilik yalnız [floor,cap] içinde oynar
 severity = r
 ```
 Sonuç: yenilik tek başına risk üretmez (±1 kademe); düşük-risk olay "yeni" diye
@@ -43,9 +43,11 @@ kombinasyon** tablo-testiyle kanıtlanır.
 
 ## Adım 0 — Ortak sözleşmeler: kimlik + sınıf + puanlama arayüzü + aktivasyon kapısı
 Tek başına davranış değiştirmez.
-- **Kalıcı executable kimliği** = `device+inode + mount-ns/container` (+ mümkünse
-  build-id/digest). Path/isim yalnız **gösterim**. Bu, çalıştırmalar arası öğrenmeyi
-  yeniden kullanılabilir kılar.
+- **Kalıcı executable kimliği** = `device+inode + inode generation/ctime +
+  mount-ns/container` (+ tercihen exec-time digest/build-id). Path/isim yalnız
+  **gösterim**. İçerik yerinde değişirse (inode reuse / ctime / digest) yeni profil
+  başlatılır — eski normallik zararlı yeni binary'ye miras kalmaz. Bu, çalıştırmalar
+  arası öğrenmeyi yeniden kullanılabilir kılar.
 - **Geçici yaşam-döngüsü anahtarı** = `PID + start_time (task cookie)` — yalnız
   olayları doğru executable örneğine bağlar; exit'te temizlenir; PID reuse eski
   kimliği taşımaz. (Kalıcı kimlik ≠ yaşam-döngüsü anahtarı — ikisi ayrı.)
@@ -114,9 +116,10 @@ sessiz atlama DEĞİL — sağlık sinyaline yansır.
 - **Zorunlu-probe kümesi** açıkça tanımlı (injection + kernel-tamper). **Aktivasyon
   kapısı, zorunlu probe eksik/sağlıksızsa KAPALI kalır** (fail-closed; degraded
   görünürlük tek başına yetmez).
-- **Readiness sinyali** = attach + per-class son-event + decode-error + dropped-event
-  + identity-resolution-error. Per-program attach izolasyonu (bir hata collector'ı
-  düşürmez).
+- **Readiness sinyali** = attach/link durumu + ring-buffer heartbeat/güvenli canary
+  + decode-error + dropped-event + identity-resolution-error. (Gerçek tehdit olayı
+  değil — temiz sistemde injection/kexec hiç olmaz; "son-event" yalnız telemetri.)
+  Per-program attach izolasyonu (bir hata collector'ı düşürmez).
 - **Done/Proof:** `go generate && go build ./... && go test ./...`; clang eBPF
   derlemesi; eksik-tracepoint kernel fixture (skip/degraded); yetkili CI'da ≥2
   kernel-yeteneği profili + explicit degraded assertion.
@@ -124,11 +127,13 @@ sessiz atlama DEĞİL — sağlık sinyaline yansır.
 ## Adım 3 — Puanlama (risk × yenilik × bağlam) — modelin kalbi + atomik açılış
 Odak: `execmon/secevents.go`; Adım 0 arayüzleri.
 - Karar tablosu uygulanır; novelty Adım 0 callback'inden.
-- **Puanlanan olay türleri EXACT whitelist:** `raw_socket` gibi timeline olayları
-  bağımsız puanlanır (Firefox raw-socket düşer); ama korelasyona giden **canonical
-  risk/type/fields bit-aynı** kalır. Mass_delete ve her korelasyon-girdisi olayının
-  type/fields sözleşmesi puanlama açıkken bit-eşdeğer test edilir → respond ve 6
-  zincir davranışı korunur.
+- **Puanlanan olay türleri — normatif tablo:** TÜM `event.Type` değerleri
+  `score / preserve / defer` kararıyla açıkça listelenir. Puanlama **immutable
+  canonical event'i değiştirmez**: scored timeline **kopyası** üretilir veya ayrı
+  `base_severity` alanı tutulur; korelasyon/respond canonical event'i (type/fields/
+  base_severity) bit-aynı görür (subscriber-sırası/race yok). `raw_socket` timeline'da
+  bağımsız puanlanır (Firefox raw-socket düşer) ama korelasyon canonical'ı bozulmaz.
+  Bus contract testi + her zincir input bit-eşdeğerlik testi.
 - **Atomik rollout:** Adım 1–3 commit'leri kapı KAPALI (dormant) iner; kapı yalnız
   *zorunlu probe'lar sağlıklı + puanlama hazır* iken açılır — baseline emekliliği +
   yeni severity aynı anda devreye girer, yarım-açık boşluk yok.
@@ -150,9 +155,17 @@ Odak: `internal/api`, `frontend/`, `configs/rules.yaml`, `docs/`.
 ---
 
 ## Atomik rollout ve deploy edilebilirlik
-- Adım 0 arayüz/kimlik: davranış değişmez, tek başına deploy edilebilir.
-- Adım 1–3: her commit kapı KAPALI iner (gözlemlenebilir davranış = bugün). Kapı,
-  zorunlu probe'lar sağlıklı + puanlama hazır olunca **atomik** açılır.
+- **Durum makinesi (persisted):** `dormant → active → degraded`. Aktivasyon **tek
+  yönlü** ve açık koşullu (zorunlu probe sağlıklı + puanlama hazır + Adım 4 dormant-
+  deploy edilmiş). Aktivasyon sonrası zorunlu probe sağlığı düşerse **degraded**'a
+  geçer (salınım yok); geri dönüş açık **rollback prosedürü**yle.
+- **Gate KAPALI = bugünkü davranış, aynen:** legacy baseline alarmı SÜRER; yeni
+  severity YOK. Emeklilik ve yeni puanlama yalnız atomik aktivasyon branch'inde
+  gerçekleşir — legacy ve yeni yollar gate ile açıkça dallanır.
+- **Yeni profil ayrı versioned shadow store'da** tutulur; legacy baseline dosyasına
+  aktivasyona kadar DOKUNULMAZ (persistence diff bugünle bit-aynı kalır).
+- **Adım 4 (UI/onay/doküman) aktivasyonun readiness önkoşuludur** — gate açılmadan
+  önce dormant deploy edilir; aktif model yanlış UI/onay davranışı sunmaz.
 - Her ara adımın gate-kapalı proof'u: uçtan uca event seti, severity, respond/
   korelasyon çıktısı ve persistence diff'i bugünle bit-aynı.
 
