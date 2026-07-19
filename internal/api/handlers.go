@@ -29,21 +29,65 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// HealthHandler, event bus teslimat kayıplarını görünür kılar. Bus publish'i
-// bloklamaz; dolu abone kuyruğunda teslimat düşerse status degraded olur.
-func HealthHandler(b *bus.Bus) http.HandlerFunc {
+type statsSource interface {
+	Stats() (readErrs, decodeErrs uint64)
+}
+
+type probeSummary struct {
+	Attached int                `json:"attached"`
+	Total    int                `json:"total"`
+	Failed   []ebpf.ProbeStatus `json:"failed"`
+}
+
+// healthStatus, telemetri bütünlüğü sinyallerinden sağlık kararını saf biçimde üretir.
+func healthStatus(probes []ebpf.ProbeStatus, dropped, readErrs, decodeErrs uint64) string {
+	if dropped > 0 || readErrs > 0 || decodeErrs > 0 {
+		return "degraded"
+	}
+	for _, probe := range probes {
+		if probe.Required && !probe.Attached {
+			return "degraded"
+		}
+	}
+	return "ok"
+}
+
+func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
+	summary := probeSummary{Total: len(probes), Failed: []ebpf.ProbeStatus{}}
+	for _, probe := range probes {
+		if probe.Attached {
+			summary.Attached++
+		} else {
+			summary.Failed = append(summary.Failed, probe)
+		}
+	}
+	return summary
+}
+
+// HealthHandler, probe attach sonuçları ile userspace teslimat/okuma/çözümleme
+// kayıplarını görünür kılar.
+func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, monitors ...statsSource) http.HandlerFunc {
 	type response struct {
-		Status            string `json:"status"`
-		DroppedDeliveries uint64 `json:"dropped_deliveries"`
+		Status            string       `json:"status"`
+		DroppedDeliveries uint64       `json:"dropped_deliveries"`
+		Probes            probeSummary `json:"probes"`
+		ReadErrors        uint64       `json:"read_errors"`
+		DecodeErrors      uint64       `json:"decode_errors"`
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		dropped := b.Dropped()
-		status := "ok"
-		if dropped > 0 {
-			status = "degraded"
+		var readErrs, decodeErrs uint64
+		for _, monitor := range monitors {
+			reads, decodes := monitor.Stats()
+			readErrs += reads
+			decodeErrs += decodes
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response{Status: status, DroppedDeliveries: dropped})
+		json.NewEncoder(w).Encode(response{
+			Status:            healthStatus(probes, dropped, readErrs, decodeErrs),
+			DroppedDeliveries: dropped, Probes: summarizeProbes(probes),
+			ReadErrors: readErrs, DecodeErrors: decodeErrs,
+		})
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -56,9 +57,11 @@ const (
 
 // Monitor, ring buffer okuyucusunu yönetir.
 type Monitor struct {
-	rd      *ringbuf.Reader
-	publish func(*event.Event)
-	users   sync.Map // uid (string) -> kullanıcı adı önbelleği
+	rd         *ringbuf.Reader
+	publish    func(*event.Event)
+	users      sync.Map // uid (string) -> kullanıcı adı önbelleği
+	readErrs   atomic.Uint64
+	decodeErrs atomic.Uint64
 }
 
 // New, verilen ring buffer map'i için bir Monitor oluşturur.
@@ -78,10 +81,12 @@ func (m *Monitor) Run() {
 			if errors.Is(err, ringbuf.ErrClosed) {
 				return
 			}
+			m.readErrs.Add(1)
 			continue
 		}
 		var pe procEvent
 		if err := binary.Read(bytes.NewReader(record.RawSample), binary.LittleEndian, &pe); err != nil {
+			m.decodeErrs.Add(1)
 			continue
 		}
 		ev := toEvent(&pe, m.username(pe.UID))
@@ -94,6 +99,11 @@ func (m *Monitor) Run() {
 
 // Close, okuyucuyu kapatır ve Run()'ı sonlandırır.
 func (m *Monitor) Close() error { return m.rd.Close() }
+
+// Stats, userspace ring-buffer okuma ve çözümleme hata toplamlarını döndürür.
+func (m *Monitor) Stats() (readErrs, decodeErrs uint64) {
+	return m.readErrs.Load(), m.decodeErrs.Load()
+}
 
 // username, uid'yi kullanıcı adına çevirir (önbellekli).
 func (m *Monitor) username(uid uint32) string {

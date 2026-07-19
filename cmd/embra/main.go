@@ -89,7 +89,7 @@ func main() {
 	base := findBase()
 
 	// 1. eBPF programını yükle
-	objs, links, err := ebpf.LoadAndAttach()
+	objs, links, probeManifest, err := ebpf.LoadAndAttach()
 	if err != nil {
 		clog.Fatal("eBPF", err)
 	}
@@ -344,7 +344,7 @@ func main() {
 	}))
 
 	// Salt-okunur API rotaları (token gerektirmez)
-	r.Get("/api/health", api.HealthHandler(b))
+	r.Get("/api/health", api.HealthHandler(b, probeManifest, nm, em))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))

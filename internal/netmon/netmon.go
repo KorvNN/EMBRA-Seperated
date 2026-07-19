@@ -12,6 +12,7 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -50,8 +51,10 @@ type Monitor struct {
 	threats *threat.DB
 	publish func(*event.Event) // timeline'a event basar (nil olabilir)
 
-	mu    sync.RWMutex
-	table map[string]*Connection
+	mu         sync.RWMutex
+	table      map[string]*Connection
+	readErrs   atomic.Uint64
+	decodeErrs atomic.Uint64
 }
 
 // New, verilen ring buffer map'i ve threat DB ile bir Monitor oluşturur.
@@ -78,11 +81,13 @@ func (m *Monitor) Run() {
 			if errors.Is(err, ringbuf.ErrClosed) {
 				return
 			}
+			m.readErrs.Add(1)
 			continue
 		}
 
 		var ev connEvent
 		if err := binary.Read(bytes.NewReader(record.RawSample), binary.LittleEndian, &ev); err != nil {
+			m.decodeErrs.Add(1)
 			continue
 		}
 		m.handle(&ev)
@@ -92,6 +97,11 @@ func (m *Monitor) Run() {
 // Close, ring buffer okuyucusunu kapatır ve Run()'ı sonlandırır.
 func (m *Monitor) Close() error {
 	return m.rd.Close()
+}
+
+// Stats, userspace ring-buffer okuma ve çözümleme hata toplamlarını döndürür.
+func (m *Monitor) Stats() (readErrs, decodeErrs uint64) {
+	return m.readErrs.Load(), m.decodeErrs.Load()
 }
 
 func (m *Monitor) handle(ev *connEvent) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"embra/internal/bus"
+	"embra/internal/ebpf"
 	"embra/internal/event"
 	"embra/internal/respond"
 	"embra/internal/rules"
@@ -64,18 +65,83 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
 
 func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b := bus.New()
-	rec := serve(HealthHandler(b), http.MethodGet, "/api/health", "")
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok","dropped_deliveries":0}` {
+	probes := []ebpf.ProbeStatus{{Group: "sched", Name: "exec", Required: true, Attached: true}}
+	rec := serve(HealthHandler(b, probes), http.MethodGet, "/api/health", "")
+	var initial map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || initial["status"] != "ok" || initial["dropped_deliveries"] != float64(0) {
 		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	for _, field := range []string{"probes", "read_errors", "decode_errors"} {
+		if _, ok := initial[field]; !ok {
+			t.Fatalf("yeni alan eksik: %s (%s)", field, rec.Body.String())
+		}
 	}
 
 	// Buffer 1: ilk teslimat kuyruğa girer, ikincisi bloklamadan düşer.
 	b.Subscribe(1)
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
-	rec = serve(HealthHandler(b), http.MethodGet, "/api/health", "")
-	if strings.TrimSpace(rec.Body.String()) != `{"status":"degraded","dropped_deliveries":1}` {
+	rec = serve(HealthHandler(b, probes), http.MethodGet, "/api/health", "")
+	var dropped map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &dropped); err != nil {
+		t.Fatal(err)
+	}
+	if dropped["status"] != "degraded" || dropped["dropped_deliveries"] != float64(1) {
 		t.Fatalf("drop health cevabına yansımadı: %q", rec.Body.String())
+	}
+}
+
+type fakeStats struct{ reads, decodes uint64 }
+
+func (s fakeStats) Stats() (uint64, uint64) { return s.reads, s.decodes }
+
+func TestHealthStatusTelemetrySignals(t *testing.T) {
+	healthy := []ebpf.ProbeStatus{{Required: true, Attached: true}}
+	tests := []struct {
+		name                   string
+		probes                 []ebpf.ProbeStatus
+		dropped, reads, decode uint64
+		want                   string
+	}{
+		{"sağlıklı", healthy, 0, 0, 0, "ok"},
+		{"zorunlu eksik", []ebpf.ProbeStatus{{Required: true}}, 0, 0, 0, "degraded"},
+		{"drop", healthy, 1, 0, 0, "degraded"},
+		{"okuma", healthy, 0, 1, 0, "degraded"},
+		{"decode", healthy, 0, 0, 1, "degraded"},
+		{"opsiyonel eksik", append(healthy, ebpf.ProbeStatus{Name: "optional"}), 0, 0, 0, "ok"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := healthStatus(tt.probes, tt.dropped, tt.reads, tt.decode); got != tt.want {
+				t.Fatalf("status=%q want=%q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
+	probes := []ebpf.ProbeStatus{
+		{Name: "required", Required: true, Attached: true},
+		{Name: "optional", Attached: false, Err: "yok"},
+	}
+	rec := serve(HealthHandler(bus.New(), probes, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
+	var got struct {
+		Status       string       `json:"status"`
+		Probes       probeSummary `json:"probes"`
+		ReadErrors   uint64       `json:"read_errors"`
+		DecodeErrors uint64       `json:"decode_errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "degraded" || got.ReadErrors != 2 || got.DecodeErrors != 3 {
+		t.Fatalf("sayaçlar/status yanlış: %#v", got)
+	}
+	if got.Probes.Attached != 1 || got.Probes.Total != 2 || len(got.Probes.Failed) != 1 || got.Probes.Failed[0].Name != "optional" {
+		t.Fatalf("opsiyonel eksiklik listelenmedi: %#v", got.Probes)
 	}
 }
 

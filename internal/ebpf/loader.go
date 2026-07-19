@@ -11,98 +11,99 @@ import (
 
 var removeMemlock = rlimit.RemoveMemlock
 
+// ProbeStatus, bir tracepoint'in yükleme anındaki attach sonucudur.
+type ProbeStatus struct {
+	Group    string `json:"group"`
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+	Attached bool   `json:"attached"`
+	Err      string `json:"err,omitempty"`
+}
+
+type probeSpec struct {
+	group, name string
+	required    bool
+	prog        *cebpf.Program
+}
+
+// buildProbeManifest, kernel'e dokunmadan probe tanımları ile attach
+// sonuçlarını birleştirir. Sonucu olmayan probe henüz denenmemiş sayılır.
+func buildProbeManifest(specs []probeSpec, results []error) []ProbeStatus {
+	manifest := make([]ProbeStatus, len(specs))
+	for i, spec := range specs {
+		status := ProbeStatus{Group: spec.group, Name: spec.name, Required: spec.required}
+		if i < len(results) {
+			status.Attached = results[i] == nil
+			if results[i] != nil {
+				status.Err = results[i].Error()
+			}
+		}
+		manifest[i] = status
+	}
+	return manifest
+}
+
 //go:generate go run github.com/cilium/ebpf/cmd/bpf2go -cc clang -cflags "-O2 -g -Wall -I../../bpf" -target native SyscallCounter ../../bpf/syscall_counter.c
 
-func LoadAndAttach() (*SyscallCounterObjects, []link.Link, error) {
+func LoadAndAttach() (*SyscallCounterObjects, []link.Link, []ProbeStatus, error) {
 	if err := removeMemlock(); err != nil {
-		return nil, nil, fmt.Errorf("memlock sınırı kaldırılamadı: %w", err)
+		return nil, nil, nil, fmt.Errorf("memlock sınırı kaldırılamadı: %w", err)
 	}
 
 	objs := SyscallCounterObjects{}
 	if err := LoadSyscallCounterObjects(&objs, nil); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	var links []link.Link
 
-	// 1. Syscall sayacı (mevcut)
-	lCount, err := link.Tracepoint("raw_syscalls", "sys_enter", objs.CountSyscalls, nil)
-	if err != nil {
-		objs.Close()
-		return nil, nil, err
-	}
-	links = append(links, lCount)
-
-	// 2. connect() yakalayıcı (netmon için)
-	lConnect, err := link.Tracepoint("syscalls", "sys_enter_connect", objs.TpConnect, nil)
-	if err != nil {
-		closeAll(links, &objs)
-		return nil, nil, err
-	}
-	links = append(links, lConnect)
-
-	// 3. Process exec/exit yakalayıcılar (execmon için)
-	lExec, err := link.Tracepoint("sched", "sched_process_exec", objs.TpExec, nil)
-	if err != nil {
-		closeAll(links, &objs)
-		return nil, nil, err
-	}
-	links = append(links, lExec)
-
-	lExit, err := link.Tracepoint("sched", "sched_process_exit", objs.TpExit, nil)
-	if err != nil {
-		closeAll(links, &objs)
-		return nil, nil, err
-	}
-	links = append(links, lExit)
-
-	// 4. Hassas dosya erişimi yakalayıcı (openat, izleme listesi)
-	lOpen, err := link.Tracepoint("syscalls", "sys_enter_openat", objs.TpOpenat, nil)
-	if err != nil {
-		closeAll(links, &objs)
-		return nil, nil, err
-	}
-	links = append(links, lOpen)
-
-	// 5. Güvenlik açısından ilginç syscall'lar. Bazı tracepoint'ler
+	// Güvenlik açısından ilginç syscall'lar. Bazı tracepoint'ler
 	// çekirdek yapılandırmasına göre olmayabilir (ör. modül desteği
-	// kapalıysa); bunları ölümcül saymayız, atlarız.
-	secTPs := []struct {
-		group, name string
-		prog        *cebpf.Program
-	}{
-		{"syscalls", "sys_enter_ptrace", objs.TpPtrace},
-		{"syscalls", "sys_enter_setuid", objs.TpSetuid},
-		{"syscalls", "sys_enter_setreuid", objs.TpSetreuid},
-		{"syscalls", "sys_enter_setresuid", objs.TpSetresuid},
-		{"syscalls", "sys_enter_init_module", objs.TpInitModule},
-		{"syscalls", "sys_enter_finit_module", objs.TpFinitModule},
-		{"syscalls", "sys_enter_delete_module", objs.TpDeleteModule},
-		{"syscalls", "sys_enter_memfd_create", objs.TpMemfd},
-		{"syscalls", "sys_enter_bpf", objs.TpBpf},
-		{"syscalls", "sys_enter_setgid", objs.TpSetgid},
-		{"syscalls", "sys_enter_setregid", objs.TpSetregid},
-		{"syscalls", "sys_enter_setresgid", objs.TpSetresgid},
-		{"syscalls", "sys_enter_mount", objs.TpMount},
-		{"syscalls", "sys_enter_umount", objs.TpUmount},
-		{"syscalls", "sys_enter_unshare", objs.TpUnshare},
-		{"syscalls", "sys_enter_setns", objs.TpSetns},
-		{"syscalls", "sys_enter_socket", objs.TpSocket},
-		{"syscalls", "sys_enter_unlinkat", objs.TpUnlinkat},
-		{"syscalls", "sys_enter_unlink", objs.TpUnlink},
-		{"syscalls", "sys_enter_renameat2", objs.TpRenameat2},
-		{"syscalls", "sys_enter_rename", objs.TpRename},
+	// kapalıysa); bunları ölümcül saymayız ama manifestte gösteririz.
+	probes := []probeSpec{
+		{"raw_syscalls", "sys_enter", true, objs.CountSyscalls},
+		{"syscalls", "sys_enter_connect", true, objs.TpConnect},
+		{"sched", "sched_process_exec", true, objs.TpExec},
+		{"sched", "sched_process_exit", true, objs.TpExit},
+		{"syscalls", "sys_enter_openat", true, objs.TpOpenat},
+		{"syscalls", "sys_enter_ptrace", false, objs.TpPtrace},
+		{"syscalls", "sys_enter_setuid", false, objs.TpSetuid},
+		{"syscalls", "sys_enter_setreuid", false, objs.TpSetreuid},
+		{"syscalls", "sys_enter_setresuid", false, objs.TpSetresuid},
+		{"syscalls", "sys_enter_init_module", false, objs.TpInitModule},
+		{"syscalls", "sys_enter_finit_module", false, objs.TpFinitModule},
+		{"syscalls", "sys_enter_delete_module", false, objs.TpDeleteModule},
+		{"syscalls", "sys_enter_memfd_create", false, objs.TpMemfd},
+		{"syscalls", "sys_enter_bpf", false, objs.TpBpf},
+		{"syscalls", "sys_enter_setgid", false, objs.TpSetgid},
+		{"syscalls", "sys_enter_setregid", false, objs.TpSetregid},
+		{"syscalls", "sys_enter_setresgid", false, objs.TpSetresgid},
+		{"syscalls", "sys_enter_mount", false, objs.TpMount},
+		{"syscalls", "sys_enter_umount", false, objs.TpUmount},
+		{"syscalls", "sys_enter_unshare", false, objs.TpUnshare},
+		{"syscalls", "sys_enter_setns", false, objs.TpSetns},
+		{"syscalls", "sys_enter_socket", false, objs.TpSocket},
+		{"syscalls", "sys_enter_unlinkat", false, objs.TpUnlinkat},
+		{"syscalls", "sys_enter_unlink", false, objs.TpUnlink},
+		{"syscalls", "sys_enter_renameat2", false, objs.TpRenameat2},
+		{"syscalls", "sys_enter_rename", false, objs.TpRename},
 	}
-	for _, tp := range secTPs {
+	results := make([]error, 0, len(probes))
+	for _, tp := range probes {
 		l, err := link.Tracepoint(tp.group, tp.name, tp.prog, nil)
+		results = append(results, err)
 		if err != nil {
-			// Opsiyonel; bu makinede bu tracepoint yoksa sessizce geç.
+			if tp.required {
+				manifest := buildProbeManifest(probes, results)
+				closeAll(links, &objs)
+				return nil, nil, manifest, err
+			}
 			continue
 		}
 		links = append(links, l)
 	}
 
-	return &objs, links, nil
+	return &objs, links, buildProbeManifest(probes, results), nil
 }
 
 func closeAll(links []link.Link, objs *SyscallCounterObjects) {
