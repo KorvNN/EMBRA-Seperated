@@ -17,6 +17,12 @@
 Amaç: tespit kalitesini **iddia**dan **ölçüm**e taşımak, çekirdeğe değen
 katmanı test altına almak, bilinen FP'leri kökten kapatmak.
 
+> **Durum sözlüğü (dürüstlük):** "kodlandı" ≠ "birim testli" ≠ "yetkili canlı
+> doğrulandı" ≠ "çok-kernel/distro doğrulandı" ≠ "operasyonel". Bir madde yalnız
+> gerçekten ulaştığı durumu iddia eder. `docs/DETECTIONS.md` 🟢'leri **prosedür
+> bazlı** okunmalı; bir taktik altında tek ham sinyal olması "taktik kapsandı"
+> demek değildir.
+
 ### S1 · Tespit kalitesi (ölçülmüş, iddia değil)
 Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmediğini kaydet.
 - [x] **ATT&CK katmanı**: ham güvenlik event'leri (ptrace/setid/kmod/bpf/rawsock/
@@ -48,18 +54,25 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
 - [x] Baseline backend tuning: `min_deviation_syscalls` eşiği ve
       `ignore_processes` muafiyeti; yalnız dinamik baseline'ı etkiler, statik/
       Sigma/korelasyon çalışmaya devam eder. Shipped eşik 2 (2026-07-11)
-- [ ] **Baseline alarm modelini düzelt**: tek başına öğrenilmemiş syscall
-      kümeleri normal, geniş davranışlı süreçleri (`zsh`, masaüstü shell'i,
-      geliştirme araçları vb.) medium alarm üreticisine dönüştürmemeli.
-      Baseline ana tespit değil destekleyici risk sinyali olacak:
-  - [ ] Ham syscall yeniliğinin varsayılan severity'sini low/anomali seviyesine indir
-  - [ ] Aynı süreç/profil sapmalarını zaman penceresinde birleştir; yeni PID ve
-        küçük reason varyasyonlarının timeline'ı tekrar tekrar doldurmasını önle
-  - [ ] Yalnız riskli kombinasyon veya başka güçlü sinyalle birleşince severity yükselt
-  - [ ] Statik profil, Sigma, korelasyon, hassas eBPF event'leri ve oto-tepki
-        davranışını değiştirmediğini pozitif/negatif + tekrar/cooldown testleriyle kanıtla
-  - [ ] Temiz öğrenme sonrası 5 dk normal-yük koşumunda baseline alarm oranını
-        ölç; shipped makine-özel `ignore_processes` eklemeden sonucu kaydet
+- [ ] **Güvenilir sensör → birleşik davranış motoru** (tam tasarım: [`PLAN.md`](PLAN.md)).
+      Bağımsız denetim (Codex, 2026-07-12): en büyük risk tek eksik tespit değil,
+      **sessiz eksik telemetri** — `/api/health=healthy` iken probe attach olamamış
+      / ring-buffer dolmuş / decode kaybetmiş olabilir; ayrıca sensörler **entry-only**
+      (başarısız ptrace/setuid/mount başarılı gibi severity alıyor). Sıra: önce
+      güvenilir girdi, sonra akıllı puanlama.
+  - [ ] **Adım 0 — Telemetri bütünlüğü:** probe manifesti + attach durumu, kernel
+        ring-buffer drop + userspace decode hata sayaçları, per-probe heartbeat;
+        `/api/health` kernel kaybını da yansıtır (yalnız bus değil) → biri varsa degraded
+  - [ ] **Adım 1 — Eylem başarısı:** yüksek-riskli syscall'larda entry→exit/return-code;
+        başarısız deneme başarılı eylemle aynı severity/korelasyon girdisi olmaz
+  - [ ] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı/shadow
+        (ölçüldü: **521 medium / 0 gerçek tehdit**); profil yenilik-kaynağı olur
+  - [ ] **Adım 3 — Yetkili canlı doğrulama:** 2-3 kernel/distro/container + yük/soak;
+        FP sayısal (olay/host-saat, alarm/host-gün), TP collector'dan başlayan senaryoyla
+  - [ ] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** parmak-izi kimlik
+        (device+inode+ns) + risk×yenilik×bağlam karar tablosu; zorunlu telemetri sağlıklıysa aktif
+  - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
+        /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [~] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
       alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle.
       `scripts/fp-observe.sh` süreli kaynak/kural/baseline raporunu hazırlar;

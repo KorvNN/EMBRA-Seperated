@@ -156,17 +156,24 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
   FP üretmediğini kaydeden tekrarlanabilir simülasyon seti — korelasyon (ters kabuk,
   memfd→exec), Faz 1.6 event'leri, Sigma TTP'leri; teknik→alarm regresyon tablosu.
   *(dnsmon bu yöntemle canlı doğrulandı: `dig` → dns_query + IP flag.)*
-- **FP disiplini**: curl "indir-çalıştır" yaşam-boyu syscall kuralı sıralı
-  parent+pencere korelasyonuna taşındı. Baseline için minimum sapma eşiği ve
-  süreç muafiyet ayarı eklendi. İlk canlı 5 dakikalık gözlem, öğrenilmemiş ham
-  syscall kümelerinin `zsh`, `plasmashell`, `codex`, `gitstatusd` gibi normal ama
-  geniş davranışlı süreçleri tekrarlı medium alarm kaynağına çevirdiğini gösterdi.
-  Bu, makine-özel ignore listesiyle örtülmeyecek: baseline destekleyici low/anomali
-  sinyali olacak; aynı süreç/profil sapmaları zaman penceresinde birleştirilecek;
-  severity ancak riskli kombinasyon veya bağımsız güçlü sinyalle yükselecek.
-  Statik/Sigma/korelasyon/hassas eBPF tespitleri bu değişiklikten etkilenmeyecek.
-  Çıkış kanıtı temiz öğrenme sonrası tekrar/cooldown regresyonları ve ayrı 5 dakikalık
-  normal-yük ölçümüdür.
+- **Güvenilir sensör → birleşik davranış motoru** (tam tasarım: [`../PLAN.md`](../PLAN.md);
+  Same Page Meeting 7 tur + bağımsız denetim, 2026-07-12). Ölçüm baseline'ın
+  savunulamaz olduğunu gösterdi (**521 medium / 0 gerçek tehdit**: Firefox iç
+  süreçleri, plasmashell, pipewire, zsh). Bağımsız denetim daha derin bir kök
+  sorun buldu: en büyük risk tek eksik tespit değil, **sessiz eksik telemetri** —
+  `/api/health=healthy` iken probe attach olamamış / ring-buffer dolmuş / decode
+  kaybetmiş olabilir; sensörler ayrıca **entry-only** (başarısız eylem başarılı gibi
+  severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra akıllı puanlama**:
+  1. **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
+     drop + decode sayaçları, per-probe health; `/api/health` kernel kaybını yansıtır.
+  2. **Eylem başarısı** — yüksek-riskli syscall'larda entry→exit/return-code.
+  3. **Baseline emekliliği** — ham-syscall alarmı kapalı/shadow; profil yenilik-kaynağı.
+  4. **Yetkili canlı doğrulama** — 2-3 kernel/distro/container + yük/soak; FP sayısal,
+     TP collector'dan başlayan senaryoyla.
+  5. **Kimlik + novelty scoring** — parmak-izi kimlik (device+inode+ns) +
+     risk×yenilik×bağlam; zorunlu telemetri sağlıklıysa shadow→aktif.
+  6. **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
+     scoring'in önkoşulu değil. Statik/Sigma/korelasyon/oto-tepki etkilenmez.
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
   `hardening`) test altına alındı; eBPF loader memlock hata yolu da kontrollü
   kapanış için regresyon testine bağlandı — mantık katmanı zaten testli.
@@ -180,7 +187,11 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
   oto-tepkiden sonra.
 
 Çıkış ölçütü: tespit yetenekleri belgeli-tetiklenmiş regresyona bağlı, algılama
-katmanı testli, bilinen FP sınıfları kökten kapalı. Bu ölçüt karşılanmadan Faz 4'e geçilmez.
+katmanı testli, **sensör telemetri bütünlüğü kanıtlı (kayıp görünür), eylem başarısı
+ayrımı yapılıyor**, bilinen FP sınıfları kökten kapalı ve **en az 2-3 kernel/distro/
+container profilinde yetkili canlı doğrulama** yapılmış. Durum iddiaları dürüstlük
+sözlüğüne uyar (kodlandı ≠ canlı-doğrulandı ≠ çok-kernel). Bu ölçüt karşılanmadan
+Faz 4'e geçilmez.
 
 ### Faz 4 — Hardening büyütmesi (harun-main üstüne)  ❄️ *(sağlamlaştırma sonrası)*
 - harun-main bizim projemizdir; `conf/` dosyaları (sysctl-hardening.conf,

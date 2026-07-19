@@ -99,3 +99,14 @@ Karar KULLANICIYA ait (Owner's Box, Rule 4). Traj-yakınsama net; Visionary öne
 ## Round 7 (v4) — VERDICT: SAME PAGE
 Codex 6 tur NOT YET sonrası v4 planını onayladı. Plan inşaya hazır.
 Meeting kapandı; 7 turun tamamı SAME-PAGE-LOG.md + out-r*.txt kanıtında.
+
+## Bağımsız denetim (Codex taze read-only, 2026-07-12) — planı YENİDEN SIRALADI
+Meeting SAME PAGE (round 7) WHAT üzerinde anlaştı; bağımsız denetim ORDER'ı çürüttü:
+- En büyük risk = sessiz eksik telemetri (health=healthy iken sensör kaybediyor olabilir).
+- Sensörler entry-only (başarısız eylem başarılı gibi severity).
+- Öneri: önce telemetri bütünlüğü + eylem başarısı KANITLA, sonra scoring.
+- Degraded'da legacy baseline zayıf fallback (injection probe eşdeğeri değil) — dürüstçe
+  "kapsam düştü" göster, "görünürlük korundu" deme.
+Sonuç: PLAN.md yeniden sıralandı (Adım 0=telemetri, 1=başarı, 2=baseline emekli,
+3=canlı doğrulama, 4=identity+scoring shadow→aktif, 5=yeni kapsam iteratif). KANBAN/
+ROADMAP güncellendi + dürüst-durum sözlüğü eklendi.
