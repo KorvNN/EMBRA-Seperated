@@ -40,8 +40,8 @@ type probeSummary struct {
 }
 
 // healthStatus, telemetri bütünlüğü sinyallerinden sağlık kararını saf biçimde üretir.
-func healthStatus(probes []ebpf.ProbeStatus, dropped, readErrs, decodeErrs uint64) string {
-	if dropped > 0 || readErrs > 0 || decodeErrs > 0 {
+func healthStatus(probes []ebpf.ProbeStatus, dropped, readErrs, decodeErrs, ringbufDrops uint64) string {
+	if dropped > 0 || readErrs > 0 || decodeErrs > 0 || ringbufDrops > 0 {
 		return "degraded"
 	}
 	for _, probe := range probes {
@@ -66,16 +66,21 @@ func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
 
 // HealthHandler, probe attach sonuçları ile userspace teslimat/okuma/çözümleme
 // kayıplarını görünür kılar.
-func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, monitors ...statsSource) http.HandlerFunc {
+func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, monitors ...statsSource) http.HandlerFunc {
 	type response struct {
 		Status            string       `json:"status"`
 		DroppedDeliveries uint64       `json:"dropped_deliveries"`
 		Probes            probeSummary `json:"probes"`
 		ReadErrors        uint64       `json:"read_errors"`
 		DecodeErrors      uint64       `json:"decode_errors"`
+		RingbufDrops      uint64       `json:"ringbuf_drops"`
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		dropped := b.Dropped()
+		var kernelDrops uint64
+		if ringbufDrops != nil {
+			kernelDrops = ringbufDrops()
+		}
 		var readErrs, decodeErrs uint64
 		for _, monitor := range monitors {
 			reads, decodes := monitor.Stats()
@@ -84,9 +89,9 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, monitors ...statsSourc
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(response{
-			Status:            healthStatus(probes, dropped, readErrs, decodeErrs),
+			Status:            healthStatus(probes, dropped, readErrs, decodeErrs, kernelDrops),
 			DroppedDeliveries: dropped, Probes: summarizeProbes(probes),
-			ReadErrors: readErrs, DecodeErrors: decodeErrs,
+			ReadErrors: readErrs, DecodeErrors: decodeErrs, RingbufDrops: kernelDrops,
 		})
 	}
 }

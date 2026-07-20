@@ -11,6 +11,23 @@ import (
 
 var removeMemlock = rlimit.RemoveMemlock
 
+// ReadRingbufDrops, proc_events ve conn_events için çekirdekte tutulan
+// ring buffer rezervasyon kayıplarını okur. Okuma başarısızsa güvenle sıfır döner.
+func ReadRingbufDrops(objs *SyscallCounterObjects) (proc, conn uint64) {
+	if objs == nil || objs.RingbufDrops == nil {
+		return 0, 0
+	}
+	var index uint32
+	if err := objs.RingbufDrops.Lookup(index, &proc); err != nil {
+		proc = 0
+	}
+	index = 1
+	if err := objs.RingbufDrops.Lookup(index, &conn); err != nil {
+		conn = 0
+	}
+	return proc, conn
+}
+
 // ProbeStatus, bir tracepoint'in yükleme anındaki attach sonucudur.
 type ProbeStatus struct {
 	Group    string `json:"group"`

@@ -4,7 +4,30 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	cebpf "github.com/cilium/ebpf"
 )
+
+func TestReadRingbufDropsSafeOnUnavailableMap(t *testing.T) {
+	tests := []struct {
+		name string
+		objs *SyscallCounterObjects
+	}{
+		{name: "nil objects"},
+		{name: "nil map", objs: &SyscallCounterObjects{}},
+		{name: "lookup error", objs: &SyscallCounterObjects{
+			SyscallCounterMaps: SyscallCounterMaps{RingbufDrops: &cebpf.Map{}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			proc, conn := ReadRingbufDrops(tt.objs)
+			if proc != 0 || conn != 0 {
+				t.Fatalf("kullanılamayan map için drop=(%d, %d), want=(0, 0)", proc, conn)
+			}
+		})
+	}
+}
 
 func TestLoadAndAttachReturnsMemlockError(t *testing.T) {
 	want := errors.New("izin yok")

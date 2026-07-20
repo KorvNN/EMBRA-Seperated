@@ -66,7 +66,7 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
 func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b := bus.New()
 	probes := []ebpf.ProbeStatus{{Group: "sched", Name: "exec", Required: true, Attached: true}}
-	rec := serve(HealthHandler(b, probes), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(b, probes, nil), http.MethodGet, "/api/health", "")
 	var initial map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	if rec.Code != http.StatusOK || initial["status"] != "ok" || initial["dropped_deliveries"] != float64(0) {
 		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
 	}
-	for _, field := range []string{"probes", "read_errors", "decode_errors"} {
+	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops"} {
 		if _, ok := initial[field]; !ok {
 			t.Fatalf("yeni alan eksik: %s (%s)", field, rec.Body.String())
 		}
@@ -84,7 +84,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b.Subscribe(1)
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
-	rec = serve(HealthHandler(b, probes), http.MethodGet, "/api/health", "")
+	rec = serve(HealthHandler(b, probes, nil), http.MethodGet, "/api/health", "")
 	var dropped map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &dropped); err != nil {
 		t.Fatal(err)
@@ -101,21 +101,22 @@ func (s fakeStats) Stats() (uint64, uint64) { return s.reads, s.decodes }
 func TestHealthStatusTelemetrySignals(t *testing.T) {
 	healthy := []ebpf.ProbeStatus{{Required: true, Attached: true}}
 	tests := []struct {
-		name                   string
-		probes                 []ebpf.ProbeStatus
-		dropped, reads, decode uint64
-		want                   string
+		name                            string
+		probes                          []ebpf.ProbeStatus
+		dropped, reads, decode, ringbuf uint64
+		want                            string
 	}{
-		{"sağlıklı", healthy, 0, 0, 0, "ok"},
-		{"zorunlu eksik", []ebpf.ProbeStatus{{Required: true}}, 0, 0, 0, "degraded"},
-		{"drop", healthy, 1, 0, 0, "degraded"},
-		{"okuma", healthy, 0, 1, 0, "degraded"},
-		{"decode", healthy, 0, 0, 1, "degraded"},
-		{"opsiyonel eksik", append(healthy, ebpf.ProbeStatus{Name: "optional"}), 0, 0, 0, "ok"},
+		{"sağlıklı", healthy, 0, 0, 0, 0, "ok"},
+		{"zorunlu eksik", []ebpf.ProbeStatus{{Required: true}}, 0, 0, 0, 0, "degraded"},
+		{"drop", healthy, 1, 0, 0, 0, "degraded"},
+		{"okuma", healthy, 0, 1, 0, 0, "degraded"},
+		{"decode", healthy, 0, 0, 1, 0, "degraded"},
+		{"ring buffer drop", healthy, 0, 0, 0, 1, "degraded"},
+		{"opsiyonel eksik", append(healthy, ebpf.ProbeStatus{Name: "optional"}), 0, 0, 0, 0, "ok"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := healthStatus(tt.probes, tt.dropped, tt.reads, tt.decode); got != tt.want {
+			if got := healthStatus(tt.probes, tt.dropped, tt.reads, tt.decode, tt.ringbuf); got != tt.want {
 				t.Fatalf("status=%q want=%q", got, tt.want)
 			}
 		})
@@ -127,17 +128,18 @@ func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 		{Name: "required", Required: true, Attached: true},
 		{Name: "optional", Attached: false, Err: "yok"},
 	}
-	rec := serve(HealthHandler(bus.New(), probes, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
 	var got struct {
 		Status       string       `json:"status"`
 		Probes       probeSummary `json:"probes"`
 		ReadErrors   uint64       `json:"read_errors"`
 		DecodeErrors uint64       `json:"decode_errors"`
+		RingbufDrops uint64       `json:"ringbuf_drops"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != "degraded" || got.ReadErrors != 2 || got.DecodeErrors != 3 {
+	if got.Status != "degraded" || got.ReadErrors != 2 || got.DecodeErrors != 3 || got.RingbufDrops != 4 {
 		t.Fatalf("sayaçlar/status yanlış: %#v", got)
 	}
 	if got.Probes.Attached != 1 || got.Probes.Total != 2 || len(got.Probes.Failed) != 1 || got.Probes.Failed[0].Name != "optional" {

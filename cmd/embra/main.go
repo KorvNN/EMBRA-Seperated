@@ -344,7 +344,11 @@ func main() {
 	}))
 
 	// Salt-okunur API rotaları (token gerektirmez)
-	r.Get("/api/health", api.HealthHandler(b, probeManifest, nm, em))
+	ringbufDrops := func() uint64 {
+		proc, conn := ebpf.ReadRingbufDrops(objs)
+		return proc + conn
+	}
+	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, nm, em))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))

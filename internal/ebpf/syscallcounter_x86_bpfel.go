@@ -103,6 +103,7 @@ type SyscallCounterMapSpecs struct {
 	ConnEvents      *ebpf.MapSpec `ebpf:"conn_events"`
 	MassOpMap       *ebpf.MapSpec `ebpf:"mass_op_map"`
 	ProcEvents      *ebpf.MapSpec `ebpf:"proc_events"`
+	RingbufDrops    *ebpf.MapSpec `ebpf:"ringbuf_drops"`
 	SyscallCountMap *ebpf.MapSpec `ebpf:"syscall_count_map"`
 }
 
@@ -135,6 +136,7 @@ type SyscallCounterMaps struct {
 	ConnEvents      *ebpf.Map `ebpf:"conn_events"`
 	MassOpMap       *ebpf.Map `ebpf:"mass_op_map"`
 	ProcEvents      *ebpf.Map `ebpf:"proc_events"`
+	RingbufDrops    *ebpf.Map `ebpf:"ringbuf_drops"`
 	SyscallCountMap *ebpf.Map `ebpf:"syscall_count_map"`
 }
 
@@ -143,6 +145,7 @@ func (m *SyscallCounterMaps) Close() error {
 		m.ConnEvents,
 		m.MassOpMap,
 		m.ProcEvents,
+		m.RingbufDrops,
 		m.SyscallCountMap,
 	)
 }

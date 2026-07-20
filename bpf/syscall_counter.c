@@ -33,6 +33,22 @@ struct {
     __uint(max_entries, 256 * 1024);
 } conn_events SEC(".maps");
 
+// Ring buffer doluyken kaybolan olayları türüne göre sayar:
+// 0 = proc_events, 1 = conn_events.
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 2);
+    __type(key, __u32);
+    __type(value, __u64);
+} ringbuf_drops SEC(".maps");
+
+static __always_inline void note_ringbuf_drop(__u32 idx)
+{
+    __u64 *count = bpf_map_lookup_elem(&ringbuf_drops, &idx);
+    if (count)
+        __sync_fetch_and_add(count, 1);
+}
+
 SEC("tracepoint/raw_syscalls/sys_enter")
 int count_syscalls(struct trace_event_raw_sys_enter *ctx)
 {
@@ -68,8 +84,10 @@ int tp_connect(struct trace_event_raw_sys_enter *ctx)
         return 0;
 
     struct conn_event *ev = bpf_ringbuf_reserve(&conn_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(1);
         return 0;
+    }
 
     ev->pid      = (__u32)(bpf_get_current_pid_tgid() >> 32);
     ev->dst_ip   = sa.sin_addr.s_addr;
@@ -133,8 +151,10 @@ SEC("tracepoint/sched/sched_process_exec")
 int tp_exec(struct trace_event_raw_sched_process_exec *ctx)
 {
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return 0;
+    }
 
     ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
     ev->ppid = current_ppid();
@@ -164,8 +184,10 @@ int tp_exit(struct trace_event_raw_sched_process_template *ctx)
         return 0;
 
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return 0;
+    }
 
     ev->pid  = (__u32)(id >> 32);
     ev->ppid = current_ppid();
@@ -232,8 +254,10 @@ SEC("tracepoint/syscalls/sys_enter_openat")
 int tp_openat(struct trace_event_raw_sys_enter *ctx)
 {
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return 0;
+    }
 
     long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename),
                                      (const char *)ctx->args[1]);
@@ -274,8 +298,10 @@ drop:
 static __always_inline struct embra_proc_event *sec_event(__u32 kind)
 {
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return 0;
+    }
     ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
     ev->ppid = current_ppid();
     ev->uid  = (__u32)bpf_get_current_uid_gid();
@@ -575,8 +601,10 @@ static __always_inline void note_destructive(void)
     v->alerted = 1;
 
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return;
+    }
     ev->pid = pid;
     ev->ppid = current_ppid();
     ev->uid = (__u32)bpf_get_current_uid_gid();
@@ -594,8 +622,10 @@ static __always_inline void note_destructive(void)
 static __always_inline int emit_watched_path(const char *uptr, __u32 aux)
 {
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev)
+    if (!ev) {
+        note_ringbuf_drop(0);
         return 0;
+    }
     long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), uptr);
     if (n <= 1 || ev->filename[0] != '/' || !is_watched_path(ev->filename))
         goto drop;
