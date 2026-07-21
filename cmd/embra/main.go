@@ -220,7 +220,7 @@ func main() {
 	}
 
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
-	em, err := execmon.New(objs.ProcEvents, sup.Publish)
+	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, sup.Publish)
 	if err != nil {
 		clog.Fatal("Execmon", err)
 	}

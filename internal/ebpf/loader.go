@@ -11,8 +11,8 @@ import (
 
 var removeMemlock = rlimit.RemoveMemlock
 
-// ReadRingbufDrops, proc_events ve conn_events için çekirdekte tutulan
-// ring buffer rezervasyon kayıplarını okur. Okuma başarısızsa güvenle sıfır döner.
+// ReadRingbufDrops, process/security ve connection yollarında çekirdekte tutulan
+// ring buffer/pending kayıplarını okur. Okuma başarısızsa güvenle sıfır döner.
 func ReadRingbufDrops(objs *SyscallCounterObjects) (proc, conn uint64) {
 	if objs == nil || objs.RingbufDrops == nil {
 		return 0, 0
@@ -24,6 +24,14 @@ func ReadRingbufDrops(objs *SyscallCounterObjects) (proc, conn uint64) {
 	index = 1
 	if err := objs.RingbufDrops.Lookup(index, &conn); err != nil {
 		conn = 0
+	}
+	// Health API'sini bozmadan sec_events rezervasyon ve pending update
+	// kayıplarını process tarafının toplamına dahil et.
+	for _, index = range []uint32{2, 3} {
+		var security uint64
+		if err := objs.RingbufDrops.Lookup(index, &security); err == nil {
+			proc += security
+		}
 	}
 	return proc, conn
 }
@@ -84,17 +92,28 @@ func LoadAndAttach() (*SyscallCounterObjects, []link.Link, []ProbeStatus, error)
 		{"sched", "sched_process_exit", true, objs.TpExit},
 		{"syscalls", "sys_enter_openat", true, objs.TpOpenat},
 		{"syscalls", "sys_enter_ptrace", false, objs.TpPtrace},
+		{"syscalls", "sys_exit_ptrace", false, objs.TpExitPtrace},
 		{"syscalls", "sys_enter_setuid", false, objs.TpSetuid},
+		{"syscalls", "sys_exit_setuid", false, objs.TpExitSetuid},
 		{"syscalls", "sys_enter_setreuid", false, objs.TpSetreuid},
+		{"syscalls", "sys_exit_setreuid", false, objs.TpExitSetreuid},
 		{"syscalls", "sys_enter_setresuid", false, objs.TpSetresuid},
+		{"syscalls", "sys_exit_setresuid", false, objs.TpExitSetresuid},
 		{"syscalls", "sys_enter_init_module", false, objs.TpInitModule},
+		{"syscalls", "sys_exit_init_module", false, objs.TpExitInitModule},
 		{"syscalls", "sys_enter_finit_module", false, objs.TpFinitModule},
+		{"syscalls", "sys_exit_finit_module", false, objs.TpExitFinitModule},
 		{"syscalls", "sys_enter_delete_module", false, objs.TpDeleteModule},
+		{"syscalls", "sys_exit_delete_module", false, objs.TpExitDeleteModule},
 		{"syscalls", "sys_enter_memfd_create", false, objs.TpMemfd},
 		{"syscalls", "sys_enter_bpf", false, objs.TpBpf},
+		{"syscalls", "sys_exit_bpf", false, objs.TpExitBpf},
 		{"syscalls", "sys_enter_setgid", false, objs.TpSetgid},
+		{"syscalls", "sys_exit_setgid", false, objs.TpExitSetgid},
 		{"syscalls", "sys_enter_setregid", false, objs.TpSetregid},
+		{"syscalls", "sys_exit_setregid", false, objs.TpExitSetregid},
 		{"syscalls", "sys_enter_setresgid", false, objs.TpSetresgid},
+		{"syscalls", "sys_exit_setresgid", false, objs.TpExitSetresgid},
 		{"syscalls", "sys_enter_mount", false, objs.TpMount},
 		{"syscalls", "sys_enter_umount", false, objs.TpUmount},
 		{"syscalls", "sys_enter_unshare", false, objs.TpUnshare},

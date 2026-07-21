@@ -24,7 +24,7 @@ var ptraceRequests = map[uint32]string{
 	0x4206: "SEIZE",
 }
 
-func ptraceEvent(pe *procEvent) *event.Event {
+func ptraceEvent(pe *securityEvent) *event.Event {
 	req, ok := ptraceRequests[pe.Aux]
 	if !ok {
 		req = "REQ_" + strconv.FormatUint(uint64(pe.Aux), 10)
@@ -41,12 +41,13 @@ func ptraceEvent(pe *procEvent) *event.Event {
 	target := strconv.FormatUint(uint64(pe.Aux2), 10)
 	ev.Message = "ptrace " + req + " → pid " + target
 	ev.Fields = map[string]string{"request": req, "target_pid": target, "technique": "T1055.008"}
+	applyOutcome(ev, kindPtrace, pe.Outcome, pe.Err)
 	return ev
 }
 
 var setidVariants = [...]string{"setuid", "setreuid", "setresuid"}
 
-func setidEvent(pe *procEvent) *event.Event {
+func setidEvent(pe *securityEvent) *event.Event {
 	// -1 "değiştirme" demektir (setreuid/setresuid'de yaygın) — olay yok.
 	if pe.Aux == ^uint32(0) {
 		return nil
@@ -73,16 +74,21 @@ func setidEvent(pe *procEvent) *event.Event {
 	if pe.UID != 0 && pe.Aux == 0 {
 		ev.Fields["technique"] = "T1548.001" // root olmayan → root: yetki yükseltme
 	}
+	applyOutcome(ev, kindSetID, pe.Outcome, pe.Err)
 	return ev
 }
 
-func moduleEvent(pe *procEvent, name string) *event.Event {
+func moduleEvent(pe *securityEvent, name string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeModule)
 	ev.Severity = "high"
 	switch pe.Aux {
 	case 2: // delete_module — kaldırma çoğunlukla iz silme
-		ev.Message = "kernel modülü kaldırma (delete_module: " + name + ")"
-		ev.Fields = map[string]string{"variant": "delete_module", "name": name}
+		ev.Message = "kernel modülü kaldırma (delete_module)"
+		ev.Fields = map[string]string{"variant": "delete_module"}
+		if name != "" { // Eski proc_event yoluyla gelen kayıtlarla uyumluluk.
+			ev.Message = "kernel modülü kaldırma (delete_module: " + name + ")"
+			ev.Fields["name"] = name
+		}
 	case 1:
 		ev.Message = "kernel modülü yükleme (finit_module)"
 		ev.Fields = map[string]string{"variant": "finit_module"}
@@ -91,17 +97,19 @@ func moduleEvent(pe *procEvent, name string) *event.Event {
 		ev.Fields = map[string]string{"variant": "init_module"}
 	}
 	ev.Fields["technique"] = "T1547.006" // kernel modülü — kalıcılık/rootkit
+	applyOutcome(ev, kindModule, pe.Outcome, pe.Err)
 	return ev
 }
 
 // bpfEvent: kernel tarafı yalnız BPF_PROG_LOAD'ı geçirir. Bir sürecin
 // çekirdeğe eBPF programı yüklemesi, izleme araçlarını körleştiren
 // rootkit'lerin (ör. TripleCross, ebpfkit) ilk adımıdır.
-func bpfEvent(pe *procEvent) *event.Event {
+func bpfEvent(pe *securityEvent) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeBPF)
 	ev.Severity = "high"
 	ev.Message = "eBPF program yükleme (BPF_PROG_LOAD)"
 	ev.Fields = map[string]string{"cmd": "BPF_PROG_LOAD", "technique": "T1014"}
+	applyOutcome(ev, kindBPF, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -109,7 +117,7 @@ var setgidVariants = [...]string{"setgid", "setregid", "setresgid"}
 
 // setgidEvent: grup kimliği değişimi. setuid ailesinin gid karşılığı;
 // sinyali daha zayıf olduğundan yalnız root grubuna (gid 0) geçiş öne çıkar.
-func setgidEvent(pe *procEvent) *event.Event {
+func setgidEvent(pe *securityEvent) *event.Event {
 	if pe.Aux == ^uint32(0) { // -1 = değişiklik yok
 		return nil
 	}
@@ -132,7 +140,67 @@ func setgidEvent(pe *procEvent) *event.Event {
 	if pe.UID != 0 && pe.Aux == 0 {
 		ev.Fields["technique"] = "T1548.001"
 	}
+	applyOutcome(ev, kindSetGID, pe.Outcome, pe.Err)
 	return ev
+}
+
+// deniedFloor niyet sinyali güçlü syscall'ların izin reddinde info/low'a
+// düşmesini engeller. Diğerleri mevcut severity'den yalnız bir kademe iner.
+var deniedFloor = map[uint32]string{
+	kindPtrace: "medium",
+	kindModule: "medium",
+	kindBPF:    "medium",
+}
+
+var severityRank = []string{"info", "low", "medium", "high", "critical"}
+
+func outcomeName(outcome uint8) string {
+	switch outcome {
+	case outcomeDenied:
+		return "denied"
+	case outcomeFailed:
+		return "failed"
+	default:
+		return "success"
+	}
+}
+
+// outcomeForReturn, kernel finish_sec eşlemesinin test edilebilir Go aynasıdır.
+func outcomeForReturn(ret int64) uint8 {
+	if ret >= 0 {
+		return outcomeSuccess
+	}
+	if ret == -1 || ret == -13 {
+		return outcomeDenied
+	}
+	return outcomeFailed
+}
+
+func severityIndex(severity string) int {
+	for i, candidate := range severityRank {
+		if severity == candidate {
+			return i
+		}
+	}
+	return 0
+}
+
+func applyOutcome(ev *event.Event, kind uint32, outcome uint8, errno int32) {
+	switch outcome {
+	case outcomeDenied:
+		i := severityIndex(ev.Severity)
+		if i > 0 {
+			i--
+		}
+		if floor, ok := deniedFloor[kind]; ok && i < severityIndex(floor) {
+			i = severityIndex(floor)
+		}
+		ev.Severity = severityRank[i]
+		ev.Message += " — reddedildi (errno " + strconv.FormatInt(int64(errno), 10) + ")"
+	case outcomeFailed:
+		ev.Severity = "low"
+		ev.Message += " — başarısız (errno " + strconv.FormatInt(int64(errno), 10) + ")"
+	}
 }
 
 // mountEvent: dosya sistemi bağlama/çözme. Container kaçışı, overlay ile

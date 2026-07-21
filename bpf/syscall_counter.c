@@ -34,10 +34,10 @@ struct {
 } conn_events SEC(".maps");
 
 // Ring buffer doluyken kaybolan olayları türüne göre sayar:
-// 0 = proc_events, 1 = conn_events.
+// 0 = proc_events, 1 = conn_events, 2 = sec_events, 3 = pending update.
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
-    __uint(max_entries, 2);
+    __uint(max_entries, 4);
     __type(key, __u32);
     __type(value, __u64);
 } ringbuf_drops SEC(".maps");
@@ -138,6 +138,43 @@ struct {
     __uint(max_entries, 512 * 1024);
 } proc_events SEC(".maps");
 
+// Güvenlik syscall'ları enter'da kimlik/argümanları saklar, exit'te sonucu
+// ekleyip ayrı ABI üzerinden yayınlar. proc_event ABI'si bilinçli olarak sabit.
+struct security_event {
+    __u32 pid;
+    __u32 ppid;
+    __u32 uid;
+    char  comm[TASK_COMM_LEN];
+    __u32 kind;
+    __u32 aux;
+    __u32 aux2;
+    __u8  outcome; // 0=success, 1=denied, 2=failed
+    __u8  pad[3];
+    __s32 err;
+};
+
+struct pending_security {
+    __u32 kind;
+    __u32 aux;
+    __u32 aux2;
+    __u32 pid;
+    __u32 ppid;
+    __u32 uid;
+    char  comm[TASK_COMM_LEN];
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, 256 * 1024);
+} sec_events SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 8192);
+    __type(key, __u64);
+    __type(value, struct pending_security);
+} pending SEC(".maps");
+
 // current_ppid, mevcut task'ın gerçek ebeveyninin TGID'sini CO-RE ile okur.
 static __always_inline __u32 current_ppid(void)
 {
@@ -177,6 +214,9 @@ SEC("tracepoint/sched/sched_process_exit")
 int tp_exit(struct trace_event_raw_sched_process_template *ctx)
 {
     __u64 id = bpf_get_current_pid_tgid();
+
+    // Bir thread syscall exit'i görülmeden ölürse bekleyen kaydı bırakma.
+    bpf_map_delete_elem(&pending, &id);
 
     // Yalnız ana thread'in çıkışı süreç çıkışıdır (tid == tgid);
     // thread çıkışlarını raporlamak gürültü olur.
@@ -292,9 +332,56 @@ drop:
 //
 // ptrace, setuid ailesi, kernel modülü yükleme ve memfd_create düşük
 // frekanslıdır; her biri ayrı tracepoint'e takılır (genel sayaç değil).
-// sec_event ortak alanları doldurur; handler yalnız kind/aux/aux2 ve
-// gerekliyse filename'i set eder.
+// Hedef syscall'ın kimliğini enter anında yakala; set*id başarısından sonra
+// uid değişebileceği için exit anındaki current bilgisi kullanılmaz.
+static __always_inline void stash_sec(__u32 kind, __u32 aux, __u32 aux2)
+{
+    __u64 id = bpf_get_current_pid_tgid();
+    struct pending_security p = {};
+    p.kind = kind;
+    p.aux = aux;
+    p.aux2 = aux2;
+    p.pid = (__u32)(id >> 32);
+    p.ppid = current_ppid();
+    p.uid = (__u32)bpf_get_current_uid_gid();
+    bpf_get_current_comm(p.comm, sizeof(p.comm));
+    if (bpf_map_update_elem(&pending, &id, &p, BPF_ANY) != 0)
+        note_ringbuf_drop(3);
+}
 
+static __always_inline int finish_sec(struct trace_event_raw_sys_exit *ctx)
+{
+    __u64 id = bpf_get_current_pid_tgid();
+    struct pending_security *found = bpf_map_lookup_elem(&pending, &id);
+    if (!found)
+        return 0;
+
+    // Map pointer'ını delete sonrasında kullanmamak için önce stack'e kopyala.
+    struct pending_security p = {};
+    __builtin_memcpy(&p, found, sizeof(p));
+    __s64 ret = ctx->ret;
+    struct security_event *ev = bpf_ringbuf_reserve(&sec_events, sizeof(*ev), 0);
+    if (!ev) {
+        note_ringbuf_drop(2);
+        bpf_map_delete_elem(&pending, &id);
+        return 0;
+    }
+    ev->pid = p.pid;
+    ev->ppid = p.ppid;
+    ev->uid = p.uid;
+    __builtin_memcpy(ev->comm, p.comm, sizeof(ev->comm));
+    ev->kind = p.kind;
+    ev->aux = p.aux;
+    ev->aux2 = p.aux2;
+    ev->outcome = ret >= 0 ? 0 : (ret == -1 || ret == -13 ? 1 : 2);
+    ev->pad[0] = ev->pad[1] = ev->pad[2] = 0;
+    ev->err = ret < 0 ? (__s32)(-ret) : 0;
+    bpf_ringbuf_submit(ev, 0);
+    bpf_map_delete_elem(&pending, &id);
+    return 0;
+}
+
+// Bu rock kapsamı dışındaki enter-only olayların mevcut proc_event yolu.
 static __always_inline struct embra_proc_event *sec_event(__u32 kind)
 {
     struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
@@ -302,11 +389,11 @@ static __always_inline struct embra_proc_event *sec_event(__u32 kind)
         note_ringbuf_drop(0);
         return 0;
     }
-    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    ev->pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
     ev->ppid = current_ppid();
-    ev->uid  = (__u32)bpf_get_current_uid_gid();
+    ev->uid = (__u32)bpf_get_current_uid_gid();
     ev->kind = kind;
-    ev->aux  = 0;
+    ev->aux = 0;
     ev->aux2 = 0;
     ev->filename[0] = 0;
     bpf_get_current_comm(ev->comm, sizeof(ev->comm));
@@ -324,12 +411,7 @@ int tp_ptrace(struct trace_event_raw_sys_enter *ctx)
           req == 16 || req == 0x4205 || req == 0x4206))
         return 0;
 
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_PTRACE);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)req;
-    ev->aux2 = (__u32)ctx->args[1]; // hedef pid
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_PTRACE, (__u32)req, (__u32)ctx->args[1]);
     return 0;
 }
 
@@ -338,36 +420,21 @@ int tp_ptrace(struct trace_event_raw_sys_enter *ctx)
 SEC("tracepoint/syscalls/sys_enter_setuid")
 int tp_setuid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[0];
-    ev->aux2 = 0;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETID, (__u32)ctx->args[0], 0);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_setreuid")
 int tp_setreuid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[1]; // euid
-    ev->aux2 = 1;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETID, (__u32)ctx->args[1], 1); // euid
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_setresuid")
 int tp_setresuid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[1]; // euid
-    ev->aux2 = 2;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETID, (__u32)ctx->args[1], 2); // euid
     return 0;
 }
 
@@ -375,22 +442,14 @@ int tp_setresuid(struct trace_event_raw_sys_enter *ctx)
 SEC("tracepoint/syscalls/sys_enter_init_module")
 int tp_init_module(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
-    if (!ev)
-        return 0;
-    ev->aux = 0;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_MODULE, 0, 0);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_finit_module")
 int tp_finit_module(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
-    if (!ev)
-        return 0;
-    ev->aux = 1;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_MODULE, 1, 0);
     return 0;
 }
 
@@ -414,11 +473,7 @@ int tp_bpf(struct trace_event_raw_sys_enter *ctx)
 {
     if (ctx->args[0] != 5) // BPF_PROG_LOAD
         return 0;
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_BPF);
-    if (!ev)
-        return 0;
-    ev->aux = (__u32)ctx->args[0];
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_BPF, (__u32)ctx->args[0], 0);
     return 0;
 }
 
@@ -427,36 +482,21 @@ int tp_bpf(struct trace_event_raw_sys_enter *ctx)
 SEC("tracepoint/syscalls/sys_enter_setgid")
 int tp_setgid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[0];
-    ev->aux2 = 0;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETGID, (__u32)ctx->args[0], 0);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_setregid")
 int tp_setregid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[1]; // egid
-    ev->aux2 = 1;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETGID, (__u32)ctx->args[1], 1); // egid
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_setresgid")
 int tp_setresgid(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_SETGID);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[1]; // egid
-    ev->aux2 = 2;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_SETGID, (__u32)ctx->args[1], 2); // egid
     return 0;
 }
 
@@ -540,18 +580,30 @@ int tp_socket(struct trace_event_raw_sys_enter *ctx)
 }
 
 // delete_module: modül kaldırma. Yüklemeyi (init/finit) zaten izliyoruz;
-// kaldırma çoğu zaman iz silmedir. filename = modül adı, aux = 2.
+// kaldırma çoğu zaman iz silmedir. Yeni sabit ABI'de aux = 2.
 SEC("tracepoint/syscalls/sys_enter_delete_module")
 int tp_delete_module(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MODULE);
-    if (!ev)
-        return 0;
-    ev->aux = 2;
-    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_MODULE, 2, 0);
     return 0;
 }
+
+// Aynı thread için enter'da saklanan hedef çağrıyı exit sonucuyla tamamla.
+#define SEC_EXIT(name) \
+SEC("tracepoint/syscalls/sys_exit_" #name) \
+int tp_exit_##name(struct trace_event_raw_sys_exit *ctx) { return finish_sec(ctx); }
+
+SEC_EXIT(ptrace)
+SEC_EXIT(setuid)
+SEC_EXIT(setreuid)
+SEC_EXIT(setresuid)
+SEC_EXIT(setgid)
+SEC_EXIT(setregid)
+SEC_EXIT(setresgid)
+SEC_EXIT(bpf)
+SEC_EXIT(init_module)
+SEC_EXIT(finit_module)
+SEC_EXIT(delete_module)
 
 // ---------- Toplu dosya imhası (ransomware / wiper) sayacı ----------
 //

@@ -38,6 +38,27 @@ type procEvent struct {
 	Filename [256]byte
 }
 
+// securityEvent, C tarafındaki struct security_event ile birebir aynı
+// bellek düzenindedir (48 byte). Proc_event ABI'sinden bağımsız tutulur.
+type securityEvent struct {
+	PID     uint32
+	PPID    uint32
+	UID     uint32
+	Comm    [16]byte
+	Kind    uint32
+	Aux     uint32
+	Aux2    uint32
+	Outcome uint8
+	Pad     [3]byte
+	Err     int32
+}
+
+const (
+	outcomeSuccess = 0
+	outcomeDenied  = 1
+	outcomeFailed  = 2
+)
+
 const (
 	kindExec    = 0
 	kindExit    = 1
@@ -58,6 +79,7 @@ const (
 // Monitor, ring buffer okuyucusunu yönetir.
 type Monitor struct {
 	rd         *ringbuf.Reader
+	secRD      *ringbuf.Reader
 	publish    func(*event.Event)
 	users      sync.Map // uid (string) -> kullanıcı adı önbelleği
 	readErrs   atomic.Uint64
@@ -65,16 +87,22 @@ type Monitor struct {
 }
 
 // New, verilen ring buffer map'i için bir Monitor oluşturur.
-func New(procEvents *ebpf.Map, publish func(*event.Event)) (*Monitor, error) {
+func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event)) (*Monitor, error) {
 	rd, err := ringbuf.NewReader(procEvents)
 	if err != nil {
 		return nil, fmt.Errorf("ring buffer okuyucu oluşturulamadı: %w", err)
 	}
-	return &Monitor{rd: rd, publish: publish}, nil
+	secRD, err := ringbuf.NewReader(secEvents)
+	if err != nil {
+		rd.Close()
+		return nil, fmt.Errorf("güvenlik ring buffer okuyucusu oluşturulamadı: %w", err)
+	}
+	return &Monitor{rd: rd, secRD: secRD, publish: publish}, nil
 }
 
 // Run, ring buffer'ı sürekli okur. Close() çağrılana kadar bloklar.
 func (m *Monitor) Run() {
+	go m.runSecurity()
 	for {
 		record, err := m.rd.Read()
 		if err != nil {
@@ -97,8 +125,35 @@ func (m *Monitor) Run() {
 	}
 }
 
+func (m *Monitor) runSecurity() {
+	for {
+		record, err := m.secRD.Read()
+		if err != nil {
+			if errors.Is(err, ringbuf.ErrClosed) {
+				return
+			}
+			m.readErrs.Add(1)
+			continue
+		}
+		var se securityEvent
+		if err := binary.Read(bytes.NewReader(record.RawSample), binary.LittleEndian, &se); err != nil {
+			m.decodeErrs.Add(1)
+			continue
+		}
+		if ev := toSecurityEvent(&se, m.username(se.UID)); ev != nil {
+			m.publish(ev)
+		}
+	}
+}
+
 // Close, okuyucuyu kapatır ve Run()'ı sonlandırır.
-func (m *Monitor) Close() error { return m.rd.Close() }
+func (m *Monitor) Close() error {
+	err := m.rd.Close()
+	if secErr := m.secRD.Close(); err == nil {
+		err = secErr
+	}
+	return err
+}
 
 // Stats, userspace ring-buffer okuma ve çözümleme hata toplamlarını döndürür.
 func (m *Monitor) Stats() (readErrs, decodeErrs uint64) {
@@ -240,20 +295,20 @@ func toEvent(pe *procEvent, username string) *event.Event {
 			ev.Fields["technique"] = tech
 		}
 	case kindPtrace:
-		ev = ptraceEvent(pe)
+		ev = ptraceEvent(securityFromProc(pe))
 	case kindSetID:
-		ev = setidEvent(pe)
+		ev = setidEvent(securityFromProc(pe))
 	case kindModule:
-		ev = moduleEvent(pe, path)
+		ev = moduleEvent(securityFromProc(pe), path)
 	case kindMemfd:
 		if memfdThrottled(pe.PID) {
 			return nil
 		}
 		ev = memfdEvent(pe, path)
 	case kindBPF:
-		ev = bpfEvent(pe)
+		ev = bpfEvent(securityFromProc(pe))
 	case kindSetGID:
-		ev = setgidEvent(pe)
+		ev = setgidEvent(securityFromProc(pe))
 	case kindMount:
 		ev = mountEvent(pe, path)
 	case kindNS:
@@ -282,6 +337,41 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	if pe.Kind == kindExit {
 		ev.Fields["exit_code"] = strconv.FormatUint(uint64(pe.Aux>>8&0xff), 10)
 	}
+	return ev
+}
+
+func securityFromProc(pe *procEvent) *securityEvent {
+	return &securityEvent{PID: pe.PID, PPID: pe.PPID, UID: pe.UID, Comm: pe.Comm,
+		Kind: pe.Kind, Aux: pe.Aux, Aux2: pe.Aux2, Outcome: outcomeSuccess}
+}
+
+func toSecurityEvent(se *securityEvent, username string) *event.Event {
+	var ev *event.Event
+	switch se.Kind {
+	case kindPtrace:
+		ev = ptraceEvent(se)
+	case kindSetID:
+		ev = setidEvent(se)
+	case kindModule:
+		ev = moduleEvent(se, "")
+	case kindBPF:
+		ev = bpfEvent(se)
+	case kindSetGID:
+		ev = setgidEvent(se)
+	default:
+		return nil
+	}
+	if ev == nil {
+		return nil
+	}
+	ev.PID, ev.PPID = se.PID, se.PPID
+	ev.Comm, ev.User = cString(se.Comm[:]), username
+	if ev.Fields == nil {
+		ev.Fields = map[string]string{}
+	}
+	ev.Fields["uid"] = strconv.FormatUint(uint64(se.UID), 10)
+	ev.Fields["outcome"] = outcomeName(se.Outcome)
+	ev.Fields["errno"] = strconv.FormatInt(int64(se.Err), 10)
 	return ev
 }
 
