@@ -60,11 +60,14 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
       / ring-buffer dolmuş / decode kaybetmiş olabilir; ayrıca sensörler **entry-only**
       (başarısız ptrace/setuid/mount başarılı gibi severity alıyor). Sıra: önce
       güvenilir girdi, sonra akıllı puanlama.
-  - [ ] **Adım 0 — Telemetri bütünlüğü:** probe manifesti + attach durumu, kernel
-        ring-buffer drop + userspace decode hata sayaçları, per-probe heartbeat;
-        `/api/health` kernel kaybını da yansıtır (yalnız bus değil) → biri varsa degraded
-  - [ ] **Adım 1 — Eylem başarısı:** yüksek-riskli syscall'larda entry→exit/return-code;
-        başarısız deneme başarılı eylemle aynı severity/korelasyon girdisi olmaz
+  - [x] **Adım 0 — Telemetri bütünlüğü:** probe manifesti + attach durumu, kernel
+        ring-buffer drop + userspace decode hata sayaçları; `/api/health` kernel
+        kaybını da yansıtır → biri varsa degraded (`25b12b0`, `4b76215`). Canlı
+        doğrulandı: 19 dk koşumda 2264 açılış-drop'u görünür oldu (steady leak değil)
+  - [~] **Adım 1 — Eylem başarısı:** enter→exit/return-code ile outcome (success/
+        denied/failed)+errno; ptrace/set*id/set*gid/bpf/modül taşındı (`f927d3f`).
+        Canlı doğrulandı: denied setuid(0) artık critical değil high. **Kalan:**
+        mount/umount (filename pending) + correlate'in failed'i başarı zincirinden dışlaması
   - [ ] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı/shadow
         (ölçüldü: **521 medium / 0 gerçek tehdit**); profil yenilik-kaynağı olur
   - [ ] **Adım 3 — Yetkili canlı doğrulama:** 2-3 kernel/distro/container + yük/soak;
@@ -73,6 +76,23 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         (device+inode+ns) + risk×yenilik×bağlam karar tablosu; zorunlu telemetri sağlıklıysa aktif
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
+- [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
+      112 alarm). Ayrı rock olarak sırası gelince düzeltilecek FP sınıfları:
+  - [ ] **rootkit_evasion** (1 critical, FP): host-geneli eşleşme (global stealthAt/What,
+        PID yok) → journald journal rotasyonu + alakasız ham soket birleşiyor. Fix:
+        `map[PID]`, aynı-PID şartı + farklı-PID negatif test. **Öncelikli:** auto-response
+        tüm correlation'da SIGSTOP → bu FP journald'ı dondurabilir (`respond.go`)
+  - [ ] **rawsock** (25 high, FP): `SOCK_RAW`(23) blanket-high (DNS/bwrap/ping) →
+        SOCK_RAW=low, AF_PACKET=medium. Gerçek çözüm Adım 4 novelty
+  - [ ] **mount** (bwrap 51 medium sandbox namespace kurulumu + systemd `/run/credentials`
+        umount churn) → bağlam-duyarlı severity
+  - [ ] **file_open watchlist**: EMBRA kendi hardening taramasında kendini flag'liyor
+        (`embra → sshd_config okuma`, self-suppression boşluğu); QThread→`pam.d` medium
+  - [ ] sigma "Execution Of Script In Suspicious Directory" (5 medium): kendi `/tmp`
+        simülasyon/script'lerimiz mi, doğrula
+  - [ ] baseline (101 medium) — Adım 2 emekliliğiyle zaten kapanıyor
+  - [ ] health startup/steady drop ayrımı: kümülatif drop sonsuza dek degraded bırakıyor;
+        "son ölçümden delta" veya startup vs steady ayrımı raporla
 - [~] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
       alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle.
       `scripts/fp-observe.sh` süreli kaynak/kural/baseline raporunu hazırlar;
