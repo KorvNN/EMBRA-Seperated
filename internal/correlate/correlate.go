@@ -109,24 +109,28 @@ type downloadRec struct {
 	t    time.Time
 }
 
+type stealthRec struct {
+	at   time.Time
+	what string
+}
+
 // Correlator, bus'tan gelen event'leri izleyip zincir alarmları yayınlar.
 type Correlator struct {
 	publish func(*event.Event)
 	window  time.Duration
 	now     func() time.Time // testlerde sahte saat
 
-	mu          sync.Mutex
-	memfd       map[uint32]memfdRec    // pid → son memfd_create (adıyla)
-	shellExec   map[uint32]time.Time   // pid → kabuk exec zamanı
-	conn        map[uint32]connRec     // pid → son dış (loopback olmayan) bağlantı
-	lineage     map[uint32]procRec     // pid → exec kimliği (soyağacı)
-	escalated   map[uint32]time.Time   // pid → root'a yetki yükseltme anı (privesc zinciri)
-	credRead    map[uint32]credRec     // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
-	download    map[uint32]downloadRec // shell/tool PID → son downloader bağlantısı
-	stealthAt   time.Time              // son gizli-yetenek yüklemesi anı (rootkit zinciri)
-	stealthWhat string                 // ne yüklendiği (alarm mesajı için)
-	emitted     map[string]time.Time   // alarm tekilleştirme
-	lastPrune   time.Time
+	mu        sync.Mutex
+	memfd     map[uint32]memfdRec    // pid → son memfd_create (adıyla)
+	shellExec map[uint32]time.Time   // pid → kabuk exec zamanı
+	conn      map[uint32]connRec     // pid → son dış (loopback olmayan) bağlantı
+	lineage   map[uint32]procRec     // pid → exec kimliği (soyağacı)
+	escalated map[uint32]time.Time   // pid → root'a yetki yükseltme anı (privesc zinciri)
+	credRead  map[uint32]credRec     // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
+	download  map[uint32]downloadRec // shell/tool PID → son downloader bağlantısı
+	stealth   map[uint32]stealthRec  // pid → son gizli-yetenek yüklemesi (rootkit zinciri)
+	emitted   map[string]time.Time   // alarm tekilleştirme
+	lastPrune time.Time
 }
 
 // New, verilen pencereyle bir Correlator döndürür. window <= 0 ise
@@ -146,6 +150,7 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		escalated: map[uint32]time.Time{},
 		credRead:  map[uint32]credRec{},
 		download:  map[uint32]downloadRec{},
+		stealth:   map[uint32]stealthRec{},
 		emitted:   map[string]time.Time{},
 	}
 }
@@ -298,19 +303,18 @@ func (c *Correlator) Handle(ev *event.Event) {
 
 	case event.TypeModule, event.TypeBPF, event.TypeRawSock:
 		// Gizli yetenek yüklemesi — iz temizleme zincirinin ilk adımı.
-		c.stealthAt = now
-		c.stealthWhat = stealthLabel(ev.Type)
+		c.stealth[ev.PID] = stealthRec{at: now, what: stealthLabel(ev.Type)}
 
 	case event.TypeUnlink:
-		// İzlenen log yolunda silme + yakın zamanda gizli-yetenek yüklemesi
-		// = rootkit + anti-forensics. İkisi de tek başına nadir; pencere
-		// içinde birlikte görülmeleri güçlü sinyaldir.
-		if isLogPath(ev.Fields["path"]) && !c.stealthAt.IsZero() && now.Sub(c.stealthAt) <= c.window {
+		// Aynı süreçte izlenen log yolunda silme + yakın zamanda
+		// gizli-yetenek yüklemesi = rootkit + anti-forensics. İkisi de tek
+		// başına nadir; pencere içinde birlikte görülmeleri güçlü sinyaldir.
+		if st, ok := c.stealth[ev.PID]; ok && isLogPath(ev.Fields["path"]) && now.Sub(st.at) <= c.window {
 			key := fmt.Sprintf("evasion|%d", ev.PID)
 			if c.shouldEmitLocked(key, now) {
 				c.alertLocked(ev, "rootkit_evasion", "critical", "T1014", fmt.Sprintf(
 					"Rootkit + iz temizleme: %s sonrası log yolunda silme — %s",
-					c.stealthWhat, ev.Fields["path"]))
+					st.what, ev.Fields["path"]))
 			}
 		}
 
@@ -323,6 +327,7 @@ func (c *Correlator) Handle(ev *event.Event) {
 		delete(c.escalated, ev.PID)
 		delete(c.credRead, ev.PID)
 		delete(c.download, ev.PID)
+		delete(c.stealth, ev.PID)
 	}
 }
 
@@ -455,6 +460,11 @@ func (c *Correlator) pruneLocked(now time.Time) {
 	for pid, r := range c.download {
 		if now.Sub(r.t) > c.window {
 			delete(c.download, pid)
+		}
+	}
+	for pid, r := range c.stealth {
+		if now.Sub(r.at) > c.window {
+			delete(c.stealth, pid)
 		}
 	}
 	// Soyağacı zincir metni için biraz daha uzun yaşar.

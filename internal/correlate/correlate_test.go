@@ -265,6 +265,48 @@ func TestRootkitEvasionChain(t *testing.T) {
 	}
 }
 
+func TestRootkitEvasionDifferentPIDsIgnored(t *testing.T) {
+	// NetworkManager/DNS ham soketi ile journald rotasyonundaki log silme
+	// farklı süreçlerdir; pencere içinde olsalar da birleştirilmemeli.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeRawSock, 500, 1, "", nil))
+	c.Handle(ev(event.TypeUnlink, 501, 1, "",
+		map[string]string{"path": "/var/log/journal/system.journal"}))
+
+	if len(*out) != 0 {
+		t.Fatalf("farklı PID'ler rootkit_evasion alarmı üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestRootkitEvasionRawSocketSamePID(t *testing.T) {
+	// Aynı sürecin ham soket açıp log silmesi zinciri tamamlar.
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeRawSock, 500, 1, "", nil))
+	c.Handle(ev(event.TypeUnlink, 500, 1, "",
+		map[string]string{"path": "/var/log/journal/system.journal"}))
+
+	if len(*out) != 1 {
+		t.Fatalf("aynı PID ham soket+log silme 1 alarm üretmeliydi, %d geldi", len(*out))
+	}
+	a := (*out)[0]
+	if a.Severity != "critical" || a.Fields["correlation"] != "rootkit_evasion" {
+		t.Fatalf("beklenmeyen alarm: %+v", a)
+	}
+}
+
+// Aynı PID olsa bile gizli-yetenek yüklemesiyle log silme arasında pencere
+// dolmuşsa zincir tetiklenmemeli (per-PID stealth kaydının süresi geçmeli).
+func TestRootkitEvasionSamePIDWindowExpiry(t *testing.T) {
+	c, out, clock := newTest(10 * time.Second)
+	c.Handle(ev(event.TypeRawSock, 700, 1, "", nil))
+	*clock = clock.Add(11 * time.Second) // pencere doldu
+	c.Handle(ev(event.TypeUnlink, 700, 1, "",
+		map[string]string{"path": "/var/log/auth.log"}))
+	if len(*out) != 0 {
+		t.Fatalf("pencere dışı aynı-PID zincir alarm üretmemeliydi: %d", len(*out))
+	}
+}
+
 func TestUnlinkWithoutStealthIgnored(t *testing.T) {
 	// Gizli yükleme olmadan tek başına log silme (logrotate vb.) — YOK.
 	c, out, _ := newTest(0)
