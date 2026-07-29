@@ -78,10 +78,10 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
       112 alarm). Ayrı rock olarak sırası gelince düzeltilecek FP sınıfları:
-  - [ ] **rootkit_evasion** (1 critical, FP): host-geneli eşleşme (global stealthAt/What,
-        PID yok) → journald journal rotasyonu + alakasız ham soket birleşiyor. Fix:
-        `map[PID]`, aynı-PID şartı + farklı-PID negatif test. **Öncelikli:** auto-response
-        tüm correlation'da SIGSTOP → bu FP journald'ı dondurabilir (`respond.go`)
+  - [x] **rootkit_evasion** (1 critical, FP): host-geneli eşleşme (global stealthAt/What)
+        → `map[uint32]stealthRec`, aynı-PID şartı + farklı-PID negatif + pencere-expiry
+        testi (`d659654`). journald-dondurma riski kapandı. (Aynı-PID→lineage genişletmesi
+        ve auto-response'u onaylı-korelasyonla sınırlama ayrı iş)
   - [ ] **rawsock** (25 high, FP): `SOCK_RAW`(23) blanket-high (DNS/bwrap/ping) →
         SOCK_RAW=low, AF_PACKET=medium. Gerçek çözüm Adım 4 novelty
   - [ ] **mount** (bwrap 51 medium sandbox namespace kurulumu + systemd `/run/credentials`
