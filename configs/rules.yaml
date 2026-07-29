@@ -5,11 +5,9 @@
 learning:
   min_uptime_minutes: 30
   reject_if_lolbin_active: true
-  # Tek yeni syscall kısa ömürlü normal varyasyonlarda gürültü olabilir.
-  # 1 = eski/hassas davranış; 2 = shipped dengeli varsayılan.
+  # DEPRECATED/no-op: baseline alarmları kapalı; geriye uyum için parse edilir.
   min_deviation_syscalls: 2
-  # Yalnız dinamik baseline sapmasından muaf süreç adları. Sigma, statik
-  # profil ve korelasyon tespitleri çalışmaya devam eder.
+  # DEPRECATED/no-op: baseline alarmları kapalı; geriye uyum için parse edilir.
   ignore_processes: []
 
 # Tekrarlayan telemetri bastırıcısı: pencere içinde aynı olayın (aynı

@@ -417,6 +417,14 @@ func TestBaselineImportExportAndEnable(t *testing.T) {
 	if !status.Ready || len(status.Processes) != 1 || status.Processes[0].Name != "curl" {
 		t.Fatalf("import snapshot'a yansımadı: %+v", status)
 	}
+	if status.AlarmsEnabled || !strings.Contains(rec.Body.String(), `"alarms_enabled":false`) {
+		t.Fatalf("baseline alarm durumu sözleşmede false olmalı: %+v body=%s", status, rec.Body.String())
+	}
+	for _, field := range []string{`"enabled"`, `"ready"`, `"learning_elapsed_sec"`, `"learning_total_sec"`, `"persisted"`, `"processes"`} {
+		if !strings.Contains(rec.Body.String(), field) {
+			t.Fatalf("mevcut baseline alanı kayboldu: %s body=%s", field, rec.Body.String())
+		}
+	}
 
 	rec = serve(BaselineExportHandler(eng), http.MethodGet, "/api/baseline/export", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), "baseline.json") ||

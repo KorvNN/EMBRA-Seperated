@@ -274,6 +274,7 @@ func main() {
 	} else {
 		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
 	}
+	clog.Info("Rules", "baseline alarmları kapalı — profiller öğrenilmeye devam ediyor; min_deviation_syscalls/ignore_processes artık etkisiz")
 
 	// 4.5. Sigma tespit motoru: configs/sigma altındaki kuralları
 	// yükler, bus'a abone olur ve eşleşmeleri alarm event'i olarak geri

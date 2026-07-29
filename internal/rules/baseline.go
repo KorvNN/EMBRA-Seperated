@@ -30,6 +30,7 @@ type BaselineProcess struct {
 // BaselineStatus, /api/baseline yanıtı: öğrenme durumu + profiller.
 type BaselineStatus struct {
 	Enabled            bool              `json:"enabled"`
+	AlarmsEnabled      bool              `json:"alarms_enabled"`
 	Ready              bool              `json:"ready"`
 	LearningElapsedSec int               `json:"learning_elapsed_sec"`
 	LearningTotalSec   int               `json:"learning_total_sec"`
@@ -86,6 +87,7 @@ func (e *Engine) BaselineSnapshot() BaselineStatus {
 	}
 	st := BaselineStatus{
 		Enabled:            !e.disabled,
+		AlarmsEnabled:      false,
 		Ready:              e.baselineReady,
 		LearningElapsedSec: elapsed,
 		LearningTotalSec:   total,

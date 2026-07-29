@@ -1,12 +1,12 @@
 // internal/rules/engine.go
 //
-// Rules engine: iki katmanlı anomali tespiti.
+// Rules engine: statik anomali tespiti ve dinamik davranış profilleme.
 //
 //	Katman 1 — Statik (YAML): process profilleri (forbidden syscall) ve
 //	           LOLBin syscall kombinasyonları. Her zaman çalışır.
 //	Katman 2 — Dinamik (Baseline): sistem belirli bir süre çalıştıktan
-//	           sonra her process için "normal" syscall kümesini öğrenir,
-//	           sapmaları raporlar. Poisoned baseline'a karşı korumalıdır.
+//	           sonra her process için "normal" syscall kümesini öğrenir.
+//	           Alarm üretmez; poisoned baseline'a karşı korumalıdır.
 package rules
 
 import (
@@ -205,7 +205,7 @@ func (e *Engine) checkLolbins(p ProcessProfile) []Alert {
 	return alerts
 }
 
-// updateBaseline, dinamik baseline öğrenmesini ve sapma tespitini yönetir.
+// updateBaseline, dinamik baseline öğrenmesini ve finalize akışını yönetir.
 //
 // Poisoned baseline koruması:
 //  1. Statik kurallar öğrenme sırasında da çalışır (Evaluate'te yapılır).
@@ -219,15 +219,15 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 	defer e.mu.Unlock()
 
 	if e.disabled {
-		return nil // motor kapalı: ne öğrenme ne sapma tespiti
+		return nil // motor kapalı: öğrenme de profil yönetimi de çalışmaz
 	}
 	if e.baselineReady {
-		return e.detectDeviationsLocked(procs)
+		return nil
 	}
 
 	// Hâlâ öğreniyoruz: gözlemlenen syscall'ları biriktir. Başlangıç
-	// execve'si süreç davranışı sayılmaz (syscallUsed) — hem adaylar hem
-	// sapma tespiti aynı ölçüyü kullanır.
+	// execve'si süreç davranışı sayılmaz (syscallUsed); adaylar ilerideki
+	// novelty ölçümüyle aynı davranış tanımını kullanır.
 	for _, p := range procs {
 		set := e.candidate[p.Name]
 		if set == nil {
@@ -269,7 +269,7 @@ func (e *Engine) updateBaseline(procs []ProcessProfile, lolbinActive bool) []Ale
 	e.baselineReady = true
 	e.finalizedAt = time.Now()
 	e.saveLocked() // restart öğrenmeyi sıfırlamasın
-	return e.detectDeviationsLocked(procs)
+	return nil
 }
 
 // candidateIsPoisoned, aday bir profilin statik kurallara göre zararlı
@@ -295,6 +295,7 @@ func (e *Engine) candidateIsPoisoned(name string, set map[string]struct{}) bool 
 	return false
 }
 
+// Adım 4'te novelty-kaynağı olarak yeniden bağlanacak; şu an alarm üretmez.
 // detectDeviationsLocked, baseline finalize edildikten sonra her sürecin
 // baseline dışı syscall'larını raporlar. Çağıran e.mu kilidini tutmalıdır.
 func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
@@ -333,6 +334,7 @@ func (e *Engine) detectDeviationsLocked(procs []ProcessProfile) []Alert {
 	return alerts
 }
 
+// Adım 4'te novelty-kaynağı olarak yeniden bağlanacak; şu an alarm üretmez.
 // baselineIgnored, yalnız dinamik baseline sapma katmanından muaf süreçleri
 // söyler. Statik profil, LOLBin, Sigma ve korelasyon motorları etkilenmez.
 func (e *Engine) baselineIgnored(name string) bool {

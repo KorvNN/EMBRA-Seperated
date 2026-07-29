@@ -3,6 +3,8 @@ package rules
 import (
 	"path/filepath"
 	"testing"
+
+	"embra/internal/event"
 )
 
 func testConfig() *Config {
@@ -113,21 +115,27 @@ func TestLolbinCombination(t *testing.T) {
 	}
 }
 
-func TestBaselineDeviation(t *testing.T) {
+func TestNoBaselineAlarmAfterFinalize(t *testing.T) {
 	e := New(testConfig()) // MinUptimeMinutes=0 → ilk Evaluate'te finalize
+	var published []*event.Event
+	e.SetPublisher(func(ev *event.Event) { published = append(published, ev) })
 	// 1. tur: baseline öğrenilir (myapp: read, write).
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
 	if !e.baselineReady {
 		t.Fatal("baseline finalize edilmeliydi")
 	}
-	// 2. tur: yeni bir syscall (execve) → sapma alarmı.
+	// 2. tur: yeni syscall artık baseline alarmı üretmez.
 	alerts := e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}})
-	a := findAlert(alerts, SourceBaseline, "myapp")
-	if a == nil {
-		t.Fatalf("baseline sapma alarmı bekleniyordu: %+v", alerts)
+	if a := findAlert(alerts, SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("Evaluate baseline alarmı üretmemeliydi: %+v", a)
 	}
-	if len(a.Syscalls) != 1 || a.Syscalls[0] != "execve" {
-		t.Fatalf("sapma execve olmalı: %+v", a.Syscalls)
+	if a := findAlert(e.Alerts(), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("latest içinde baseline alarmı olmamalıydı: %+v", a)
+	}
+	for _, ev := range published {
+		if ev.Fields["rule_source"] == SourceBaseline {
+			t.Fatalf("publisher'a baseline alarmı gitmemeliydi: %+v", ev)
+		}
 	}
 }
 
@@ -137,19 +145,71 @@ func TestBaselineMinimumDeviationThreshold(t *testing.T) {
 	e := New(cfg)
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
 
-	// Tek yeni syscall eşik altında: gürültü olarak bastırılır.
+	// Tek yeni syscall baseline alarmı üretmez.
 	if a := findAlert(e.Evaluate([]ProcessProfile{{
 		PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write"),
 	}}), SourceBaseline, "myapp"); a != nil {
 		t.Fatalf("tek sapma eşik=2 iken alarm üretmemeliydi: %+v", a)
 	}
 
-	// İki yeni syscall birlikte anlamlı sapmadır.
+	// İki yeni syscall da eşik artık no-op olduğundan alarm üretmez.
 	a := findAlert(e.Evaluate([]ProcessProfile{{
 		PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "connect"),
 	}}), SourceBaseline, "myapp")
-	if a == nil || len(a.Syscalls) != 2 {
-		t.Fatalf("iki sapma alarm üretmeliydi: %+v", a)
+	if a != nil {
+		t.Fatalf("min_deviation_syscalls no-op olmalıydı: %+v", a)
+	}
+}
+
+// Adım 2 sözleşmesinin özü: sapma HESAPLAMA yeteneği korunur (Adım 4 novelty
+// kaynağı olacak) ama Evaluate bunu ALARM olarak YAYMAZ. İkisini tek testte pinler.
+func TestBaselineDeviationComputedButNotAlarmed(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
+	if !e.baselineReady {
+		t.Fatal("baseline finalize edilmeliydi")
+	}
+	// Baseline'da olmayan iki syscall (eşik ne olursa olsun sapma sayılır).
+	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write", "ptrace", "mount")}}
+
+	// Yetenek korunur: metot sapmayı hâlâ hesaplar (Adım 4 için).
+	e.mu.Lock()
+	dev := e.detectDeviationsLocked(procs)
+	e.mu.Unlock()
+	if findAlert(dev, SourceBaseline, "myapp") == nil {
+		t.Fatal("detectDeviationsLocked sapmayı hâlâ hesaplamalıydı (Adım 4 novelty kaynağı)")
+	}
+
+	// Emisyon kesilir: Evaluate baseline alarmı döndürmez/yaymaz.
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("Evaluate baseline alarmı üretmemeliydi: %+v", a)
+	}
+}
+
+func TestStaticAndLolbinAlertsRemainWhileBaselineDeviates(t *testing.T) {
+	e := New(testConfig())
+	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
+	var published []*event.Event
+	e.SetPublisher(func(ev *event.Event) { published = append(published, ev) })
+
+	alerts := e.Evaluate([]ProcessProfile{
+		{PID: 1, Name: "nginx", Syscalls: syscallSetExec("read", "execve")},
+		{PID: 7, Name: "bash", Syscalls: syscallSet("socket", "connect")},
+		{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "ptrace")},
+	})
+	if a := findAlert(alerts, SourceProfile, "nginx"); a == nil || a.Severity != "high" {
+		t.Fatalf("statik profil alarmı aynı severity ile korunmalıydı: %+v", alerts)
+	}
+	if a := findAlert(alerts, SourceLolbin, "bash"); a == nil || a.Severity != "critical" {
+		t.Fatalf("LOLBin alarmı aynı severity ile korunmalıydı: %+v", alerts)
+	}
+	if len(alerts) != 2 || len(published) != 2 {
+		t.Fatalf("yalnız statik/LOLBin yayınlanmalıydı: alerts=%+v published=%+v", alerts, published)
+	}
+	for _, ev := range published {
+		if ev.Fields["rule_source"] == SourceBaseline {
+			t.Fatalf("baseline publisher'a ulaşmamalıydı: %+v", ev)
+		}
 	}
 }
 
@@ -185,12 +245,9 @@ func TestPoisonedBaselineRejected(t *testing.T) {
 func TestApproveStopsDeviation(t *testing.T) {
 	e := New(testConfig())
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
-	// execve sapması alarm üretir…
+	// Onay yönetimi, alarm üretimi kapalıyken de profili günceller.
 	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}}
-	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
-		t.Fatal("onay öncesi sapma alarmı bekleniyordu")
-	}
-	// …kullanıcı onaylayınca aynı sapma sessizleşir.
+	e.Evaluate(procs)
 	if err := e.Approve("myapp", []string{"execve"}); err != nil {
 		t.Fatalf("approve başarısız: %v", err)
 	}
@@ -250,14 +307,15 @@ func TestBaselinePersistRoundtrip(t *testing.T) {
 	if !ready || !e2.baselineReady {
 		t.Fatal("kayıtlı baseline ready olarak yüklenmeliydi (öğrenme atlanır)")
 	}
-	// Onaylı execve restart sonrası da alarm üretmez; yeni bir syscall üretir.
+	// Profil ve onay restart sonrası korunur; sapma alarmı yine üretilmez.
 	procs := []ProcessProfile{{PID: 5, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve", "ptrace")}}
 	a := findAlert(e2.Evaluate(procs), SourceBaseline, "myapp")
-	if a == nil {
-		t.Fatal("ptrace sapması alarm üretmeliydi")
+	if a != nil {
+		t.Fatalf("restart sonrası baseline alarmı üretilmemeliydi: %+v", a)
 	}
-	if len(a.Syscalls) != 1 || a.Syscalls[0] != "ptrace" {
-		t.Fatalf("sapma yalnız ptrace olmalıydı (execve onaylı): %+v", a.Syscalls)
+	s := e2.BaselineSnapshot()
+	if len(s.Processes) != 1 || s.Processes[0].Name != "myapp" || len(s.Processes[0].Approved) != 1 || s.Processes[0].Approved[0] != "execve" {
+		t.Fatalf("profil/onay kalıcılığı bozuldu: %+v", s.Processes)
 	}
 }
 
@@ -272,12 +330,12 @@ func TestBaselineDisable(t *testing.T) {
 	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
 		t.Fatalf("motor kapalıyken alarm üretilmemeliydi: %+v", a)
 	}
-	// …açılınca tespit geri gelir.
+	// …açılınca öğrenme/profil motoru geri gelir, alarm emisyonu gelmez.
 	if err := e.SetBaselineEnabled(true); err != nil {
 		t.Fatalf("açma başarısız: %v", err)
 	}
-	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
-		t.Fatal("motor açılınca sapma alarmı beklenirdi")
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("motor açılınca da baseline alarmı üretilmemeliydi: %+v", a)
 	}
 }
 
@@ -337,10 +395,10 @@ func TestBaselineReset(t *testing.T) {
 	e := New(testConfig())
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read")}})
 
-	// Profil donduruldu: yeni syscall sapma üretir.
+	// Profil donduruldu; yeni syscall alarm üretmez.
 	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "execve")}}
-	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
-		t.Fatal("reset öncesi sapma alarmı bekleniyordu")
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("reset öncesi baseline alarmı üretilmemeliydi: %+v", a)
 	}
 
 	if err := e.ResetBaseline(); err != nil {
@@ -355,7 +413,7 @@ func TestBaselineReset(t *testing.T) {
 	}
 }
 
-func TestUnapproveRestoresDeviation(t *testing.T) {
+func TestUnapproveUpdatesProfileWithoutAlarm(t *testing.T) {
 	e := New(testConfig())
 	e.Evaluate([]ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSet("read", "write")}})
 	procs := []ProcessProfile{{PID: 100, Name: "myapp", Syscalls: syscallSetExec("read", "write", "execve")}}
@@ -366,12 +424,12 @@ func TestUnapproveRestoresDeviation(t *testing.T) {
 	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
 		t.Fatalf("onaylı syscall alarm üretmemeliydi: %+v", a)
 	}
-	// Onayı geri al → aynı sapma yeniden alarm üretir.
+	// Onayı geri al → profil güncellenir ama alarm üretimi kapalı kalır.
 	if err := e.Unapprove("myapp", []string{"execve"}); err != nil {
 		t.Fatalf("unapprove başarısız: %v", err)
 	}
-	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a == nil {
-		t.Fatal("onay geri alınınca sapma alarmı yeniden bekleniyordu")
+	if a := findAlert(e.Evaluate(procs), SourceBaseline, "myapp"); a != nil {
+		t.Fatalf("onay geri alınınca baseline alarmı üretilmemeliydi: %+v", a)
 	}
 	// approved kümesinden düşmeli.
 	for _, p := range e.BaselineSnapshot().Processes {
