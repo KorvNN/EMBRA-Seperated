@@ -68,8 +68,10 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         denied/failed)+errno; ptrace/set*id/set*gid/bpf/modül taşındı (`f927d3f`).
         Canlı doğrulandı: denied setuid(0) artık critical değil high. **Kalan:**
         mount/umount (filename pending) + correlate'in failed'i başarı zincirinden dışlaması
-  - [ ] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı/shadow
-        (ölçüldü: **521 medium / 0 gerçek tehdit**); profil yenilik-kaynağı olur
+  - [x] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı
+        (ölçüldü: 521→101 medium / 0 gerçek tehdit) (`10d8fa7`). Öğrenme/profil/
+        poisoning korunur; detectDeviations Adım 4 novelty-kaynağı için yerinde;
+        config no-op; `/api/baseline` alarms_enabled:false
   - [ ] **Adım 3 — Yetkili canlı doğrulama:** 2-3 kernel/distro/container + yük/soak;
         FP sayısal (olay/host-saat, alarm/host-gün), TP collector'dan başlayan senaryoyla
   - [ ] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** parmak-izi kimlik
@@ -90,7 +92,7 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         (`embra → sshd_config okuma`, self-suppression boşluğu); QThread→`pam.d` medium
   - [ ] sigma "Execution Of Script In Suspicious Directory" (5 medium): kendi `/tmp`
         simülasyon/script'lerimiz mi, doğrula
-  - [ ] baseline (101 medium) — Adım 2 emekliliğiyle zaten kapanıyor
+  - [x] baseline (101 medium) — Adım 2 emekliliğiyle kapandı (`10d8fa7`)
   - [ ] health startup/steady drop ayrımı: kümülatif drop sonsuza dek degraded bırakıyor;
         "son ölçümden delta" veya startup vs steady ayrımı raporla
 - [~] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
