@@ -312,14 +312,32 @@ func TestNSEvent(t *testing.T) {
 }
 
 func TestRawSockEvent(t *testing.T) {
-	pe := sample(kindRawSock, "tcpdump", "")
-	pe.Aux, pe.Aux2 = 17, 3 // AF_PACKET
-	ev := toEvent(pe, "root")
-	if ev == nil || ev.Type != event.TypeRawSock || ev.Severity != "high" {
-		t.Fatalf("rawsock event yanlış: %+v", ev)
+	tests := []struct {
+		name     string
+		aux      uint32
+		severity string
+		kind     string
+		message  string
+	}{
+		{name: "AF_PACKET", aux: 17, severity: "medium", kind: "AF_PACKET", message: "ham paket soketi (AF_PACKET) — paket dinleme yeteneği"},
+		{name: "SOCK_RAW", aux: 2, severity: "low", kind: "SOCK_RAW", message: "ham IP soketi (SOCK_RAW) açıldı"},
 	}
-	if ev.Fields["kind"] != "AF_PACKET" {
-		t.Errorf("kind yanlış: %+v", ev.Fields)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pe := sample(kindRawSock, "tcpdump", "")
+			pe.Aux = tt.aux
+			ev := toEvent(pe, "root")
+			if ev == nil || ev.Type != event.TypeRawSock || ev.Severity != tt.severity {
+				t.Fatalf("rawsock event yanlış: %+v", ev)
+			}
+			if ev.Message != tt.message {
+				t.Errorf("mesaj yanlış: got %q, want %q", ev.Message, tt.message)
+			}
+			if ev.Fields["kind"] != tt.kind || ev.Fields["technique"] != "T1040" {
+				t.Errorf("alanlar yanlış: %+v", ev.Fields)
+			}
+		})
 	}
 }
 

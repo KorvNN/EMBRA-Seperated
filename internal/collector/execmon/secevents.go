@@ -262,16 +262,20 @@ func nsEvent(pe *procEvent) *event.Event {
 	return ev
 }
 
-// rawsockEvent: ham/paket soketi açma — trafik dinleme veya paket enjeksiyon
-// yeteneği. Normal uygulamalarda nadirdir (tcpdump, nmap, özel ağ araçları).
+// rawsockEvent: AF_PACKET gerçek L2 paket erişimi sağlar; SOCK_RAW ise ping,
+// ICMP ve DNS erişilebilirlik kontrolleri gibi meşru amaçlarla da sık kullanılır.
 func rawsockEvent(pe *procEvent) *event.Event {
 	kind := "SOCK_RAW"
+	severity := "low"
+	message := "ham IP soketi (SOCK_RAW) açıldı"
 	if pe.Aux == 17 { // AF_PACKET
 		kind = "AF_PACKET"
+		severity = "medium"
+		message = "ham paket soketi (AF_PACKET) — paket dinleme yeteneği"
 	}
 	ev := event.New(event.SourceEmbra, event.TypeRawSock)
-	ev.Severity = "high"
-	ev.Message = "ham soket açıldı (" + kind + ") — paket dinleme yeteneği"
+	ev.Severity = severity
+	ev.Message = message
 	ev.Fields = map[string]string{"kind": kind, "technique": "T1040"}
 	return ev
 }
