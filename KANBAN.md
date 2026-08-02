@@ -84,8 +84,18 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         → `map[uint32]stealthRec`, aynı-PID şartı + farklı-PID negatif + pencere-expiry
         testi (`d659654`). journald-dondurma riski kapandı. (Aynı-PID→lineage genişletmesi
         ve auto-response'u onaylı-korelasyonla sınırlama ayrı iş)
-  - [ ] **rawsock** (25 high, FP): `SOCK_RAW`(23) blanket-high (DNS/bwrap/ping) →
-        SOCK_RAW=low, AF_PACKET=medium. Gerçek çözüm Adım 4 novelty
+  - [x] **rawsock** (FP): `SOCK_RAW`→low, `AF_PACKET`→medium (`d6aeadf`). Canlı:
+        claude(Bun)/firefox/DNS-resolver SOCK_RAW açıp HIGH alıyordu → süreç "Risk
+        Skoru YÜKSEK" gösteriyordu. Gerçek çözüm Adım 4 novelty
+  - [ ] **sigma mkfifo ↔ p10k** (4 medium, FP): "Potentially Suspicious Named Pipe
+        Via Mkfifo" senin zsh prompt'unun (Powerlevel10k) `/tmp/p10k.worker.*.fifo`
+        pipe'larına takılıyor. Lokal Sigma istisnası veya kabul
+  - [ ] **alarm→komut zenginleştirme (UX):** Sigma alarmı sadece rule_id+binary
+        taşıyor; eşleşen exec event'inin tam komutu (`msg`/argv) + parent_binary
+        alarma iliklenmiyor → kısa-ömürlü süreç ölünce "tam komut detayı" görünmüyor
+  - [ ] **UI tonu (UX):** kernel event akışı + süreç detayı her şeyi "kıyamet" gibi
+        gösteriyor; tek düşük-severity olay süreci "Risk Skoru YÜKSEK" yapıyor.
+        Severity'ye uygun görsel ton (info/low sakin, yalnız high/critical alarm)
   - [ ] **mount** (bwrap 51 medium sandbox namespace kurulumu + systemd `/run/credentials`
         umount churn) → bağlam-duyarlı severity
   - [ ] **file_open watchlist**: EMBRA kendi hardening taramasında kendini flag'liyor
