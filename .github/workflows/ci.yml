@@ -22,6 +22,8 @@ jobs:
         run: go test -count=1 ./...
       - name: Vet
         run: go vet ./...
+      - name: Install eBPF toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang libbpf-dev
       - name: Compile eBPF source
         run: clang -O2 -g -Wall -target bpf -I./bpf -c bpf/syscall_counter.c -o /tmp/embra-syscall-counter.o
 
