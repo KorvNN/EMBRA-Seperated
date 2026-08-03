@@ -164,16 +164,19 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
   `/api/health=healthy` iken probe attach olamamış / ring-buffer dolmuş / decode
   kaybetmiş olabilir; sensörler ayrıca **entry-only** (başarısız eylem başarılı gibi
   severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra akıllı puanlama**:
-  1. **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
-     drop + decode sayaçları, per-probe health; `/api/health` kernel kaybını yansıtır.
-  2. **Eylem başarısı** — yüksek-riskli syscall'larda entry→exit/return-code.
-  3. **Baseline emekliliği** — ham-syscall alarmı kapalı/shadow; profil yenilik-kaynağı.
-  4. **Yetkili canlı doğrulama** — 2-3 kernel/distro/container + yük/soak; FP sayısal,
+  1. ✅ **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
+     drop + decode sayaçları; `/api/health` kernel kaybını yansıtır (canlı doğrulandı).
+  2. 🔨 **Eylem başarısı** (kısmi) — ptrace/set*id/set*gid/bpf/modül'de entry→exit/
+     return-code + outcome (success/denied/failed). Kalan: mount/umount + correlate.
+  3. ✅ **Baseline emekliliği** — ham-syscall alarmı kapalı (521→0); profil yenilik-kaynağı.
+  4. ⬜ **Yetkili canlı doğrulama** — 2-3 kernel/distro/container + yük/soak; FP sayısal,
      TP collector'dan başlayan senaryoyla.
-  5. **Kimlik + novelty scoring** — parmak-izi kimlik (device+inode+ns) +
+  5. ⬜ **Kimlik + novelty scoring** — parmak-izi kimlik (device+inode+ns) +
      risk×yenilik×bağlam; zorunlu telemetri sağlıklıysa shadow→aktif.
-  6. **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
+  6. ⬜ **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
      scoring'in önkoşulu değil. Statik/Sigma/korelasyon/oto-tepki etkilenmez.
+  *(Ayrıca canlı FP kataloğu: rootkit_evasion ✅, rawsock ✅ düzeltildi; mkfifo/p10k,
+  mount, self-flag, UI-tonu, alarm→komut zenginleştirme kaldı — bkz. KANBAN.)*
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
   `hardening`) test altına alındı; eBPF loader memlock hata yolu da kontrollü
   kapanış için regresyon testine bağlandı — mantık katmanı zaten testli.

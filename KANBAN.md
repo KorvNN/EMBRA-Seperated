@@ -169,7 +169,8 @@ sağlamlaştırma fazında kapatıldı.
       değişmez (2026-07-12)
 - [x] CI kalite kapısı — push/PR üzerinde Go test+vet, eBPF clang derlemesi,
       kilitli npm kurulumu, lint, type-check ve production frontend build
-      (2026-07-12)
+      (2026-07-12). **Yeşil doğrulandı** (`e0882d2`): eBPF derleme adımı
+      libbpf-dev'siz 5 koşum kırmızıydı; toolchain kurulumu eklenip canlı geçti
 - [x] Graceful servis kapanışı — SIGINT/SIGTERM sonrası HTTP shutdown için
       10 saniye tanınır; main normal döner ve SQLite/eBPF/ring-buffer/DNS
       defer'leri çalışır (2026-07-12)
