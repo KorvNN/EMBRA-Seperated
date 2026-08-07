@@ -212,6 +212,13 @@ func mountEvent(pe *procEvent, target string) *event.Event {
 	}
 	ev := event.New(event.SourceEmbra, event.TypeMount)
 	ev.Severity = "medium"
+	// systemd credential yenilemeleri ile sandbox pivot kurulumu olağan
+	// mount gürültüsüdür; diğer hedeflerde kaçış/gizleme sinyalini koru.
+	if strings.HasPrefix(target, "/run/credentials/") ||
+		strings.HasPrefix(target, "/newroot/") ||
+		strings.HasPrefix(target, "/oldroot/") {
+		ev.Severity = "low"
+	}
 	ev.Message = op + ": " + target
 	ev.Fields = map[string]string{"op": op, "target": target, "technique": "T1611"}
 	return ev

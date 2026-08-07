@@ -200,7 +200,7 @@ var (
 func selfSuppressed(pe *procEvent) bool {
 	selfMu.Lock()
 	defer selfMu.Unlock()
-	self := pe.PPID == selfPID || selfTree[pe.PPID] || selfTree[pe.PID]
+	self := pe.PID == selfPID || pe.PPID == selfPID || selfTree[pe.PID] || selfTree[pe.PPID]
 	if self {
 		if pe.Kind == kindExit {
 			delete(selfTree, pe.PID)

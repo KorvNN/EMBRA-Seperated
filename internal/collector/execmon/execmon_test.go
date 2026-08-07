@@ -87,7 +87,7 @@ func TestClassifyOpen(t *testing.T) {
 		{"/etc/hosts", oWronly | oTrunc, "medium", true}, // liste dışı ama /etc yazması
 		{"/etc/cron.d/job", oRdonly, "medium", true},
 		// Kalıcılık yolları: okuma gürültü (rapor yok), yazma kalıcılık.
-		{"/etc/ld.so.preload", oRdonly, "", false},           // loader her exec'te okur
+		{"/etc/ld.so.preload", oRdonly, "", false},                 // loader her exec'te okur
 		{"/etc/ld.so.preload", oWronly | oCreat, "critical", true}, // LD_PRELOAD rootkit
 		{"/etc/systemd/system/x.service", oRdonly, "", false},
 		{"/etc/systemd/system/x.service", oWronly | oCreat, "high", true},
@@ -278,18 +278,30 @@ func TestSetgidEvent(t *testing.T) {
 }
 
 func TestMountEvent(t *testing.T) {
-	pe := sample(kindMount, "mount", "/proc")
-	pe.Aux = 0
-	ev := toEvent(pe, "root")
-	if ev == nil || ev.Type != event.TypeMount || ev.Severity != "medium" {
-		t.Fatalf("mount event yanlış: %+v", ev)
+	tests := []struct {
+		name     string
+		target   string
+		aux      uint32
+		severity string
+		op       string
+	}{
+		{name: "systemd credential", target: "/run/credentials/example.service/token", aux: 1, severity: "low", op: "umount"},
+		{name: "bwrap newroot", target: "/newroot/sys/kernel", severity: "low", op: "mount"},
+		{name: "sandbox oldroot", target: "/oldroot/proc", severity: "low", op: "mount"},
+		{name: "sıradan hedef", target: "/etc/x", severity: "medium", op: "mount"},
 	}
-	if ev.Fields["op"] != "mount" || ev.Fields["target"] != "/proc" {
-		t.Errorf("alanlar yanlış: %+v", ev.Fields)
-	}
-	pe.Aux = 1 // umount
-	if ev := toEvent(pe, "root"); ev.Fields["op"] != "umount" {
-		t.Errorf("umount op yanlış: %+v", ev.Fields)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pe := sample(kindMount, "mount", tt.target)
+			pe.Aux = tt.aux
+			ev := mountEvent(pe, tt.target)
+			if ev == nil || ev.Type != event.TypeMount || ev.Severity != tt.severity {
+				t.Fatalf("mount event yanlış: %+v", ev)
+			}
+			if ev.Fields["op"] != tt.op || ev.Fields["target"] != tt.target || ev.Fields["technique"] != "T1611" {
+				t.Errorf("alanlar yanlış: %+v", ev.Fields)
+			}
+		})
 	}
 }
 
@@ -378,6 +390,17 @@ func TestAccessLabel(t *testing.T) {
 }
 
 func TestSelfSuppressionTransitive(t *testing.T) {
+	// EMBRA'nın kendi file_open olayı, tür ayrımından önce elenir.
+	selfOpen := sample(kindOpen, "embra", "/etc/ssh/sshd_config")
+	selfOpen.PID, selfOpen.PPID = selfPID, 1
+	selfOpen.Aux = oRdonly
+	if ev := toEvent(selfOpen, "root"); ev != nil {
+		t.Fatalf("EMBRA'nın kendi file_open olayı elenmeliydi: %+v", ev)
+	}
+	selfMu.Lock()
+	delete(selfTree, selfPID)
+	selfMu.Unlock()
+
 	// Doğrudan çocuğumuz (ppid == selfPID) elenir ve alt-ağaca kaydedilir.
 	child := sample(kindExec, "nvidia-smi", "/usr/bin/nvidia-smi")
 	child.PID, child.PPID = 90001, selfPID
