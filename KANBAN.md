@@ -96,10 +96,11 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [ ] **UI tonu (UX):** kernel event akışı + süreç detayı her şeyi "kıyamet" gibi
         gösteriyor; tek düşük-severity olay süreci "Risk Skoru YÜKSEK" yapıyor.
         Severity'ye uygun görsel ton (info/low sakin, yalnız high/critical alarm)
-  - [ ] **mount** (bwrap 51 medium sandbox namespace kurulumu + systemd `/run/credentials`
-        umount churn) → bağlam-duyarlı severity
-  - [ ] **file_open watchlist**: EMBRA kendi hardening taramasında kendini flag'liyor
-        (`embra → sshd_config okuma`, self-suppression boşluğu); QThread→`pam.d` medium
+  - [x] **mount** bağlam-duyarlı severity: `/run/credentials/`+`/newroot/`+`/oldroot/`
+        → low (bwrap sandbox + systemd churn); diğerleri medium. Ayrı commit
+  - [x] **file_open self-flag**: `selfSuppressed`'e `pe.PID==selfPID` eklendi — EMBRA
+        kendi hardening `sshd_config` okumasını artık flag'lemiyor. (QThread→`pam.d`
+        gerçek watchlist read; watchlist gevşetmesi ayrı iş)
   - [ ] sigma "Execution Of Script In Suspicious Directory" (5 medium): kendi `/tmp`
         simülasyon/script'lerimiz mi, doğrula
   - [x] baseline (101 medium) — Adım 2 emekliliğiyle kapandı (`10d8fa7`)
