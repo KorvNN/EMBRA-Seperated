@@ -93,9 +93,10 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [ ] **alarm→komut zenginleştirme (UX):** Sigma alarmı sadece rule_id+binary
         taşıyor; eşleşen exec event'inin tam komutu (`msg`/argv) + parent_binary
         alarma iliklenmiyor → kısa-ömürlü süreç ölünce "tam komut detayı" görünmüyor
-  - [ ] **UI tonu (UX):** kernel event akışı + süreç detayı her şeyi "kıyamet" gibi
-        gösteriyor; tek düşük-severity olay süreci "Risk Skoru YÜKSEK" yapıyor.
-        Severity'ye uygun görsel ton (info/low sakin, yalnız high/critical alarm)
+  - [x] **UI tonu (UX):** `eventColor` severity-driven yapıldı — event tipi yerine
+        önem rengi (low=yeşil, medium=mavi, high=turuncu, critical=kırmızı, info=nötr).
+        Low rawsock artık kırmızı "kıyamet" değil. (Süreç "Risk Skoru" hesabı rawsock
+        low olunca zaten düzeliyor; ayrı iş gerekmedi)
   - [x] **mount** bağlam-duyarlı severity: `/run/credentials/`+`/newroot/`+`/oldroot/`
         → low (bwrap sandbox + systemd churn); diğerleri medium. Ayrı commit
   - [x] **file_open self-flag**: `selfSuppressed`'e `pe.PID==selfPID` eklendi — EMBRA
