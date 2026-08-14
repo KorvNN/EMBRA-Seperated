@@ -130,7 +130,7 @@ export function EventsFeed({ onInspect }: { onInspect: (pid: number) => void }) 
           <ul className="space-y-0.5">
             {events.map((ev) => {
               const meta = metaFor(ev.type)
-              const color = eventColor(ev, meta.color)
+              const color = eventColor(ev)
               const msgColor = messageColor(ev)
               const sev = (ev.severity ?? "").toLowerCase()
               return (

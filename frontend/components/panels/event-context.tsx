@@ -50,7 +50,7 @@ function Timeline({ events }: { events: EmbraEvent[] | null }) {
         <ul className="space-y-1.5">
           {events.slice(0, 30).map((ev) => {
             const meta = metaFor(ev.type)
-            const color = eventColor(ev, meta.color)
+            const color = eventColor(ev)
             return (
               <li key={ev.id} className="flex items-start gap-2 text-[11px] leading-relaxed">
                 <span className="shrink-0 pt-px font-mono text-[10px] text-muted-foreground">

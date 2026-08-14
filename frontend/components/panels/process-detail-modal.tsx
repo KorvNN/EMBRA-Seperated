@@ -171,7 +171,7 @@ export function ProcessDetailModal({
               <ul className="divide-y divide-border/60">
                 {events.map((ev) => {
                   const meta = metaFor(ev.type)
-                  const color = eventColor(ev, meta.color)
+                  const color = eventColor(ev)
                   // uid dahili alan; gösterilecek alanlar kaynak-özgü olanlar
                   const fields = Object.entries(ev.fields ?? {}).filter(([k]) => k !== "uid")
                   return (

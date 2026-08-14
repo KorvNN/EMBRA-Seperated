@@ -101,13 +101,14 @@ export function eventLine(ev: EmbraEvent): string {
   return line
 }
 
-// Severity taşıyan event'lerde rozet rengi tipin sabit rengi yerine
-// önem derecesinden gelir (critical dosya erişimi kırmızı yanar).
-export function eventColor(ev: EmbraEvent, fallback: string): string {
+// Event rengi yalnız önem derecesinden gelir; tipi renk kararını etkilemez.
+export function eventColor(ev: EmbraEvent): string {
   const sev = (ev.severity ?? "").toLowerCase()
-  if (sev === "critical") return "var(--danger)"
-  if (sev === "high") return "var(--mango)"
-  return fallback
+  if (sev === "critical") return "var(--sev-critical)"
+  if (sev === "high") return "var(--sev-high)"
+  if (sev === "medium") return "var(--sev-medium)"
+  if (sev === "low") return "var(--sev-low)"
+  return "var(--muted-foreground)"
 }
 
 // Saat + milisaniye (kısa liste için).
