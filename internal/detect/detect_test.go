@@ -17,14 +17,14 @@ func TestLoadDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ignore"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := LoadDir(dir)
+	rules, filters, err := LoadDir(dir)
 	if err != nil {
 		t.Fatalf("LoadDir hata: %v", err)
 	}
 	if len(rules) != 1 {
 		t.Fatalf("1 kural bekleniyordu, %d geldi", len(rules))
 	}
-	if NewEngine(rules).Len() != 1 {
+	if NewEngine(rules, filters).Len() != 1 {
 		t.Error("Engine.Len yanlış")
 	}
 }
@@ -112,14 +112,14 @@ detection:
 
 func mustEngine(t *testing.T, yaml string) *Engine {
 	t.Helper()
-	rules, err := ParseRules([]byte(yaml))
+	rules, filters, err := ParseRules([]byte(yaml))
 	if err != nil {
 		t.Fatalf("kural derlenemedi: %v", err)
 	}
 	if len(rules) != 1 {
 		t.Fatalf("1 kural bekleniyordu, %d geldi", len(rules))
 	}
-	return NewEngine(rules)
+	return NewEngine(rules, filters)
 }
 
 func TestEngineMatchReverseShell(t *testing.T) {
@@ -211,7 +211,7 @@ func TestNormalizeLevel(t *testing.T) {
 
 func matchRule(t *testing.T, yml string, fields map[string]string) bool {
 	t.Helper()
-	rules, err := ParseRules([]byte(yml))
+	rules, _, err := ParseRules([]byte(yml))
 	if err != nil {
 		t.Fatalf("kural derlenemedi: %v", err)
 	}
@@ -309,7 +309,7 @@ detection:
     CommandLine|base64offset|contains: 'x'
   condition: sel
 `
-	if _, err := ParseRules([]byte(yml)); err == nil {
+	if _, _, err := ParseRules([]byte(yml)); err == nil {
 		t.Fatal("bilinmeyen modifier reddedilmeliydi")
 	}
 }
@@ -323,7 +323,7 @@ func TestLoadDirSkipsBadFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.yml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := LoadDir(dir)
+	rules, _, err := LoadDir(dir)
 	if err == nil {
 		t.Fatal("atlanan dosya hata olarak raporlanmalıydı")
 	}

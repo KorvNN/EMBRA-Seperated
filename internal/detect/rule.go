@@ -33,12 +33,35 @@ type Rule struct {
 	cond       expr
 }
 
+// FilterBody, Sigma v2 global filter belgesinin hedef kurallarını ve kural
+// detection'larıyla aynı söz dizimini kullanan seçimlerini tutar.
+type FilterBody struct {
+	Rules      []string       `yaml:"rules"`
+	Condition  string         `yaml:"condition"`
+	Selections map[string]any `yaml:",inline"`
+}
+
+// Filter, bir veya daha fazla Sigma kuralının sonucuna AND'lenen global
+// filtredir. Detection kuralı değildir ve Engine.Len hesabına girmez.
+type Filter struct {
+	Title       string     `yaml:"title"`
+	ID          string     `yaml:"id"`
+	Description string     `yaml:"description"`
+	Logsource   Logsource  `yaml:"logsource"`
+	Filter      FilterBody `yaml:"filter"`
+
+	selections map[string]*selection
+	cond       expr
+}
+
 // LoadDir, bir dizindeki (alt dizinler dahil) tüm *.yml/*.yaml Sigma
-// kurallarını yükler ve derler. Tek dosya birden çok YAML dokümanı (--- ile
-// ayrık) içerebilir. Derlenemeyen dosyalar TÜM yüklemeyi düşürmez: atlanır
-// ve birleşik hata olarak raporlanır — kalan kurallar çalışmaya devam eder.
-func LoadDir(dir string) ([]*Rule, error) {
+// kurallarını ve global filtreleri yükleyip derler. Tek dosya birden çok YAML
+// dokümanı (--- ile ayrık) içerebilir. Derlenemeyen dosyalar TÜM yüklemeyi
+// düşürmez: atlanır ve birleşik hata olarak raporlanır — kalan kurallar
+// çalışmaya devam eder.
+func LoadDir(dir string) ([]*Rule, []*Filter, error) {
 	var rules []*Rule
+	var filters []*Filter
 	var bad []string
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -52,43 +75,69 @@ func LoadDir(dir string) ([]*Rule, error) {
 		if err != nil {
 			return err
 		}
-		rs, err := ParseRules(data)
+		rs, fs, err := ParseRules(data)
 		if err != nil {
 			bad = append(bad, fmt.Sprintf("%s: %v", filepath.Base(path), err))
 			return nil // dosyayı atla, yüklemeye devam
 		}
 		rules = append(rules, rs...)
+		filters = append(filters, fs...)
 		return nil
 	})
 	if err == nil && len(bad) > 0 {
 		err = fmt.Errorf("%d dosya atlandı: %s", len(bad), strings.Join(bad, " · "))
 	}
-	return rules, err
+	return rules, filters, err
 }
 
-// ParseRules, bir YAML gövdesindeki (çok-dokümanlı olabilir) kuralları
-// ayrıştırıp derler.
-func ParseRules(data []byte) ([]*Rule, error) {
+// ParseRules, bir YAML gövdesindeki (çok-dokümanlı olabilir) kuralları ve
+// global filtreleri ayrıştırıp derler. Üst düzey filter anahtarlı belge kural
+// listesine girmez.
+func ParseRules(data []byte) ([]*Rule, []*Filter, error) {
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
-	var out []*Rule
+	var rules []*Rule
+	var filters []*Filter
 	for {
-		var r Rule
-		err := dec.Decode(&r)
+		var node yaml.Node
+		err := dec.Decode(&node)
 		if err != nil {
 			if err.Error() == "EOF" {
 				break
 			}
-			return nil, err
+			return nil, nil, err
 		}
-		if r.Title == "" && r.Detection == nil {
+		if len(node.Content) == 0 {
 			continue // boş doküman
 		}
-		if err := r.compile(); err != nil {
-			return nil, fmt.Errorf("%q: %w", r.Title, err)
+		var top map[string]any
+		if err := node.Decode(&top); err != nil {
+			return nil, nil, err
 		}
-		out = append(out, &r)
+		if len(top) == 0 {
+			continue // boş doküman
+		}
+		if _, ok := top["filter"]; ok {
+			var f Filter
+			if err := node.Decode(&f); err != nil {
+				return nil, nil, err
+			}
+			if err := f.compile(); err != nil {
+				return nil, nil, fmt.Errorf("%q: %w", f.Title, err)
+			}
+			filters = append(filters, &f)
+			continue
+		}
+
+		var r Rule
+		if err := node.Decode(&r); err != nil {
+			return nil, nil, err
+		}
+		if err := r.compile(); err != nil {
+			return nil, nil, fmt.Errorf("%q: %w", r.Title, err)
+		}
+		rules = append(rules, &r)
 	}
-	return out, nil
+	return rules, filters, nil
 }
 
 // compile, ham Detection'ı selection'lara ve condition ifadesine derler.
@@ -134,6 +183,44 @@ func (r *Rule) matches(f map[string]string) bool {
 		matched[name] = sel.match(f)
 	}
 	return r.cond(matched)
+}
+
+// compile, global filtrenin seçimlerini kural detection'larıyla aynı eşleşme
+// makinesine derler.
+func (f *Filter) compile() error {
+	if len(f.Filter.Rules) == 0 {
+		return fmt.Errorf("filter.rules yok veya boş")
+	}
+	if strings.TrimSpace(f.Filter.Condition) == "" {
+		return fmt.Errorf("filter.condition yok")
+	}
+	f.selections = make(map[string]*selection, len(f.Filter.Selections))
+	for name, v := range f.Filter.Selections {
+		sel, err := buildSelection(v)
+		if err != nil {
+			return fmt.Errorf("selection %q: %w", name, err)
+		}
+		f.selections[name] = sel
+	}
+	names := make([]string, 0, len(f.selections))
+	for name := range f.selections {
+		names = append(names, name)
+	}
+	cond, err := compileCondition(f.Filter.Condition, names)
+	if err != nil {
+		return fmt.Errorf("condition %q: %w", f.Filter.Condition, err)
+	}
+	f.cond = cond
+	return nil
+}
+
+// matches, filtrenin condition sonucunu aynı Sigma alan haritasında döndürür.
+func (f *Filter) matches(fields map[string]string) bool {
+	matched := make(map[string]bool, len(f.selections))
+	for name, sel := range f.selections {
+		matched[name] = sel.match(fields)
+	}
+	return f.cond(matched)
 }
 
 // ---- selection derleme ------------------------------------------------------

@@ -281,14 +281,19 @@ func main() {
 	// yayınlar (timeline + UI aynı akıştan görür). Kural yoksa motor
 	// sessizce devre dışı kalır — collector'ları etkilemez.
 	sigmaDir := filepath.Join(base, "configs", "sigma")
-	sigmaRules, err := detect.LoadDir(sigmaDir)
+	sigmaRules, sigmaFilters, err := detect.LoadDir(sigmaDir)
 	if err != nil {
-		clog.Warn("Detect", "Sigma kuralları yüklenemedi (%s): %v", sigmaDir, err)
+		clog.Warn("Detect", "Sigma kuralları/filtreleri yüklenemedi (%s): %v", sigmaDir, err)
 	}
 	if len(sigmaRules) > 0 {
-		det := detect.NewDetector(detect.NewEngine(sigmaRules), b.Publish)
+		sigmaEngine := detect.NewEngine(sigmaRules, sigmaFilters)
+		det := detect.NewDetector(sigmaEngine, b.Publish)
 		go det.Run(b.Subscribe(1024))
-		clog.OK("Detect", "%d Sigma kuralı", len(sigmaRules))
+		if sigmaEngine.Filters() > 0 {
+			clog.OK("Detect", "%d Sigma kuralı, %d filtre", sigmaEngine.Len(), sigmaEngine.Filters())
+		} else {
+			clog.OK("Detect", "%d Sigma kuralı", sigmaEngine.Len())
+		}
 	} else {
 		clog.Info("Detect", "Sigma kuralı yok (%s) — tespit motoru devre dışı", sigmaDir)
 	}

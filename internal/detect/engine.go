@@ -28,16 +28,27 @@ func techniqueFromTags(tags []string) string {
 
 // Engine, derlenmiş Sigma kurallarını tutar ve event'lere uygular.
 type Engine struct {
-	rules []*Rule
+	rules         []*Rule
+	filters       []*Filter
+	filtersByRule map[string][]*Filter
 }
 
-// NewEngine, verilen kurallarla bir motor oluşturur.
-func NewEngine(rules []*Rule) *Engine {
-	return &Engine{rules: rules}
+// NewEngine, verilen kurallar ve global filtrelerle bir motor oluşturur.
+func NewEngine(rules []*Rule, filters []*Filter) *Engine {
+	e := &Engine{rules: rules, filters: filters, filtersByRule: make(map[string][]*Filter)}
+	for _, f := range filters {
+		for _, ruleID := range f.Filter.Rules {
+			e.filtersByRule[ruleID] = append(e.filtersByRule[ruleID], f)
+		}
+	}
+	return e
 }
 
-// Rules, yüklü kural sayısını verir (loglama/teşhis için).
+// Len, yüklü kural sayısını verir (loglama/teşhis için).
 func (e *Engine) Len() int { return len(e.rules) }
+
+// Filters, yüklü global filtre sayısını verir (loglama/teşhis için).
+func (e *Engine) Filters() int { return len(e.filters) }
 
 // Eval, event'i tüm uygun kurallara karşı değerlendirir. Kural bir logsource
 // kategorisi belirtmişse yalnız uyan event tiplerinde çalışır; belirtmemişse
@@ -53,7 +64,20 @@ func (e *Engine) Eval(ev *event.Event) []Finding {
 		if r.Logsource.Category != "" && r.Logsource.Category != cat {
 			continue
 		}
-		if r.matches(fields) {
+		if !r.matches(fields) {
+			continue
+		}
+		keep := true
+		for _, f := range e.filtersByRule[r.ID] {
+			if f.Logsource.Category != "" && f.Logsource.Category != cat {
+				continue
+			}
+			if !f.matches(fields) {
+				keep = false
+				break
+			}
+		}
+		if keep {
 			out = append(out, Finding{RuleID: r.ID, Title: r.Title, Level: r.Level, Technique: techniqueFromTags(r.Tags)})
 		}
 	}

@@ -8,11 +8,11 @@ import (
 )
 
 func TestSimulationCommandsMatchShippedSigmaRules(t *testing.T) {
-	rules, err := LoadDir(filepath.Join("..", "..", "configs", "sigma"))
+	rules, filters, err := LoadDir(filepath.Join("..", "..", "configs", "sigma"))
 	if err != nil {
 		t.Fatalf("Sigma kuralları yüklenemedi: %v", err)
 	}
-	eng := NewEngine(rules)
+	eng := NewEngine(rules, filters)
 
 	tests := []struct {
 		name, binary, command, ruleID string

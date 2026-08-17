@@ -44,6 +44,15 @@ func (d *Detector) alert(src *event.Event, f Finding) *event.Event {
 		"sigma_level":  f.Level,
 		"matched_type": src.Type,
 	}
+	if src.Type == event.TypeProcessExec && src.Message != "" {
+		ev.Fields["command"] = src.Message
+	}
+	if parent := src.Fields["parent_binary"]; parent != "" {
+		ev.Fields["parent_binary"] = parent
+	}
+	if cmdline := src.Fields["parent_cmdline"]; cmdline != "" {
+		ev.Fields["parent_cmdline"] = cmdline
+	}
 	// ATT&CK tekniği: önce kuralın etiketinden, yoksa tetikleyen event'ten.
 	if tech := f.Technique; tech != "" {
 		ev.Fields["technique"] = tech

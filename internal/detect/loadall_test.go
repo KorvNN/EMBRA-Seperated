@@ -14,12 +14,15 @@ func TestLoadShippedRuleset(t *testing.T) {
 	if _, err := os.Stat(dir); err != nil {
 		t.Skip("configs/sigma yok")
 	}
-	rules, err := LoadDir(dir)
+	rules, filters, err := LoadDir(dir)
 	if err != nil {
 		t.Fatalf("gömülü ruleset tam yüklenemedi: %v", err)
 	}
 	if len(rules) < 100 {
 		t.Fatalf("beklenenden az kural: %d", len(rules))
 	}
-	t.Logf("%d kural derlendi", len(rules))
+	if len(filters) < 1 {
+		t.Fatal("yerel global filtre yüklenmedi")
+	}
+	t.Logf("%d kural, %d filtre derlendi", len(rules), len(filters))
 }

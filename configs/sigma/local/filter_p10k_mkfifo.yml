@@ -1,0 +1,11 @@
+title: Powerlevel10k mkfifo worker istisnasi
+id: 71370f9e-586a-4936-9527-da71bda836b0
+description: zsh Powerlevel10k prompt'u /tmp/p10k.worker.*.fifo named pipe'lari olusturur; mkfifo kurallarinin bilinen yerel FP'si.
+logsource: { category: process_creation }
+filter:
+  rules:
+    - 999c3b12-0a8c-40b6-8e13-dd7d62b75c7a # Potentially Suspicious Named Pipe Created Via Mkfifo
+    - 9d779ce8-5256-4b13-8b6f-b91c602b43f4 # Named Pipe Created Via Mkfifo
+  selection:
+    CommandLine|contains: '/tmp/p10k.worker.'
+  condition: not selection

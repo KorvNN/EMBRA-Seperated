@@ -27,7 +27,7 @@ func TestTechniqueFromSigmaTags(t *testing.T) {
 
 // Etiketli bir kural eşleşince alarm technique alanını taşımalı.
 func TestFindingCarriesTechnique(t *testing.T) {
-	rules, err := ParseRules([]byte(`
+	rules, filters, err := ParseRules([]byte(`
 title: Test ptrace
 id: test-ptrace
 level: high
@@ -41,7 +41,7 @@ detection:
 	if err != nil {
 		t.Fatalf("kural yüklenemedi: %v", err)
 	}
-	eng := NewEngine(rules)
+	eng := NewEngine(rules, filters)
 	ev := event.New(event.SourceEmbra, event.TypePtrace)
 	fs := eng.Eval(ev)
 	if len(fs) != 1 {
