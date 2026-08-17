@@ -87,12 +87,15 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [x] **rawsock** (FP): `SOCK_RAW`→low, `AF_PACKET`→medium (`d6aeadf`). Canlı:
         claude(Bun)/firefox/DNS-resolver SOCK_RAW açıp HIGH alıyordu → süreç "Risk
         Skoru YÜKSEK" gösteriyordu. Gerçek çözüm Adım 4 novelty
-  - [ ] **sigma mkfifo ↔ p10k** (4 medium, FP): "Potentially Suspicious Named Pipe
-        Via Mkfifo" senin zsh prompt'unun (Powerlevel10k) `/tmp/p10k.worker.*.fifo`
-        pipe'larına takılıyor. Lokal Sigma istisnası veya kabul
-  - [ ] **alarm→komut zenginleştirme (UX):** Sigma alarmı sadece rule_id+binary
-        taşıyor; eşleşen exec event'inin tam komutu (`msg`/argv) + parent_binary
-        alarma iliklenmiyor → kısa-ömürlü süreç ölünce "tam komut detayı" görünmüyor
+  - [x] **sigma mkfifo ↔ p10k** (4 medium, FP): Sigma v2 **global filter** alt kümesi
+        eklendi (`filter:` dokümanı hedef rule_id'lere AND'lenir; upstream'e dokunmadan
+        yerel istisna). `configs/sigma/local/filter_p10k_mkfifo.yml` p10k'nın
+        `/tmp/p10k.worker.*.fifo` pipe'larını iki mkfifo kuralından muaf tutuyor;
+        `/tmp/*.fifo` geneli yakalanmaya devam (uçtan uca test) (`4944f58`)
+  - [x] **alarm→komut zenginleştirme (UX):** Sigma alarmı artık tetikleyen exec'in
+        tam komutunu (`command`) + `parent_binary`/`parent_cmdline` taşıyor —
+        kısa-ömürlü süreç ölse bile detay alarmda; UI `alert.fields`'ı jenerik
+        gösterdiğinden frontend değişikliği gerekmedi (`4944f58`)
   - [x] **UI tonu (UX):** `eventColor` severity-driven yapıldı — event tipi yerine
         önem rengi (low=yeşil, medium=mavi, high=turuncu, critical=kırmızı, info=nötr).
         Low rawsock artık kırmızı "kıyamet" değil. (Süreç "Risk Skoru" hesabı rawsock
