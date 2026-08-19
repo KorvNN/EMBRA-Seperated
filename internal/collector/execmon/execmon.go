@@ -333,6 +333,19 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	if ev.Fields == nil {
 		ev.Fields = map[string]string{}
 	}
+	// Exec/exit yaşam-döngüsü sıcak yollarına /proc okuması ekleme. Kalan
+	// procEvent türleri filtrelenmiş, düşük frekanslı güvenlik sinyalleridir.
+	// Kernel comm'u thread adı olabilir; süreç kimliğini /proc'tan düzeltip
+	// farklı thread adını ayrı bağlam olarak koruruz.
+	if pe.Kind != kindExec && pe.Kind != kindExit {
+		if ev.Binary == "" {
+			ev.Binary = readExe(pe.PID)
+		}
+		if processComm := readComm(pe.PID); processComm != "" && processComm != comm {
+			ev.Comm = processComm
+			ev.Fields["thread"] = comm
+		}
+	}
 	ev.Fields["uid"] = strconv.FormatUint(uint64(pe.UID), 10)
 	if pe.Kind == kindExit {
 		ev.Fields["exit_code"] = strconv.FormatUint(uint64(pe.Aux>>8&0xff), 10)
@@ -396,6 +409,16 @@ func readExe(pid uint32) string {
 	}
 	// Silinmiş binary'lerde kernel " (deleted)" ekler — yol kısmı yeter.
 	return strings.TrimSuffix(p, " (deleted)")
+}
+
+// readComm, /proc/<pid>/comm'dan süreç (thread-group lideri) adını okur.
+// Süreç bittiyse ya da erişilemiyorsa boş döner.
+func readComm(pid uint32) string {
+	raw, err := os.ReadFile("/proc/" + strconv.FormatUint(uint64(pid), 10) + "/comm")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // readCmdline, /proc/<pid>/cmdline'ı okuyup NUL ayraçlarını boşluğa çevirir.

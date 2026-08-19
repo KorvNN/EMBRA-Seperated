@@ -27,21 +27,15 @@ func corrAlert(pid uint32, name string) *event.Event {
 	return e
 }
 
-func TestMassDeleteTriggersSuspend(t *testing.T) {
+func TestMassDeleteDoesNotTriggerSuspend(t *testing.T) {
 	r, suspended, published := newTest(nil)
 	e := event.New(event.SourceEmbra, event.TypeMassDelete)
 	e.PID = 4321
 	r.handle(e)
 
-	if len(*suspended) != 1 || (*suspended)[0] != 4321 {
-		t.Fatalf("PID 4321 dondurulmalıydı: %v", *suspended)
-	}
-	if len(*published) != 1 {
-		t.Fatalf("1 sonuç alarmı bekleniyordu: %d", len(*published))
-	}
-	a := (*published)[0]
-	if a.Fields["action"] != "auto_suspend" || a.Fields["result"] != "donduruldu" || a.Severity != "critical" {
-		t.Fatalf("beklenmeyen sonuç alarmı: %+v", a.Fields)
+	if len(*suspended) != 0 || len(*published) != 0 {
+		t.Fatalf("ham mass_delete oto-tepki tetiklememeliydi: suspended=%v published=%d",
+			*suspended, len(*published))
 	}
 }
 
@@ -92,9 +86,7 @@ func TestDedupWithinWindow(t *testing.T) {
 
 func TestSuspendFailureReported(t *testing.T) {
 	r, _, published := newTest(errors.New("korumalı süreç"))
-	e := event.New(event.SourceEmbra, event.TypeMassDelete)
-	e.PID = 1
-	r.handle(e)
+	r.handle(corrAlert(1, "data_destruction"))
 	if len(*published) != 1 || (*published)[0].Fields["result"] != "başarısız" {
 		t.Fatalf("başarısız tepki raporlanmalıydı: %+v", *published)
 	}
@@ -102,8 +94,7 @@ func TestSuspendFailureReported(t *testing.T) {
 
 func TestZeroPIDIgnored(t *testing.T) {
 	r, suspended, published := newTest(nil)
-	e := event.New(event.SourceEmbra, event.TypeMassDelete) // PID 0
-	r.handle(e)
+	r.handle(corrAlert(0, "data_destruction"))
 	if len(*suspended) != 0 || len(*published) != 0 {
 		t.Fatalf("PID 0 için hiçbir şey yapılmamalıydı")
 	}
@@ -113,9 +104,7 @@ func TestDisabledDoesNothing(t *testing.T) {
 	// Kapalıyken tetikleyici bir sinyal bile hiçbir şey yapmamalı.
 	r, suspended, published := newTest(nil)
 	r.SetEnabled(false)
-	e := event.New(event.SourceEmbra, event.TypeMassDelete)
-	e.PID = 999
-	r.handle(e)
+	r.handle(corrAlert(999, "data_destruction"))
 	if len(*suspended) != 0 || len(*published) != 0 {
 		t.Fatalf("kapalı responder tepki vermemeliydi: suspended=%v published=%d", *suspended, len(*published))
 	}

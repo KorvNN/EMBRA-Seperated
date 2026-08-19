@@ -326,6 +326,97 @@ func TestStealthThenNonLogUnlinkIgnored(t *testing.T) {
 	}
 }
 
+func TestDataDestructionMassDeleteThenUnlink(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeProcessExec, 800, 1, "/usr/bin/wiper", nil))
+	c.Handle(ev(event.TypeMassDelete, 800, 1, "/usr/bin/wiper", nil))
+	c.Handle(ev(event.TypeUnlink, 800, 1, "/usr/bin/wiper",
+		map[string]string{"path": "/var/log/auth.log"}))
+
+	if len(*out) != 1 {
+		t.Fatalf("mass_delete→unlink zinciri 1 alarm üretmeliydi: %d", len(*out))
+	}
+	a := (*out)[0]
+	if a.Severity != "critical" || a.Fields["rule_source"] != "correlation" ||
+		a.Fields["correlation"] != "data_destruction" || a.Fields["chain"] != "wiper" {
+		t.Fatalf("beklenmeyen data_destruction alarmı: %+v", a)
+	}
+	if !strings.Contains(a.Message, "wiper/anti-forensics") {
+		t.Fatalf("alarm mesajı zinciri açıklamıyor: %q", a.Message)
+	}
+}
+
+func TestDataDestructionUnlinkThenMassDelete(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeUnlink, 801, 1, "", map[string]string{"path": "/etc/shadow"}))
+	c.Handle(ev(event.TypeMassDelete, 801, 1, "", nil))
+	if len(*out) != 1 || (*out)[0].Fields["correlation"] != "data_destruction" {
+		t.Fatalf("unlink→mass_delete zinciri alarm üretmeliydi: %+v", *out)
+	}
+}
+
+func TestDataDestructionDifferentPIDsIgnored(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeMassDelete, 810, 1, "", nil))
+	c.Handle(ev(event.TypeUnlink, 811, 1, "", map[string]string{"path": "/var/log/syslog"}))
+	if len(*out) != 0 {
+		t.Fatalf("farklı PID'ler data_destruction alarmı üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestDataDestructionWindowExpiry(t *testing.T) {
+	c, out, clock := newTest(30 * time.Second)
+	c.Handle(ev(event.TypeMassDelete, 820, 1, "", nil))
+	*clock = clock.Add(31 * time.Second)
+	c.Handle(ev(event.TypeUnlink, 820, 1, "", map[string]string{"path": "/var/log/syslog"}))
+	if len(*out) != 0 {
+		t.Fatalf("30 saniyelik pencere dışı zincir alarm üretmemeliydi: %d", len(*out))
+	}
+}
+
+func TestDataDestructionPruneKeepsFreshUnlink(t *testing.T) {
+	c, out, clock := newTest(30 * time.Second)
+	c.destruction[825] = destructionRec{
+		massDeleteAt: clock.Add(-31 * time.Second),
+		unlinkAt:     clock.Add(-time.Second),
+		path:         "/var/log/syslog",
+	}
+	c.pruneLocked(*clock)
+
+	dr, ok := c.destruction[825]
+	if !ok || !dr.massDeleteAt.IsZero() || dr.unlinkAt.IsZero() {
+		t.Fatalf("budama taze unlink adımını korumalıydı: %+v", dr)
+	}
+	c.Handle(ev(event.TypeMassDelete, 825, 1, "", nil))
+	if len(*out) != 1 || (*out)[0].Fields["correlation"] != "data_destruction" {
+		t.Fatalf("yeni mass_delete taze unlink ile alarm üretmeliydi: %+v", *out)
+	}
+}
+
+func TestDataDestructionDedupWithinWindow(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeMassDelete, 830, 1, "", nil))
+	c.Handle(ev(event.TypeUnlink, 830, 1, "", map[string]string{"path": "/var/log/a"}))
+	c.Handle(ev(event.TypeMassDelete, 830, 1, "", nil))
+	c.Handle(ev(event.TypeUnlink, 830, 1, "", map[string]string{"path": "/var/log/b"}))
+	if len(*out) != 1 {
+		t.Fatalf("aynı PID için pencere içinde yalnız bir alarm bekleniyordu: %d", len(*out))
+	}
+}
+
+func TestDataDestructionProcessExitClearsState(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeMassDelete, 840, 1, "", nil))
+	c.Handle(ev(event.TypeProcessExit, 840, 1, "", nil))
+	if _, ok := c.destruction[840]; ok {
+		t.Fatal("ProcessExit data_destruction durumunu temizlemeliydi")
+	}
+	c.Handle(ev(event.TypeUnlink, 840, 1, "", map[string]string{"path": "/var/log/syslog"}))
+	if len(*out) != 0 {
+		t.Fatalf("çıkış öncesi adım çıkış sonrasıyla birleşmemeliydi: %d", len(*out))
+	}
+}
+
 func TestCredExfilChain(t *testing.T) {
 	// Süreç /etc/shadow okur (T1003.008), ardından dışa bağlanır —
 	// kimlik bilgisi sızdırma. Alarm üretmeli (T1552).

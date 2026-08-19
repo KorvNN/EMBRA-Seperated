@@ -6,12 +6,11 @@
 // açıkça açarsa (EMBRA_AUTO_SUSPEND) devreye girer. Öldürme değil dondurma
 // seçilir ki yanlış pozitifte süreç panelden resume ile geri döndürülebilsin.
 //
-// Tetikleyiciler yalnız DÜŞÜK-FP, yüksek-güven sinyallerdir:
-//   - correlation zincirleri (çok-adımlı = yüksek güven)
-//   - mass_delete (çekirdek hız sayacı — ransomware/wiper)
+// Oto-tepkinin tek tetikleyicisi korelasyon zincirleridir: birden çok
+// güvenlik sinyalinin kısa pencerede birleşmesi yüksek güven sağlar.
 //
-// Tek-event güvenlik olayları (ptrace, tek setuid...) FP'ye daha açık
-// olduğundan oto-tepki TETİKLEMEZ; onlar yalnız alarmlanır.
+// Ham mass_delete dahil tek-event güvenlik olayları FP'ye daha açık olduğundan
+// oto-tepki TETİKLEMEZ; timeline'da görünür ve korelasyona girdi sağlar.
 package respond
 
 import (
@@ -95,8 +94,6 @@ func (r *Responder) handle(ev *event.Event) {
 // gerekçeyi döndürür. Yalnız yüksek-güven, düşük-FP sinyaller.
 func trigger(ev *event.Event) (string, bool) {
 	switch ev.Type {
-	case event.TypeMassDelete:
-		return "toplu dosya imhası (ransomware/wiper)", true
 	case event.TypeAlert:
 		if ev.Fields["rule_source"] == "correlation" {
 			name := ev.Fields["correlation"]

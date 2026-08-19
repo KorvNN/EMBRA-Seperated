@@ -1,6 +1,7 @@
 package execmon
 
 import (
+	"os"
 	"testing"
 
 	"embra/internal/event"
@@ -473,5 +474,40 @@ func TestMassDeleteEvent(t *testing.T) {
 	}
 	if ev.Fields["technique"] != "T1485" || ev.Fields["ops"] != "80" {
 		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+}
+
+func TestSecurityEventEnrichesProcessIdentity(t *testing.T) {
+	pid := uint32(os.Getpid())
+	wantBinary, wantComm := readExe(pid), readComm(pid)
+	if wantBinary == "" || wantComm == "" {
+		t.Skip("test sürecinin /proc kimliği okunamıyor")
+	}
+
+	// toEvent kendi sürecini normalde gürültü olarak bastırır; bu testte
+	// gerçek /proc kaydını kullanabilmek için yalnız test süresince değiştir.
+	selfMu.Lock()
+	oldSelfPID := selfPID
+	selfPID = ^uint32(0)
+	selfMu.Unlock()
+	t.Cleanup(func() {
+		selfMu.Lock()
+		selfPID = oldSelfPID
+		delete(selfTree, pid)
+		selfMu.Unlock()
+	})
+
+	pe := sample(kindMassDel, "Cache2 I/O", "")
+	pe.PID = pid
+	pe.Aux = 80
+	ev := toEvent(pe, "kroven")
+	if ev == nil {
+		t.Fatal("mass_delete güvenlik event'i üretilmedi")
+	}
+	if ev.Binary != wantBinary || ev.Comm != wantComm {
+		t.Fatalf("süreç kimliği zenginleştirilmedi: binary=%q comm=%q", ev.Binary, ev.Comm)
+	}
+	if ev.Fields["thread"] != "Cache2 I/O" {
+		t.Fatalf("kernel thread adı korunmadı: %+v", ev.Fields)
 	}
 }

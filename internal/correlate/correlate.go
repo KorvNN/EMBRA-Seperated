@@ -14,6 +14,8 @@
 //     ardından kabuk açması — sömürü sonrası kök kabuk deseni → high [T1068]
 //   - rootkit_evasion: gizli yetenek yüklemesi (kernel modülü / eBPF / ham
 //     soket) ardından log yolunda silme — rootkit + iz temizleme → critical [T1014]
+//   - data_destruction: aynı sürecin toplu silme eşiğini aşması ve izlenen
+//     yolda silme yapması — wiper / anti-forensics → critical [T1485]
 //   - cred_exfil: kimlik-bilgisi dosyası okuma (shadow / ssh özel anahtar)
 //     ardından dış bağlantı — kimlik bilgisi sızdırma → high [T1552]
 //   - download_exec: curl/wget dış bağlantısından sonra aynı shell altında
@@ -114,23 +116,30 @@ type stealthRec struct {
 	what string
 }
 
+type destructionRec struct {
+	massDeleteAt time.Time
+	unlinkAt     time.Time
+	path         string
+}
+
 // Correlator, bus'tan gelen event'leri izleyip zincir alarmları yayınlar.
 type Correlator struct {
 	publish func(*event.Event)
 	window  time.Duration
 	now     func() time.Time // testlerde sahte saat
 
-	mu        sync.Mutex
-	memfd     map[uint32]memfdRec    // pid → son memfd_create (adıyla)
-	shellExec map[uint32]time.Time   // pid → kabuk exec zamanı
-	conn      map[uint32]connRec     // pid → son dış (loopback olmayan) bağlantı
-	lineage   map[uint32]procRec     // pid → exec kimliği (soyağacı)
-	escalated map[uint32]time.Time   // pid → root'a yetki yükseltme anı (privesc zinciri)
-	credRead  map[uint32]credRec     // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
-	download  map[uint32]downloadRec // shell/tool PID → son downloader bağlantısı
-	stealth   map[uint32]stealthRec  // pid → son gizli-yetenek yüklemesi (rootkit zinciri)
-	emitted   map[string]time.Time   // alarm tekilleştirme
-	lastPrune time.Time
+	mu          sync.Mutex
+	memfd       map[uint32]memfdRec       // pid → son memfd_create (adıyla)
+	shellExec   map[uint32]time.Time      // pid → kabuk exec zamanı
+	conn        map[uint32]connRec        // pid → son dış (loopback olmayan) bağlantı
+	lineage     map[uint32]procRec        // pid → exec kimliği (soyağacı)
+	escalated   map[uint32]time.Time      // pid → root'a yetki yükseltme anı (privesc zinciri)
+	credRead    map[uint32]credRec        // pid → son kimlik-bilgisi dosyası okuma (exfil zinciri)
+	download    map[uint32]downloadRec    // shell/tool PID → son downloader bağlantısı
+	stealth     map[uint32]stealthRec     // pid → son gizli-yetenek yüklemesi (rootkit zinciri)
+	destruction map[uint32]destructionRec // pid → mass_delete / izlenen-yol silme adımları
+	emitted     map[string]time.Time      // alarm tekilleştirme
+	lastPrune   time.Time
 }
 
 // New, verilen pencereyle bir Correlator döndürür. window <= 0 ise
@@ -140,18 +149,19 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		window = defaultWindow
 	}
 	return &Correlator{
-		publish:   publish,
-		window:    window,
-		now:       time.Now,
-		memfd:     map[uint32]memfdRec{},
-		shellExec: map[uint32]time.Time{},
-		conn:      map[uint32]connRec{},
-		lineage:   map[uint32]procRec{},
-		escalated: map[uint32]time.Time{},
-		credRead:  map[uint32]credRec{},
-		download:  map[uint32]downloadRec{},
-		stealth:   map[uint32]stealthRec{},
-		emitted:   map[string]time.Time{},
+		publish:     publish,
+		window:      window,
+		now:         time.Now,
+		memfd:       map[uint32]memfdRec{},
+		shellExec:   map[uint32]time.Time{},
+		conn:        map[uint32]connRec{},
+		lineage:     map[uint32]procRec{},
+		escalated:   map[uint32]time.Time{},
+		credRead:    map[uint32]credRec{},
+		download:    map[uint32]downloadRec{},
+		stealth:     map[uint32]stealthRec{},
+		destruction: map[uint32]destructionRec{},
+		emitted:     map[string]time.Time{},
 	}
 }
 
@@ -317,6 +327,19 @@ func (c *Correlator) Handle(ev *event.Event) {
 					st.what, ev.Fields["path"]))
 			}
 		}
+		// Toplu silme sayacı ile izlenen-yoldaki somut silme aynı süreçte
+		// birleşirse wiper/anti-forensics zinciri tamamlanır. Unlink önce
+		// gelmişse mass_delete kolu aynı kaydı ters yönde tamamlar.
+		dr := c.destruction[ev.PID]
+		dr.unlinkAt, dr.path = now, ev.Fields["path"]
+		c.destruction[ev.PID] = dr
+		c.emitDestructionLocked(ev, dr, now)
+
+	case event.TypeMassDelete:
+		dr := c.destruction[ev.PID]
+		dr.massDeleteAt = now
+		c.destruction[ev.PID] = dr
+		c.emitDestructionLocked(ev, dr, now)
 
 	case event.TypeProcessExit:
 		// Süreç bitti: durum tabloları temizlenir. Soyağacı kalır (çocuğun
@@ -328,7 +351,30 @@ func (c *Correlator) Handle(ev *event.Event) {
 		delete(c.credRead, ev.PID)
 		delete(c.download, ev.PID)
 		delete(c.stealth, ev.PID)
+		delete(c.destruction, ev.PID)
 	}
+}
+
+// emitDestructionLocked, iki yönlü data-destruction adımları pencere içinde
+// tamamlandıysa alarmı tekilleştirerek yayınlar.
+func (c *Correlator) emitDestructionLocked(src *event.Event, dr destructionRec, now time.Time) {
+	if dr.massDeleteAt.IsZero() || dr.unlinkAt.IsZero() ||
+		absDuration(dr.massDeleteAt.Sub(dr.unlinkAt)) > c.window {
+		return
+	}
+	key := fmt.Sprintf("destruction|%d", src.PID)
+	if c.shouldEmitLocked(key, now) {
+		c.alertLocked(src, "data_destruction", "critical", "T1485", fmt.Sprintf(
+			"Toplu dosya imhası + izlenen yolda silme (wiper/anti-forensics): %s (%s)",
+			dr.path, c.chainLocked(src.PID)))
+	}
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 // alertLocked, zincir alarmını yayınlar (kilit tutulurken çağrılır; publish
@@ -465,6 +511,20 @@ func (c *Correlator) pruneLocked(now time.Time) {
 	for pid, r := range c.stealth {
 		if now.Sub(r.at) > c.window {
 			delete(c.stealth, pid)
+		}
+	}
+	for pid, r := range c.destruction {
+		if !r.massDeleteAt.IsZero() && now.Sub(r.massDeleteAt) > c.window {
+			r.massDeleteAt = time.Time{}
+		}
+		if !r.unlinkAt.IsZero() && now.Sub(r.unlinkAt) > c.window {
+			r.unlinkAt = time.Time{}
+			r.path = ""
+		}
+		if r.massDeleteAt.IsZero() && r.unlinkAt.IsZero() {
+			delete(c.destruction, pid)
+		} else {
+			c.destruction[pid] = r
 		}
 	}
 	// Soyağacı zincir metni için biraz daha uzun yaşar.
