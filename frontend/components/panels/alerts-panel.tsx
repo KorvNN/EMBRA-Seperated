@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { ScrollText, ShieldCheck, PauseCircle, Skull, ChevronUp, ChevronDown, BadgeCheck, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { normalizeSeverity, sevBadgeStyle, type Alert, type ProcessNode } from "@/lib/api"
-import { fmtTime } from "@/lib/events"
+import { alertMessage, fmtTime } from "@/lib/events"
 import { useI18n, sevKey, type TKey } from "@/lib/i18n"
 import { AlertDetailModal } from "@/components/panels/alert-detail-modal"
 import { ConfirmDialog } from "@/components/panels/confirm-dialog"
@@ -234,7 +234,7 @@ export function AlertsPanel({
                       {a.user}
                     </td>
                     <td className="px-2.5 py-2 text-foreground/90">
-                      {a.reason}{" "}
+                      {alertMessage(a, t)}{" "}
                       <span
                         className="text-[10px] font-semibold"
                         style={{

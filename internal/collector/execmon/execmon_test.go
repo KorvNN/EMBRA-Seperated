@@ -41,7 +41,9 @@ func TestCStringCutsAtFirstNul(t *testing.T) {
 }
 
 func TestToEventExit(t *testing.T) {
-	ev := toEvent(sample(kindExit, "curl", ""), "kroven")
+	pe := sample(kindExit, "curl", "")
+	pe.Aux = 9
+	ev := toEvent(pe, "kroven")
 	if ev.Type != event.TypeProcessExit {
 		t.Errorf("tip yanlış: %s", ev.Type)
 	}
@@ -50,6 +52,9 @@ func TestToEventExit(t *testing.T) {
 	}
 	if ev.Message == "" {
 		t.Error("exit mesajı boş")
+	}
+	if ev.Fields["exit_code"] != "0" || ev.Fields["signal"] != "9" {
+		t.Errorf("exit alanları yanlış: %+v", ev.Fields)
 	}
 }
 
@@ -138,7 +143,7 @@ func TestToEventOpen(t *testing.T) {
 	if ev.Type != event.TypeFileOpen || ev.Severity != "critical" {
 		t.Errorf("tip/severity yanlış: %s/%s", ev.Type, ev.Severity)
 	}
-	if ev.Fields["path"] != "/etc/shadow" || ev.Fields["access"] != "okuma" {
+	if ev.Fields["path"] != "/etc/shadow" || ev.Fields["access"] != "read" {
 		t.Errorf("alanlar yanlış: %+v", ev.Fields)
 	}
 }
@@ -362,11 +367,11 @@ func TestUnlinkEvent(t *testing.T) {
 	if ev == nil || ev.Type != event.TypeUnlink || ev.Severity != "high" {
 		t.Fatalf("unlink event yanlış: %+v", ev)
 	}
-	if ev.Fields["op"] != "silme" || ev.Fields["path"] != "/var/log/auth.log" {
+	if ev.Fields["op"] != "unlink" || ev.Fields["path"] != "/var/log/auth.log" {
 		t.Errorf("alanlar yanlış: %+v", ev.Fields)
 	}
 	pe.Aux = 1 // rename
-	if ev := toEvent(pe, "root"); ev.Fields["op"] != "yeniden adlandırma" {
+	if ev := toEvent(pe, "root"); ev.Fields["op"] != "rename" {
 		t.Errorf("rename op yanlış: %+v", ev.Fields)
 	}
 }
@@ -376,12 +381,12 @@ func TestAccessLabel(t *testing.T) {
 		flags uint32
 		want  string
 	}{
-		{oRdonly, "okuma"},
-		{oWronly, "yazma"},
-		{oRdwr, "okuma-yazma"},
-		{oWronly | oCreat, "yazma+oluşturma"},
-		{oWronly | oTrunc, "yazma+sıfırlama"},
-		{oRdwr | oCreat | oTrunc, "okuma-yazma+oluşturma+sıfırlama"},
+		{oRdonly, "read"},
+		{oWronly, "write"},
+		{oRdwr, "read-write"},
+		{oWronly | oCreat, "write+create"},
+		{oWronly | oTrunc, "write+truncate"},
+		{oRdwr | oCreat | oTrunc, "read-write+create+truncate"},
 	}
 	for _, c := range cases {
 		if got := accessLabel(c.flags); got != c.want {

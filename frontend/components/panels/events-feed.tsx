@@ -9,7 +9,7 @@ import { useEffect, useState } from "react"
 import { Activity, Pause, Play } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getEvents, type EmbraEvent } from "@/lib/api"
-import { eventColor, eventLine, fmtTime, metaFor } from "@/lib/events"
+import { eventColor, eventMessage, fmtTime, metaFor } from "@/lib/events"
 import { useI18n, type TKey } from "@/lib/i18n"
 
 // Satır metninin rengi: severity öne çıksın, info nötr kalsın.
@@ -129,7 +129,7 @@ export function EventsFeed({ onInspect }: { onInspect: (pid: number) => void }) 
         ) : (
           <ul className="space-y-0.5">
             {events.map((ev) => {
-              const meta = metaFor(ev.type)
+              const meta = metaFor(ev.type, t)
               const color = eventColor(ev)
               const msgColor = messageColor(ev)
               const sev = (ev.severity ?? "").toLowerCase()
@@ -179,7 +179,7 @@ export function EventsFeed({ onInspect }: { onInspect: (pid: number) => void }) 
                       className="min-w-0 break-all font-mono text-foreground/90"
                       style={msgColor ? { color: msgColor } : undefined}
                     >
-                      {eventLine(ev)}
+                      {eventMessage(ev, t)}
                     </span>
                   </button>
                 </li>

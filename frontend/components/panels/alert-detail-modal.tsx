@@ -8,7 +8,7 @@
 import { useEffect } from "react"
 import { X, ScrollText } from "lucide-react"
 import { type Alert } from "@/lib/api"
-import { fmtTimestamp } from "@/lib/events"
+import { alertMessage, fmtTimestamp } from "@/lib/events"
 import { useI18n, type TKey } from "@/lib/i18n"
 import { SevBadge } from "@/components/panels/alerts-panel"
 
@@ -118,7 +118,7 @@ export function AlertDetailModal({
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 scrollbar-thin">
-          <p className="text-sm leading-relaxed text-foreground">{alert.reason}</p>
+          <p className="text-sm leading-relaxed text-foreground">{alertMessage(alert, t)}</p>
 
           {/* Zaman damgası (tarih+saat+ms) uzun: çift sütun kaplar. */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">

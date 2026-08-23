@@ -10,12 +10,15 @@ import {
   type Connection,
   type Severity,
 } from "@/lib/api"
+import { alertMessage } from "@/lib/events"
+import { useI18n } from "@/lib/i18n"
 
 type StreamEvent = {
   id: number
   time: string
   kind: string
-  message: string
+  text?: string
+  alert?: Alert
   severity: Severity
 }
 
@@ -43,6 +46,7 @@ export function TelemetryStream({
   alerts: Alert[]
   connections: Connection[]
 }) {
+  const { t } = useI18n()
   const [events, setEvents] = useState<StreamEvent[]>([])
   const [paused, setPaused] = useState(false)
   const seen = useRef(new Set<string>())
@@ -60,7 +64,7 @@ export function TelemetryStream({
         id: idRef.current++,
         time: now(),
         kind: (a.source || "alert").toUpperCase(),
-        message: `${a.process} (pid ${a.pid}, ${a.user}) — ${a.reason}`,
+        alert: a,
         severity: normalizeSeverity(a.severity),
       })
     }
@@ -73,7 +77,7 @@ export function TelemetryStream({
         id: idRef.current++,
         time: now(),
         kind: "NET",
-        message: `${c.comm} (pid ${c.pid}) → ${c.dst_ip}:${c.dst_port}${
+        text: `${c.comm} (pid ${c.pid}) → ${c.dst_ip}:${c.dst_port}${
           c.threat_status !== "clean" ? ` · ${c.threat_status.toUpperCase()}` : ""
         }`,
         severity: threatSeverity(c.threat_status),
@@ -132,7 +136,9 @@ export function TelemetryStream({
                 {e.kind.toUpperCase()}
               </span>
               <span className="break-all" style={{ color: isCritical ? "#ff8a8a" : "#c3cfe8" }}>
-                {e.message}
+                {e.alert
+                  ? `${e.alert.process} (pid ${e.alert.pid}, ${e.alert.user}) — ${alertMessage(e.alert, t)}`
+                  : e.text}
               </span>
             </div>
           )

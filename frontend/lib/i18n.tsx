@@ -3,9 +3,9 @@
 // EMBRA arayüz sözlüğü + kullanıcı tercihleri (dil, yenileme aralığı,
 // anomali filtreleri). Tercihler localStorage'da kalıcıdır.
 //
-// Kapsam notu: sözlük yalnız arayüz iskeletini çevirir. Backend'in ürettiği
-// metinler (alarm sebepleri, hardening önerileri, event mesajları) sunucudan
-// geldiği gibi gösterilir. Yeni dil eklemek = Lang'e ekle + her girdiye alan.
+// Kernel event mesajları yapısal alanlardan bu sözlükle kurulur. Hardening
+// önerileri ve yapısal sözleşmesi olmayan backend metinleri ham gösterilir.
+// Yeni dil eklemek = Lang'e ekle + her girdiye alan.
 //
 // Büyük harf tuzağı: CSS `uppercase` lang="tr" altında İngilizce kelimeleri
 // Türkçe kurala göre büyütür (critical → CRİTİCAL). Rozet metinleri bu
@@ -185,6 +185,77 @@ const dict = {
   },
   "feed.last": { tr: "son", en: "last" },
   "feed.openDetail": { tr: "Süreç detayını aç", en: "Open process detail" },
+
+  /* --- Kernel event tipleri ve mesajları (rozetler hazır büyük harf) --- */
+  "evt.process_exec.label": { tr: "EXEC", en: "EXEC" },
+  "evt.process_exec.desc": { tr: "Yeni program çalıştırıldı", en: "New program executed" },
+  "evt.process_exit.label": { tr: "EXIT", en: "EXIT" },
+  "evt.process_exit.desc": { tr: "Süreç sonlandı", en: "Process exited" },
+  "evt.net_connect.label": { tr: "AĞ", en: "NET" },
+  "evt.net_connect.desc": { tr: "Dışa bağlantı denemesi", en: "Outbound connection attempt" },
+  "evt.file_open.label": { tr: "DOSYA", en: "FILE" },
+  "evt.file_open.desc": { tr: "Hassas dosyaya erişim", en: "Sensitive file access" },
+  "evt.ptrace.label": { tr: "PTRACE", en: "PTRACE" },
+  "evt.ptrace.desc": { tr: "Başka sürece müdahale (debug/injection)", en: "Process access (debug/injection)" },
+  "evt.setid.label": { tr: "YETKİ", en: "IDENTITY" },
+  "evt.setid.desc": { tr: "Kullanıcı kimliği değişimi", en: "User identity change" },
+  "evt.kmod.label": { tr: "KMOD", en: "KMOD" },
+  "evt.kmod.desc": { tr: "Kernel modülü işlemi", en: "Kernel module operation" },
+  "evt.memfd.label": { tr: "MEMFD", en: "MEMFD" },
+  "evt.memfd.desc": { tr: "Bellek-içi dosya oluşturma", en: "In-memory file creation" },
+  "evt.bpf.label": { tr: "BPF", en: "BPF" },
+  "evt.bpf.desc": { tr: "eBPF programı yükleme", en: "eBPF program load" },
+  "evt.setgid.label": { tr: "GRUP", en: "GROUP" },
+  "evt.setgid.desc": { tr: "Grup kimliği değişimi", en: "Group identity change" },
+  "evt.mount.label": { tr: "MOUNT", en: "MOUNT" },
+  "evt.mount.desc": { tr: "Dosya sistemi bağlama/çözme", en: "Filesystem mount/unmount" },
+  "evt.namespace.label": { tr: "NS", en: "NS" },
+  "evt.namespace.desc": { tr: "Namespace değişimi", en: "Namespace change" },
+  "evt.rawsock.label": { tr: "HAM SOKET", en: "RAW SOCKET" },
+  "evt.rawsock.desc": { tr: "Ham veya paket soketi açma", en: "Raw or packet socket creation" },
+  "evt.unlink.label": { tr: "SİLME", en: "DELETE" },
+  "evt.unlink.desc": { tr: "İzlenen yolda silme/yeniden adlandırma", en: "Delete/rename in watched path" },
+  "evt.mass_delete.label": { tr: "TOPLU SİLME", en: "MASS DELETE" },
+  "evt.mass_delete.desc": { tr: "Yüksek hacimli dosya silme/yeniden adlandırma", en: "High-volume file deletion/rename" },
+  "evt.dns_query.label": { tr: "DNS", en: "DNS" },
+  "evt.dns_query.desc": { tr: "Domain için DNS sorgusu", en: "DNS query for a domain" },
+  "evt.alert.label": { tr: "ALARM", en: "ALERT" },
+  "evt.alert.desc": { tr: "Kural motoru alarmı", en: "Rule engine alert" },
+
+  "evt.process_exit.message": { tr: "{comm} sonlandı", en: "{comm} exited" },
+  "evt.process_exit.code": { tr: " (kod {code})", en: " (code {code})" },
+  "evt.process_exit.signal": { tr: " (sinyal {signal})", en: " (signal {signal})" },
+  "evt.file_open.message": { tr: "{path} — {access} erişimi", en: "{path} — {access} access" },
+  "evt.file_open.access.read": { tr: "okuma", en: "read" },
+  "evt.file_open.access.write": { tr: "yazma", en: "write" },
+  "evt.file_open.access.read-write": { tr: "okuma-yazma", en: "read-write" },
+  "evt.ptrace.message": { tr: "ptrace {request} → PID {pid}", en: "ptrace {request} → PID {pid}" },
+  "evt.setid.message": { tr: "UID değişimi: {from} → {to} ({variant})", en: "UID change: {from} → {to} ({variant})" },
+  "evt.setgid.message": { tr: "GID değişimi: {to} ({variant})", en: "GID change: {to} ({variant})" },
+  "evt.kmod.loaded": { tr: "Kernel modülü yüklendi ({variant})", en: "Kernel module loaded ({variant})" },
+  "evt.kmod.removed": { tr: "Kernel modülü kaldırıldı ({variant})", en: "Kernel module removed ({variant})" },
+  "evt.bpf.message": { tr: "eBPF programı yüklendi ({cmd})", en: "eBPF program loaded ({cmd})" },
+  "evt.memfd.message": { tr: "Bellek-içi dosya oluşturuldu: {name}", en: "In-memory file created: {name}" },
+  "evt.mount.mounted": { tr: "Dosya sistemi bağlandı: {target}", en: "Filesystem mounted: {target}" },
+  "evt.mount.unmounted": { tr: "Dosya sistemi çözüldü: {target}", en: "Filesystem unmounted: {target}" },
+  "evt.namespace.message": { tr: "Namespace değişimi ({op}): {namespaces}", en: "Namespace change ({op}): {namespaces}" },
+  "evt.rawsock.sock_raw": { tr: "Ham IP soketi açıldı (SOCK_RAW)", en: "Raw IP socket opened (SOCK_RAW)" },
+  "evt.rawsock.af_packet": { tr: "Ham paket soketi açıldı (AF_PACKET) — paket yakalama yeteneği", en: "Raw packet socket opened (AF_PACKET) — packet capture capability" },
+  "evt.unlink.deleted": { tr: "İzlenen yolda dosya silindi: {path}", en: "File deleted in watched path: {path}" },
+  "evt.unlink.renamed": { tr: "İzlenen yolda dosya yeniden adlandırıldı: {path}", en: "File renamed in watched path: {path}" },
+  "evt.mass_delete.message": { tr: "Yüksek hacimli dosya silme/yeniden adlandırma: {ops}+ işlem birkaç saniyede (olası ransomware/wiper)", en: "High-volume file deletion/rename: {ops}+ operations within a few seconds (possible ransomware/wiper)" },
+  "evt.alert.correlation.revshell": { tr: "Korelasyon: kabuk süreci + dış ağ bağlantısı (ters kabuk şüphesi)", en: "Correlation: shell process + outbound connection (suspected reverse shell)" },
+  "evt.alert.correlation.fileless_exec": { tr: "Korelasyon: bellek-içi dosya + yürütme (fileless çalıştırma)", en: "Correlation: in-memory file + execution (fileless execution)" },
+  "evt.alert.correlation.privesc_shell": { tr: "Korelasyon: yetki yükseltme + kabuk yürütme", en: "Correlation: privilege escalation + shell execution" },
+  "evt.alert.correlation.rootkit_evasion": { tr: "Korelasyon: gizli kernel yeteneği + izleme atlatma sinyali", en: "Correlation: covert kernel capability + monitoring evasion signal" },
+  "evt.alert.correlation.data_destruction": { tr: "Korelasyon: toplu dosya imhası + izlenen yolda silme (wiper şüphesi)", en: "Correlation: mass file destruction + deletion in watched path (suspected wiper)" },
+  "evt.alert.correlation.cred_exfil": { tr: "Korelasyon: kimlik bilgisi dosyasına erişim + dışa aktarım sinyali", en: "Correlation: credential file access + exfiltration signal" },
+  "evt.alert.correlation.download_exec": { tr: "Korelasyon: ağdan indirme + yürütme", en: "Correlation: network download + execution" },
+  "evt.alert.auto_response.suspended": { tr: "Otomatik tepki: PID {pid} askıya alındı (SIGSTOP) — {reason}", en: "Automatic response: PID {pid} suspended (SIGSTOP) — {reason}" },
+  "evt.alert.auto_response.failed": { tr: "Otomatik tepki başarısız: PID {pid} askıya alınamadı — {reason}", en: "Automatic response failed: PID {pid} could not be suspended — {reason}" },
+  "evt.outcome.denied": { tr: " — reddedildi (errno {errno})", en: " — denied (errno {errno})" },
+  "evt.outcome.failed": { tr: " — başarısız (errno {errno})", en: " — failed (errno {errno})" },
+  "evt.suppressed": { tr: "  (+{count} tekrar bastırıldı)", en: "  (+{count} repeats suppressed)" },
 
   /* --- Aksiyon barı --- */
   "bar.selected": { tr: "Seçili süreç:", en: "Selected process:" },

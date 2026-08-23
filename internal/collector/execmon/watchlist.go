@@ -35,7 +35,7 @@ var watchlist = []watchRule{
 	{"/var/spool/cron", "medium"},
 	// Kalıcılık yolları: okuması normaldir (sistem başlarken okur), yalnız
 	// YAZIM kalıcılık kurma niyetidir — bu yüzden readSev "".
-	{"/etc/systemd/", ""},  // servis/timer birimi ekleme (T1543.002)
+	{"/etc/systemd/", ""},   // servis/timer birimi ekleme (T1543.002)
 	{"/etc/profile.d/", ""}, // giriş kabuğu betiği (T1546.004)
 	{"/etc/rc.local", ""},   // açılış betiği (T1037.004)
 	{"/etc/passwd", ""},     // NSS her kullanıcı sorgusunda okur — okuma gürültü
@@ -58,22 +58,22 @@ func writeIntent(flags uint32) bool {
 	return flags&oAccMode != oRdonly || flags&(oCreat|oTrunc) != 0
 }
 
-// accessLabel, flag'leri insan-okur kısa bir etikete çevirir.
+// accessLabel, flag'leri frontend'in çevirebileceği makine-okur etikete çevirir.
 func accessLabel(flags uint32) string {
 	var s string
 	switch flags & oAccMode {
 	case oWronly:
-		s = "yazma"
+		s = "write"
 	case oRdwr:
-		s = "okuma-yazma"
+		s = "read-write"
 	default:
-		s = "okuma"
+		s = "read"
 	}
 	if flags&oCreat != 0 {
-		s += "+oluşturma"
+		s += "+create"
 	}
 	if flags&oTrunc != 0 {
-		s += "+sıfırlama"
+		s += "+truncate"
 	}
 	return s
 }

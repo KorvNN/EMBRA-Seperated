@@ -290,13 +290,15 @@ func rawsockEvent(pe *procEvent) *event.Event {
 // unlinkEvent: izlenen bir yolda silme/yeniden adlandırma. /var/log altında
 // olması iz temizleme (anti-forensics), /etc altında config sabotajı şüphesi.
 func unlinkEvent(pe *procEvent, path string) *event.Event {
-	op := "silme"
+	op := "unlink"
+	messageOp := "silme"
 	if pe.Aux == 1 {
-		op = "yeniden adlandırma"
+		op = "rename"
+		messageOp = "yeniden adlandırma"
 	}
 	ev := event.New(event.SourceEmbra, event.TypeUnlink)
 	ev.Severity = "high"
-	ev.Message = "izlenen yolda " + op + ": " + path
+	ev.Message = "izlenen yolda " + messageOp + ": " + path
 	ev.Fields = map[string]string{"op": op, "path": path, "technique": "T1070"}
 	return ev
 }

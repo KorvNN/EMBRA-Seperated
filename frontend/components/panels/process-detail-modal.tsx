@@ -17,7 +17,7 @@ import {
   type EmbraEvent,
   type ProcessNode,
 } from "@/lib/api"
-import { eventColor, eventLine, fmtTimestamp, metaFor } from "@/lib/events"
+import { alertMessage, eventColor, eventMessage, fmtTimestamp, metaFor } from "@/lib/events"
 import { useI18n, sevKey } from "@/lib/i18n"
 
 function Meta({ label, value }: { label: string; value: string }) {
@@ -147,7 +147,7 @@ export function ProcessDetailModal({
                       >
                         {a.source.toUpperCase()}
                       </span>
-                      {a.reason}
+                      {alertMessage(a, t)}
                     </li>
                   )
                 })}
@@ -170,7 +170,7 @@ export function ProcessDetailModal({
             ) : (
               <ul className="divide-y divide-border/60">
                 {events.map((ev) => {
-                  const meta = metaFor(ev.type)
+                  const meta = metaFor(ev.type, t)
                   const color = eventColor(ev)
                   // uid dahili alan; gösterilecek alanlar kaynak-özgü olanlar
                   const fields = Object.entries(ev.fields ?? {}).filter(([k]) => k !== "uid")
@@ -199,7 +199,7 @@ export function ProcessDetailModal({
                           </span>
                         )}
                         <span className="min-w-0 break-all font-mono text-foreground/90">
-                          {eventLine(ev)}
+                          {eventMessage(ev, t)}
                         </span>
                       </div>
                       {fields.length > 0 && (

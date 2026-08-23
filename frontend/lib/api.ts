@@ -424,7 +424,9 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
   }
 
   return [...seen.values()].map(({ alert, count }) =>
-    count > 1 ? { ...alert, reason: `${alert.reason} (×${count})` } : alert,
+    count > 1
+      ? { ...alert, fields: { ...alert.fields, repeat_count: String(count) } }
+      : alert,
   )
 }
 

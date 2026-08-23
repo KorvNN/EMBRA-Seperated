@@ -349,6 +349,9 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	ev.Fields["uid"] = strconv.FormatUint(uint64(pe.UID), 10)
 	if pe.Kind == kindExit {
 		ev.Fields["exit_code"] = strconv.FormatUint(uint64(pe.Aux>>8&0xff), 10)
+		if signal := pe.Aux & 0x7f; signal != 0 {
+			ev.Fields["signal"] = strconv.FormatUint(uint64(signal), 10)
+		}
 	}
 	return ev
 }

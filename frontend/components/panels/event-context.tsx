@@ -17,7 +17,7 @@ import {
   type EmbraEvent,
   type ProcessNode,
 } from "@/lib/api"
-import { eventColor, eventLine, fmtTime, metaFor } from "@/lib/events"
+import { eventColor, eventMessage, fmtTime, metaFor } from "@/lib/events"
 import { syscallCategoryColor, syscallInfo, type SyscallCategory } from "@/lib/syscalls"
 import { useI18n, sevKey, type TKey } from "@/lib/i18n"
 
@@ -49,7 +49,7 @@ function Timeline({ events }: { events: EmbraEvent[] | null }) {
       ) : (
         <ul className="space-y-1.5">
           {events.slice(0, 30).map((ev) => {
-            const meta = metaFor(ev.type)
+            const meta = metaFor(ev.type, t)
             const color = eventColor(ev)
             return (
               <li key={ev.id} className="flex items-start gap-2 text-[11px] leading-relaxed">
@@ -66,7 +66,7 @@ function Timeline({ events }: { events: EmbraEvent[] | null }) {
                 >
                   {meta.label}
                 </span>
-                <span className="min-w-0 break-all font-mono text-foreground/90">{eventLine(ev)}</span>
+                <span className="min-w-0 break-all font-mono text-foreground/90">{eventMessage(ev, t)}</span>
               </li>
             )
           })}
