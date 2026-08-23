@@ -105,6 +105,20 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [x] **file_open self-flag**: `selfSuppressed`'e `pe.PID==selfPID` eklendi — EMBRA
         kendi hardening `sshd_config` okumasını artık flag'lemiyor. (QThread→`pam.d`
         gerçek watchlist read; watchlist gevşetmesi ayrı iş)
+  - [x] **mass_delete FP + oto-tepki güvenliği** (canlı: Firefox "Cache2 I/O"
+        thread'i 80+ cache silmesinde HIGH; AUTO_SUSPEND açık olsa tarayıcı
+        donardı): ham mass_delete oto-suspend tetiklemez, tek tetikleyici
+        korelasyon; yeni `data_destruction` zinciri (mass_delete + izlenen-yol
+        unlink, aynı PID, 30s, iki yönlü) → critical, oto-tepkiye uygun. Kernel
+        güvenlik event'leri süreç kimliği taşır (best-effort /proc: Binary +
+        süreç comm'u; thread adı `thread` alanında) (`ce8f9e5`). Severity HIGH
+        kalıyor — asıl çözüm Adım 4 novelty
+  - [x] **event mesajları i18n (UX):** "backend veri, frontend dil" — alan
+        değerleri nötr (op=unlink/rename, access=read/write..., signal alanı);
+        frontend `eventMessage()` 16 tip + 7 korelasyon + oto-tepki + outcome
+        için TR/EN profesyonel şablon; rozet label/desc'leri sözlükte;
+        kernel-kaynaklı alarmlar da (mass_delete vb.) çevriliyor (`dc2df99`).
+        Kozmetik kalıntı: alert detayında `repeat_count` ham satır görünebilir
   - [ ] sigma "Execution Of Script In Suspicious Directory" (5 medium): kendi `/tmp`
         simülasyon/script'lerimiz mi, doğrula
   - [x] baseline (101 medium) — Adım 2 emekliliğiyle kapandı (`10d8fa7`)
