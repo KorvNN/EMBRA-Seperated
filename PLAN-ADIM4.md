@@ -1,125 +1,218 @@
-# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı)
+# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.2)
 
-PLAN.md Adım 4'ün uygulama seviyesi tasarımı. PLAN.md'deki karar tablosu
-(override/hard_floor/cap, ±1 kademe, clamp) normatiftir; bu belge onu koda
-indirger. Amaç: **"sistemin olağan akışı haricindeki yeni çağrıyı alert et"** —
-süreç adına değil, ikili kimliğine (parmak izi) göre.
+PLAN.md Adım 4'ün uygulama seviyesi tasarımı. Amaç: **"sistemin olağan akışı
+haricindeki yeni çağrıyı alert et"** — süreç adına değil, ikili kimliğine göre.
+Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
 
 ## 0. Terimler
-- **fp (fingerprint):** çalışan ikilinin kalıcı kimliği.
+- **fp (fingerprint):** çalışan ikilinin kalıcı kimliği (binaryID + contextID).
+- **generation:** `(tgid, starttime)` — PID reuse'a karşı yaşam-döngüsü anahtarı.
 - **sınıf (class):** puanlanan güvenlik-event tipi (score whitelist).
-- **qualifier:** sınıf içi kaba ayrım (ör. rawsock: SOCK_RAW|AF_PACKET).
+- **qualifier:** sınıf içi kanonik ayrım (bölüm 3'teki sözlük; düşük kardinalite).
 - **novelty durumu:** `normal / novel / learning / unknown / disabled / error`.
 
 ## 1. Kimlik: parmak izi
-- **Kaynak:** exec anında userspace `stat("/proc/<pid>/exe")` →
-  `dev:ino:ctime-sn` + mount-ns id (`readlink /proc/<pid>/ns/mnt`).
-  Magic link silinmiş ikilide de inode'a gider; ctime içerik değişimini
-  (paket güncellemesi) yeni kimliğe düşürür.
-- **Biçim:** `fp = "<dev>:<ino>:<ctime_unix>:<mntns>"` (string; store anahtarı).
-- **Yaşam döngüsü:** execmon exec event'inde fp hesaplar, `pid → fp` cache'e
-  (LRU, exit'te sil) koyar; sonraki güvenlik event'leri cache'ten okur.
-  Cache-miss (exec'i kaçırdık / EMBRA sonradan başladı): tek seferlik geç
-  hesaplama dener; süreç öldüyse `unknown`.
-- **Görünürlük:** fp event'e `Fields["fp"]` olarak yazılır (UI/teşhis; PII yok).
-- **Bilinçli sınır:** exec ile stat arası TOCTOU teorik olarak var; kabul
-  edilen risk (kernel-tarafı dev/ino yakalama Adım 5+ / LSM işi).
+- **binaryID:** exec anında userspace `statx("/proc/<pid>/exe")` →
+  `dev:ino:ctime_ns` (nanosaniye; saniye çözünürlüğü yetmez). Magic link
+  silinmiş ikilide de inode'a gider.
+- **contextID:** mount-ns id (`readlink /proc/<pid>/ns/mnt`) — **ayrı alan**,
+  binaryID ile birleştirilip store anahtarı olur: `fp = binaryID + "@" + mntns`.
+  Container yeniden-yaratımında contextID değişir → yeniden öğrenme bilinçli
+  kabul (izolasyon > süreklilik); Adım 3 ölçümü maliyeti gösterirse gevşetilir.
+- **Digest/build-id:** bu adımda YOK (PLAN.md güncellendi: "opsiyonel, LSM/
+  Adım 5+ işi"). ctime_ns metadata-only değişimde (chmod/touch) kimliği
+  sıfırlar — bilinçli, güvenli-taraf hata; oranı shadow'da ölçülür.
+- **Generation cache:** `map[tgid] → {starttime, fp}`. Exec event'inde yazılır
+  (starttime `/proc/<pid>/stat` alan 22'den). Her lookup starttime'ı doğrular:
+  uyuşmazsa kayıt stale → sil, geç-hesaplama dene. Exit yalnız **eşleşen
+  generation'ı** siler; kaçan exit'ler için LRU üst sınırı (8192) + lookup-time
+  doğrulama stale'i temizler.
+- **Geç hesaplama (cache-miss):** fork-sonrası-exec'siz süreçler, EMBRA'dan
+  önce başlamış süreçler: ilk güvenlik event'inde `/proc` lookup → başarılıysa
+  generation-keyed cache'e YAZILIR; başarısızsa (zombie/ölü/kernel thread)
+  sonuç `unknown`, **kalıcı negatif-cache YOK** (süreç canlanamaz ama event
+  sırası değişebilir) ve `unknown` ASLA öğrenmez.
+- **TOCTOU (exec↔stat yarışı):** tracepoint yalnız filename+PID taşır; ring
+  okunana dek aynı PID yeniden exec/exit yapabilir → yanlış binary'ye
+  bağlanma riski. Önlemler: (a) starttime doğrulaması re-exec'i YAKALAMAZ
+  (starttime değişmez) → ek kontrol: event'teki exec path ile
+  `readlink /proc/<pid>/exe` karşılaştırılır, uyuşmazlık `fp_mismatch`
+  sayacına yazılır ve fp `unknown` olur; (b) shadow'da mismatch oranı
+  raporlanır; (c) **aktivasyon şartı:** mismatch oranı eşik altında VEYA
+  kernel-tarafı inode yakalama (Adım 5+/LSM) gelmiş olmalı.
+- **Görünürlük:** fp event'e `Fields["fp"]` olarak yazılır (teşhis; PII yok).
 
-## 2. Novelty store (internal/novelty — yeni paket)
-- **Anahtar:** `(fp, class, qualifier)`. Değer: `{first_seen, count, last_seen,
-  approved bool}`.
-- **Durum makinesi:**
-  - kayıt yok + fp'nin toplam yaşı < T_learn (varsayılan 24h) → `learning`
-  - kayıt yok + fp olgun → `novel`
-  - kayıt var (count ≥ 1, learned/approved) → `normal`
-  - store kapalı → `disabled`; store hatası/timeout → `error`
-- **Öğrenme kuralları (poisoning guard):**
-  - Yalnız `outcome == success` event öğrenilir (Adım 1 semantiği).
-  - **Yüksek-risk sınıflar otomatik öğrenilmez:** kmod, bpf, ptrace →
-    yalnız kullanıcı onayı (`approved=true`) `normal` yapar; onaysız her
-    tekrar `novel` kalır (sticky).
-  - Orta/düşük sınıflar (rawsock, mount, namespace, memfd, unlink, setid,
-    setgid, file_open) N=1 başarılı gözlemle öğrenilir; `learning`
-    penceresinde görülenler de yazılır (pencere FP bastırır, kayıt tutar).
-- **Kalıcılık:** JSON dosya (baseline store deseni: atomic write + versiyon
-  alanı + bozuk dosyada sıfırdan başla + eskiyi `.bak`). Konum:
-  `~/.local/state/embra/novelty.json` (root: `/var/lib/embra/`). Boyut
-  sınırı: LRU ile en eski fp'ler düşer (üst sınır 4096 fp).
-- **API:** `GET /api/novelty` (fp listesi + durumlar), `POST /api/novelty/approve`
-  (token-korumalı; fp+class onayı), `POST /api/novelty/reset` (token-korumalı).
+## 2. Novelty store (internal/novelty — yeni paket; PLAN.md güncellendi)
+- **Veri modeli (iki seviye):**
+  - `fpMeta[fp] = {first_seen, last_seen}` — fp yaşı davranış kayıtlarından
+    BAĞIMSIZ tutulur (ilk gözlemde yazılır; exec veya ilk güvenlik event'i).
+  - `behavior[(fp, class, qualifier)] = {first_seen, last_seen, count,
+    learned bool, approved bool, generations int, last_gen string}`.
+- **Durum makinesi (normatif öncelik sırası — üstteki kazanır):**
+  1. store kapalı → `disabled`
+  2. store hatası / lookup başarısız → `error`
+  3. fp yok (`unknown` fp) → `unknown`
+  4. sınıf sticky (bölüm 2.1) ve kayıt `approved` değil → `novel` (kalıcı)
+  5. kayıt var ve (`learned` veya `approved`) → `normal`
+  6. fp yaşı < T_learn → `learning`
+  7. aksi halde → `novel`
+- **2.1 Öğrenme kuralları (poisoning guard):**
+  - Yalnız `outcome == success` olan event öğrenilir. **Outcome alanı OLMAYAN
+    sınıf otomatik ÖĞRENİLEMEZ** — bugün outcome yalnız ptrace/setid/setgid/
+    kmod/bpf'te var; mount/namespace/rawsock/memfd/file_open/unlink entry-only.
+    Bu yüzden **Rock A0 (önkoşul): kalan puanlanan sınıflara exit-korelasyonu**
+    (Adım 1'in bitmemiş kısmı) bu planın parçasıdır.
+  - **Sticky (onay şartı) sınıf değil SONUÇ bazlı:** context tablosundan
+    hesaplanan base-sonuç `high` veya `critical` olan HER (class,qualifier,
+    context) yalnız kullanıcı onayıyla `normal` olur (kmod/bpf/ptrace doğal
+    olarak kapsanır; nonroot→root setid, CLONE_NEWUSER, unlink de kapsanır).
+  - Medium-ve-altı sonuçlar için otomatik öğrenme: **N=2 gözlem, farklı
+    process generation'larında ve farklı zaman kovalarında** (kova: 1 saat).
+    İlk gözlem `candidate` yazar, ikincisi `learned=true` yapar.
+  - Korelasyon zincirine girmiş veya Sigma alarmı tetiklemiş event **asla
+    otomatik öğrenilmez** (event'te `rule_source`/korelasyon işareti yoksa
+    bile: scorer, alert-üreten event id'lerini kısa pencerede işaretler —
+    uygulanabilirliği Rock B1'de netleşir; olmazsa bu satır "korelasyon
+    aktifken öğrenme gecikir" olarak gevşetilir ve loglanır).
+  - `learning` penceresi: görülenler `candidate` olarak YAZILIR (kayıt var,
+    learned değil) — pencere FP bastırmaz, yalnız novelty delta 0 yapar;
+    event severity'si değişmeden görünür kalır, `novelty=learning` etiketiyle.
+- **Kalıcılık (baseline deseninden DAHA sıkı — mevcut desen yetersiz bulundu):**
+  şema `version` alanı; 0600 izin; parent dizin mkdirall; `tmp + fsync +
+  rename`; bozuk dosya SESSİZCE boş sayılmaz → `novelty.json.corrupt-<ts>`e
+  taşınır, health'te `novelty_store: corrupt` görünür, store `error` durumunda
+  başlar (öğrenme durur) ve kullanıcı reset'leyene dek öyle kalır. Boyut: LRU
+  4096 fp. Konum: root `/var/lib/embra/novelty.json`, değilse
+  `~/.local/state/embra/`.
+- **Eşzamanlılık:** lookup bellek-içi, tek RWMutex altında senkron (timeout
+  YOK; 5ms bir deadline değil, gecikme SLO metriği). Disk flush arka planda
+  bounded queue ile; queue dolarsa/flush hatasında health'e yansır ve durum
+  `error` üretir. Event başına goroutine/timer açılmaz.
+- **API:** `GET /api/novelty` (fp + davranış listesi, durumlar);
+  `POST /api/novelty/approve` **(fp, class, qualifier) üçlüsü** (token-korumalı);
+  wildcard onay (`qualifier:"*"`) ayrı, panelde açıkça görünür bir işlem;
+  `POST /api/novelty/reset` (token-korumalı; corrupt'tan çıkışın tek yolu).
 
-## 3. Scoring motoru (internal/score — yeni paket, saf fonksiyon)
-- `Score(class, qualifier, ctx, noveltyState) → (severity, breakdown)`.
-- PLAN.md tablosunun birebir kodu:
-  ```
-  r = base_risk(class); r = apply_context_overrides(r, ctx)
-  floor = hard_floor(class,ctx); cap = max(class_cap(class), floor)
-  d = novel:+1, normal:-1, diğerleri:0
-  severity = clamp(r+d, floor, cap)
-  ```
-- **base_risk / cap / floor tablosu** kod içinde tek yerde (tablo-veri);
-  mevcut ara-çözüm severity kuralları (rawsock SOCK_RAW=low & AF_PACKET=medium,
-  mount /run/credentials|newroot|oldroot=low, denied bir-kademe-düşür +
-  deniedFloor) **context kuralı olarak bu tabloya taşınır** — secevents.go'daki
-  dağınık if'ler tek kaynağa iner (davranış bit-aynı kalır, tablo testiyle
-  kanıtlanır).
-- **breakdown** event'e yazılır: `Fields["base_severity"]`, `Fields["novelty"]`,
-  (shadow'da) `Fields["shadow_severity"]`.
+## 3. Scoring motoru (internal/score — saf paket) + NORMATİF TABLO
+- `Score(class, qualifier, ctx, outcome, noveltyState) → (severity, breakdown)`.
+- **Sıra:** `base(class,qualifier,ctx)` → outcome düzeltmesi → novelty delta →
+  clamp(floor, cap). `failed` outcome: sabit `low`, novelty delta UYGULANMAZ.
+  `denied`: bir kademe düş + sınıf deniedFloor'u (ptrace/kmod/bpf: medium);
+  novelty delta sonrası uygulanır ve cap'i aşamaz.
+- **Normatif tablo** (mevcut secevents davranışı buraya taşınır; kod tek
+  kaynaktan okur, secevents'teki dağınık if'ler kalkar; bit-aynılık tablo
+  testiyle kanıtlanır):
 
-## 4. Kablolama (bağımlılık yönü)
-- execmon **novelty/score'a import bağımlılığı almaz**: main.go construct
-  ederken execmon'a `scoreFn func(ev) (*event.Event)` benzeri callback enjekte
-  eder (Adım 0/1'deki wiring deseni). Callback içinde: fp lookup → novelty
-  lookup (timeout 5ms; aşarsa `error` → fail-safe base_risk) → score.
-- **Whitelist:** yalnız şu tipler puanlanır: file_open, ptrace, setid, setgid,
-  kmod, memfd, bpf, mount, namespace, rawsock, unlink. **Preserve:**
-  mass_delete, net_connect, dns_query, alert, process_exec/exit — severity'leri
-  değişmez.
-- **Korelasyon/respond sözleşmesi:** correlate ve respond severity'ye değil
-  event TİPİNE bakar (bugünkü davranış) → scored severity onları etkilemez;
-  yine de `base_severity` alanı her zaman yazılır ki analiz geriye dönük
-  yapılabilsin. Bit-eşdeğerlik testi: scoring açıkken correlate/respond
-  girdi-çıktıları kapalı haldekiyle aynı.
+| class | qualifier / context | base | floor | cap |
+|---|---|---|---|---|
+| ptrace | write-request (POKE*/SETREGS vb.) | critical | high | critical |
+| ptrace | attach/seize (ATTACH=16, SEIZE=0x4206) | high | medium | critical |
+| setid | nonroot→root | critical | high | critical |
+| setid | root→root (su/sudo yeniden kurulum) | medium | low | high |
+| setid | yetki bırakma | info | info | low |
+| setid | diğer | low | info | medium |
+| setgid | nonroot→root-grubu | high | medium | critical |
+| setgid | yetki bırakma | info | info | low |
+| setgid | diğer | low | info | medium |
+| kmod | init/finit/delete_module | high | medium | critical |
+| bpf | BPF_PROG_LOAD | high | medium | critical |
+| mount | sandbox-yolu (/run/credentials,/newroot,/oldroot) | low | info | medium |
+| mount | diğer | medium | low | high |
+| namespace | CLONE_NEWUSER içeren | high | medium | critical |
+| namespace | diğer | medium | low | high |
+| rawsock | SOCK_RAW | low | info | medium |
+| rawsock | AF_PACKET | medium | low | high |
+| unlink | izlenen yol (op=unlink|rename) | high | medium | critical |
+| memfd | — | info | info | low |
+| file_open | watchlist severity S (path-kuralından) | S | max(S-1, info) | min(S+1, critical) |
+
+- **Qualifier sözlüğü (kanonik, düşük kardinalite):** ptrace: `write|attach`;
+  setid/setgid: `to_root|reassert|drop|other`; kmod: `load|delete`; bpf:
+  `prog_load`; mount: `sandbox|other`; namespace: `newuser|other`; rawsock:
+  `sock_raw|af_packet`; unlink: `unlink|rename`; memfd: `-`; file_open:
+  watchlist yol-kuralı kimliği (ör. `/etc/shadow`) — kardinalite watchlist
+  boyu ile sınırlı.
+- **breakdown** event'e yazılır: `Fields["base_severity"]` (context+outcome
+  sonrası, novelty öncesi), `Fields["novelty"]`, `Fields["novelty_delta"]`,
+  (shadow'da) `Fields["shadow_severity"]`. Adlandırma tek yerde sabitlenir.
+
+## 4. Kablolama (bağımlılık yönü + yayın sözleşmesi)
+- **Ortak pre-publish aşaması (Rock A2):** bugün `selfSuppressed` yalnız
+  procEvent yolunda; security ring yolu bastırılMIYOR ve kimlik/cache ile
+  yarışıyor — iki reader'ın publish'i tek `prepare(ev)` aşamasından geçer:
+  (1) self-suppression, (2) generation-cache güncelleme/lookup + fp,
+  (3) scoring callback. Bu aynı zamanda round-1 bulgu #13'ün düzeltmesidir.
+- **Bağımlılık:** execmon `internal/novelty`/`internal/score`'u import ETMEZ.
+  main.go şu kontratı enjekte eder:
+  `type Scorer interface { Prepare(ev *event.Event, gen Generation) }`
+  (execmon tarafında dar bir func alanı; novelty+score'u main bağlar).
+  fp cache execmon İÇİNDE kalır (generation bilgisinin sahibi o); novelty
+  lookup interface üzerinden.
+- **Yayın sözleşmesi (round-1 #11 kararı — scored-copy YERİNE tek akış):**
+  Bus tek pointer dağıtır; çift akış (canonical + scored kopya) store/detect/
+  correlate üçgeninde iki kaynaklı karmaşa yaratır. Karar: **tek event,
+  yerinde puanlama, şu üç korumayla:**
+  1. `base_severity` her zaman yazılır (geriye dönük analiz);
+  2. correlate/respond severity OKUMAZ (round-1'de kod doğrulandı) ve bunu
+     kilitleyen regresyon testi eklenir: severity permütasyonları altında
+     correlate/respond çıktısı değişmez;
+  3. Sigma yüzeyi korunur: `detect.Fields()` scoring alanlarını (`fp`,
+     `novelty*`, `*_severity`) `embra.*` eşlemesinin DIŞINDA tutar —
+     kurallar scoring'e bağımlı hale gelemez.
+  PLAN.md'deki "bit-aynı görür" ifadesi "çıktı-eşdeğerliği garanti edilir"
+  olarak güncellendi.
+- **Whitelist:** puanlanan tipler tablodakiler. **Preserve:** mass_delete,
+  net_connect, dns_query, alert, process_exec/exit — severity değişmez
+  (mass_delete Adım 4 sonrası korelasyon+novelty ile ele alınacak ayrı iş).
 
 ## 5. Shadow → aktif
-- **Shadow (varsayılan):** severity DEĞİŞMEZ; `shadow_severity` + `novelty`
-  alanları yazılır. `scripts/novelty-report.sh` timeline'dan (kaç event kaç
-  kademe değişecekti, sınıf bazında) rapor üretir — Adım 3 ortamlarında ölçüm.
-- **Aktivasyon kapısı:** `EMBRA_SCORING=active` + health sağlıklı (zorunlu
-  probe'lar attach, ringbuf_drops==0 son X dk) değilse aktifleşmez; degraded'a
-  düşerse **oturum boyunca shadow'a geri döner ve panelde görünür**.
-- UI: novelty durumu event detayında rozet (yeni/öğreniliyor/normal);
-  `/api/novelty` için basit panel bölümü (onay butonu, token akışı mevcut
-  desenle).
+- **Shadow (varsayılan):** severity DEĞİŞMEZ; `shadow_severity`+`novelty`
+  alanları yazılır. `scripts/novelty-report.sh`: sınıf bazında kaç event kaç
+  kademe değişecekti + `fp_mismatch` oranı + store sağlığı.
+- **Aktivasyon kapısı (Rock E — bu planla BAŞLAMAZ):** `EMBRA_SCORING=active`
+  + zorunlu probe'lar attach + **rolling drop penceresi** temiz (mevcut health
+  anlık-toplam sayaç; pencereli izleme Rock E'nin açık bağımlılığı) +
+  `fp_mismatch` eşik altı. Degraded'a düşerse oturum boyu shadow'a döner,
+  panelde görünür.
+- UI: event detayında novelty rozeti (yeni/öğreniliyor/normal); `/api/novelty`
+  paneli (onay butonu, mevcut token akışı).
 
-## 6. Rock'lar (sıra = bağımlılık)
-1. **Rock A — fingerprint:** execmon fp hesaplama + pid→fp cache + Fields["fp"].
-   Proof: `go test ./internal/collector/execmon/...` (fp biçimi, cache hit/miss,
-   silinmiş-binary, exit temizliği).
-2. **Rock B — novelty store:** internal/novelty paketi + kalıcılık + poisoning
-   kuralları + API uçları. Proof: `go test ./internal/novelty/... ./internal/api/...`
-   (durum makinesi tablosu, onay akışı, bozuk dosya, LRU sınırı).
-3. **Rock C — score motoru:** internal/score + mevcut ara-çözüm kurallarının
-   tabloya taşınması. Proof: sınıf×novelty×context TAM kombinasyon tablo testi;
-   secevents mevcut severity testleri bit-aynı geçer.
-4. **Rock D — shadow kablolama:** main.go wiring + shadow alanları + rapor
-   script'i + UI rozeti. Proof: uçtan uca fixture (exec→fp→novelty→shadow alan);
-   correlate/respond bit-eşdeğerlik; `npx tsc && npm run lint && npm run build`.
-5. **Rock E — aktivasyon (Adım 3 ölçümü sonrası, ayrı karar):** kapı + panel
-   durumu. Proof: degraded→shadow düşüş testi; health kapısı regresyonu.
-   **Bu rock bu planla BAŞLAMAZ** — Adım 3 FP/TP raporu ön şart.
+## 6. Rock'lar (sıra = bağımlılık; her biri bağımsız shippable)
+0. **Rock A0 — outcome kapsamı (önkoşul):** mount/umount + namespace +
+   rawsock + memfd + unlink + file_open sınıflarına exit-korelasyonu (Adım 1
+   deseni: pending stash + SEC_EXIT). eBPF değişimi → `go generate` + sudo
+   restart. Proof: outcome tablo testleri; entry-only kalan sınıf listesi boş.
+1. **Rock A1 — identity primitive:** statx fp + generation cache + doğrulama
+   + `fp_mismatch` sayacı. Proof: fp biçimi, PID-reuse simülasyonu (starttime
+   uyuşmazlığı), silinmiş-binary, geç-hesaplama, kernel-thread `unknown`.
+2. **Rock A2 — ortak pre-publish:** iki reader tek `prepare()` yolunda;
+   security-ring self-suppression düzeltmesi. Proof: self-event'ler her iki
+   yoldan bastırılır; sıra-yarış testi (security önce gelir → geç-hesaplama).
+3. **Rock B1 — novelty durum makinesi (bellek-içi):** fpMeta + behavior +
+   normatif geçiş sırası + N=2/kova + sticky-sonuç kuralı. Proof: durum
+   makinesi TAM tablo testi; poisoning senaryoları (ilk-24h saldırısı,
+   tek-gözlem, korelasyonlu event).
+4. **Rock B2 — kalıcılık + API:** sıkı store (version/0600/fsync/corrupt-
+   karantina) + `/api/novelty*` uçları + health entegrasyonu. Proof: bozuk
+   dosya karantinası, restart-sonrası durum, onay akışı, LRU.
+5. **Rock C — score motoru:** normatif tablo kodu + secevents if'lerinin
+   tabloya taşınması. Proof: sınıf×qualifier×outcome×novelty TAM kombinasyon
+   testi; mevcut severity testleri bit-aynı geçer.
+6. **Rock D1 — shadow kablolama:** main wiring + shadow alanları + taxonomy
+   dışlama + çıktı-eşdeğerlik regresyonları. Proof: uçtan uca fixture;
+   severity-permütasyon testi; `go test ./...`.
+7. **Rock D2 — rapor + UI:** novelty-report.sh + rozet + novelty paneli.
+   Proof: rapor örnek çıktısı; `npx tsc && npm run lint && npm run build`.
+8. **Rock E — aktivasyon:** Adım 3 FP/TP ölçümü + rolling-health penceresi
+   ön şart; ayrı karar noktası.
 
 ## 7. Non-goals
-- Ağ/dosya nesne yeniliği ("ilk kez şu IP'ye") — PLAN.md kapsam-dışıyla aynı.
-- Kernel-tarafı (eBPF) dev/ino yakalama, build-id/içerik digest'i — Adım 5+/LSM.
-- Baseline UI'ının kaldırılması (emekli ama görünür kalır).
-- Container-özel kimlik zenginleştirme (mntns zaten ayırır; ötesi sonra).
+- Ağ/dosya nesne yeniliği ("ilk kez şu IP'ye") — PLAN.md kapsam-dışı ile aynı.
+- Kernel-tarafı dev/ino yakalama, build-id/digest — Adım 5+/LSM (aktivasyon
+  güveni için istenirse Rock E öncesi yeniden değerlendirilir).
+- Baseline UI kaldırma (emekli ama görünür).
+- mass_delete puanlaması (preserve listesinde; ayrı iş).
 
-## 8. Riskler / açık sorular (meeting girdisi)
-- T_learn=24h ve N=1 doğru varsayılan mı? (Adım 3 ölçümü kalibre edecek.)
-- fp'de ctime kullanımı: `touch` benzeri ctime değişimi kimliği sıfırlar —
-  FP değil ama gereksiz yeniden-öğrenme; kabul mü, inode-gen mi?
-- learning penceresinde novel event'ler tamamen sessiz mi, `learning` etiketiyle
-  düşük profilde görünür mü? (öneri: görünür, severity değişmez)
-- 5ms novelty timeout gerçekçi mi (disk store senkron okunmaz; bellek-içi +
-  arka plan flush öneriliyor)?
+## 8. Kalibrasyon parametreleri (Adım 3 ölçümü ayarlar)
+- `T_learn=24h` (yalnız shadow'da anlamlı; aktif öğrenme N=2 kuralına tabi).
+- Zaman kovası 1h; LRU 4096 fp; `fp_mismatch` aktivasyon eşiği (ölçümle).

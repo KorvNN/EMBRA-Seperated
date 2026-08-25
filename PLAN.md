@@ -77,17 +77,22 @@ Odak: `scripts/`, `docs/`.
 
 ## Adım 4 — Kimlik + novelty scoring (shadow → aktif)
 Odak: `execmon`, `internal/rules` (yenilik-kaynağı), Adım 0 sağlık kapısı.
-- **Kimlik = parmak izi:** kalıcı `device+inode+inode-gen/ctime+ns` (+ exec-time
-  digest/build-id); `PID+start_time` yalnız yaşam-döngüsü; parent bağlam özniteliği.
-  İçerik değişiminde yeni profil.
-- **Puanlama:** yukarıdaki karar tablosu; novelty enjekte callback'ten (execmon→
-  rules doğrudan bağımlılık yok; timeout/error→fail-safe base_risk).
+- **Kimlik = parmak izi:** kalıcı `device+inode+ctime_ns` + mount-ns (ayrı alan);
+  exec-time digest/build-id **opsiyonel, Adım 5+/LSM işi** (aktivasyon güveni
+  gerektirirse yeniden değerlendirilir); `PID+start_time` yalnız yaşam-döngüsü.
+  İçerik değişiminde yeni profil. Detay: PLAN-ADIM4.md.
+- **Puanlama:** yukarıdaki karar tablosu; novelty kaynağı `internal/novelty`
+  (yeni paket; rules'taki emekli baseline profilleri ayrı kalır), enjekte
+  arayüzden (execmon→novelty doğrudan bağımlılık yok; store hatası→fail-safe
+  base_risk).
 - **Poisoning:** yüksek-risk otomatik öğrenilmez (onay şart); yalnız başarılı eylem
   (Adım 1 return-code); sınıf-bazlı sticky quarantine.
 - **Whitelist (normatif):** score = file_open/ptrace/setid/kmod/memfd/bpf/setgid/
   mount/namespace/rawsock/unlink (+Adım 5); preserve = mass_delete/net_connect/
-  dns_query/alert/process_exec/exit; puanlama immutable canonical'ı bozmaz (scored
-  kopya / base_severity), korelasyon/respond bit-aynı görür.
+  dns_query/alert/process_exec/exit; tek akış + yerinde puanlama, `base_severity`
+  her zaman yazılır; korelasyon/respond **çıktı-eşdeğerliği** regresyonla
+  garanti edilir (severity okumadıkları kod-doğrulandı ve testle kilitlenir);
+  Sigma yüzeyi scoring alanlarını görmez (taxonomy dışlaması).
 - **Shadow-önce:** scoring önce shadow modda ölçülür (Adım 3 ortamında), FP/TP
   confusion matrix ile doğrulanınca aktif edilir. Zorunlu telemetri (Adım 0)
   sağlıklı değilse aktif EDİLMEZ.

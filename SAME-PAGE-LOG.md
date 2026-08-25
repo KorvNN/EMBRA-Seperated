@@ -110,3 +110,45 @@ Meeting SAME PAGE (round 7) WHAT üzerinde anlaştı; bağımsız denetim ORDER'
 Sonuç: PLAN.md yeniden sıralandı (Adım 0=telemetri, 1=başarı, 2=baseline emekli,
 3=canlı doğrulama, 4=identity+scoring shadow→aktif, 5=yeni kapsam iteratif). KANBAN/
 ROADMAP güncellendi + dürüst-durum sözlüğü eklendi.
+
+---
+
+# MEETING 2 — Adım 4: Kimlik + Novelty Scoring (PLAN-ADIM4.md) · 2026-07-14
+
+## Round 1 (Codex, read-only) — VERDICT: NOT ALIGNED (20 bulgu: 5 BLOCKER, 11 MAJOR, 4 MINOR)
+
+Bulgular (özet; tam metin /tmp koşum çıktısında, karar tablosu aşağıda):
+1. BLOCKER "yalnız success öğrenir" uygulanamaz — mount/ns/rawsock/memfd/file_open/unlink entry-only, outcome yok
+2. BLOCKER PID→fp cache PID-reuse/çift-ring altında yanlış kimlik — generation (tgid+starttime) şart
+3. MAJOR fork-sonrası-exec'siz/zombie/kernel-thread yolları tasarımsız
+4. MAJOR TOCTOU planda yazandan geniş — re-exec starttime'ı değiştirmez; mismatch metriği + aktivasyon şartı gerek
+5. MAJOR fp üst planla uyumsuz (digest); ctime saniye çözünürlüğü yetersiz; mntns ayrı alan olmalı
+6. BLOCKER durum makinesi çelişkili; fp-yaşı için fpMeta yok; normatif geçiş sırası yok
+7. MAJOR approve API anahtarı (fp,class) ≠ store anahtarı (fp,class,qualifier); qualifier sözlüğü tanımsız
+8. MAJOR N=1/24h ilk-gün-kompromizine dayanmaz; sticky sınıf-adı değil hesaplanan-sonuç bazlı olmalı; N=2 + generation + zaman-kovası
+9. BLOCKER normatif base/floor/cap tablosu yok — "tam kombinasyon testi" tanımsız
+10. MAJOR applyOutcome sırası/base_severity anlamı belirsiz; failed novelty ile yükselmemeli
+11. BLOCKER bus tek pointer dağıtır — "bit-aynı" sözleşmesi yerinde-mutasyonla imkânsız; Sigma embra.* sızıntısı
+12. MINOR correlate/respond severity OKUMUYOR (doğrulandı) ama Fields/Binary okuyor — iddia daraltılmalı
+13. MAJOR self-suppression security-ring yoluna uygulanmıyor (mevcut bug) + cache yarışı
+14. MAJOR internal/novelty PLAN.md'nin "rules" ifadesiyle çelişiyor; callback kontratı eksik
+15. MAJOR "baseline store deseni" iddia edilen özelliklere sahip değil (version/.bak/corrupt yok)
+16. MAJOR rock bölümlemesi bağımlılıkları ayırmıyor; Rock E rolling-health penceresine muhtaç
+17-20. MINOR/MAJOR açık-soru önerileri (N=2, ctime_ns/statx, learning görünür, senkron lookup + arka plan flush, 5ms=SLO)
+
+## Visionary kararları (rev.2'ye işlendi)
+- 1,2,3,6,7,8,9,10,13,15,16,17,18,19,20: KABUL — plan revize edildi
+  (Rock A0 outcome-önkoşulu; generation cache; fpMeta + normatif geçiş sırası;
+  sticky=hesaplanan-sonuç-bazlı + N=2/kova; normatif tablo yazıldı; ortak
+  pre-publish aşaması; sıkı store speci; rock'lar A0/A1/A2/B1/B2/C/D1/D2/E)
+- 4: KABUL — fp_mismatch sayacı + shadow raporu + aktivasyon eşiği; kernel-tarafı
+  inode yakalama Adım 5+/LSM'de, Rock E öncesi yeniden değerlendirilir
+- 5: KABUL — ctime_ns (statx), binaryID/contextID ayrımı; digest PLAN.md'de
+  "opsiyonel/Adım 5+" olarak güncellendi (üst plan düzeltildi, alt plan değil)
+- 11: KISMEN — scored-copy çift akış REDDEDİLDİ (tek-event pipeline sadeliği;
+  iki kaynaklı store/detect karmaşası). Yerine: tek akış + base_severity her
+  zaman + severity-permütasyon regresyonu + taxonomy dışlaması. PLAN.md
+  "bit-aynı" → "çıktı-eşdeğerliği" olarak güncellendi. Gerekçe loglandı.
+- 12: KABUL — iddia "severity okumazlar" olarak daraltıldı, testle kilitlenir
+- 14: KABUL — PLAN.md güncellendi (internal/novelty); kontrat Scorer interface
+  + execmon-içi generation cache olarak netleştirildi
