@@ -152,3 +152,27 @@ Bulgular (özet; tam metin /tmp koşum çıktısında, karar tablosu aşağıda)
 - 12: KABUL — iddia "severity okumazlar" olarak daraltıldı, testle kilitlenir
 - 14: KABUL — PLAN.md güncellendi (internal/novelty); kontrat Scorer interface
   + execmon-içi generation cache olarak netleştirildi
+
+## Round 2 (Codex) — VERDICT: NOT ALIGNED
+Round-1 durumları: 14 RESOLVED, 4 PARTIAL (4,8,9,19), 1 UNRESOLVED (17), 1 PARTIAL (#11 eki).
+Yeni bulgular:
+21. BLOCKER sticky↔score döngüsel bağımlılık → iki aşamalı kontrat gerek
+22. MAJOR learning penceresi geçiş önceliğiyle etkisizleşiyor (N=2 pencere içinde normal/-1 verebilir)
+23. BLOCKER Rock A0 mevcut pending/security_event ABI'siyle path bağlamını kaybeder (filename yok)
+24. MAJOR A0 proof sınıf adıyla değil tracepoint manifestiyle tanımlanmalı (unlinkat/renameat2...)
+25. MAJOR setgid tablo satırları mevcut kodla eşleşmiyor (reassert=low, other=info)
+26. BLOCKER outcome-aware collector + outcome-körü correlate: başarısız AF_PACKET + unlink → sahte critical
+27. BLOCKER "alarm üreten event öğrenilmez" pre-publish'te uygulanamaz → pending-candidate + gecikmeli commit + veto
+28. MAJOR PLAN.md sticky'yi hâlâ sınıf-bazlı tarif ediyor
+29. MAJOR path-string karşılaştırması TOCTOU doğrulaması için güvenilmez → dev/ino karşılaştır, unverifiable≠mismatch
+
+## Visionary kararları (rev.3'e işlendi) — TÜMÜ KABUL
+- 21: ClassifyBase→Lookup(sticky)→Apply üç adımlı kontrat
+- 22: durum sırası değişti — T_learn kontrolü learned'dan ÖNCE (approved muaf)
+- 23+24: Rock A0 kapsamı genişletildi — tracepoint manifesti + ABI (pending'e
+  filename, sec-event'e path VEYA proc-ring'de exit-yayın; Integrator seçer)
+- 25: setgid satırları koda birebir düzeltildi (to_root=high, reassert=low, other=info)
+- 26: A0'a korelasyon success-gating eklendi + D1'e regresyon
+- 27: pending-candidate + korelasyon-penceresi gecikmeli commit + generation-anahtarlı veto
+- 28: PLAN.md sticky ifadesi sonuç-bazlı olarak düzeltildi
+- 29: dev/ino karşılaştırma; unverifiable ayrı sayaç, string farkı kimlik bozmaz

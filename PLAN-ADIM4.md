@@ -1,8 +1,8 @@
-# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.2)
+# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.3)
 
 PLAN.md Adım 4'ün uygulama seviyesi tasarımı. Amaç: **"sistemin olağan akışı
 haricindeki yeni çağrıyı alert et"** — süreç adına değil, ikili kimliğine göre.
-Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
+Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işlendi.
 
 ## 0. Terimler
 - **fp (fingerprint):** çalışan ikilinin kalıcı kimliği (binaryID + contextID).
@@ -35,11 +35,15 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
 - **TOCTOU (exec↔stat yarışı):** tracepoint yalnız filename+PID taşır; ring
   okunana dek aynı PID yeniden exec/exit yapabilir → yanlış binary'ye
   bağlanma riski. Önlemler: (a) starttime doğrulaması re-exec'i YAKALAMAZ
-  (starttime değişmez) → ek kontrol: event'teki exec path ile
-  `readlink /proc/<pid>/exe` karşılaştırılır, uyuşmazlık `fp_mismatch`
-  sayacına yazılır ve fp `unknown` olur; (b) shadow'da mismatch oranı
-  raporlanır; (c) **aktivasyon şartı:** mismatch oranı eşik altında VEYA
-  kernel-tarafı inode yakalama (Adım 5+/LSM) gelmiş olmalı.
+  (starttime değişmez) → ek doğrulama **dev/inode üzerinden, string değil**:
+  event'teki exec path'e best-effort `stat(path)` → dev:ino,
+  `statx(/proc/<pid>/exe)` dev:ino ile karşılaştırılır. `stat(path)`
+  yapılamıyorsa (relative path, farklı mount görünümü) sonuç `unverifiable`
+  sayılır, mismatch DEĞİL; yalnız dev:ino uyuşmazlığı `fp_mismatch` sayar ve
+  fp `unknown` olur. String farkı tek başına kimliği geçersiz kılmaz.
+  (b) shadow'da mismatch/unverifiable oranları AYRI raporlanır;
+  (c) **aktivasyon şartı:** mismatch oranı eşik altında VEYA kernel-tarafı
+  inode yakalama (Adım 5+/LSM) gelmiş olmalı.
 - **Görünürlük:** fp event'e `Fields["fp"]` olarak yazılır (teşhis; PII yok).
 
 ## 2. Novelty store (internal/novelty — yeni paket; PLAN.md güncellendi)
@@ -52,10 +56,12 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
   1. store kapalı → `disabled`
   2. store hatası / lookup başarısız → `error`
   3. fp yok (`unknown` fp) → `unknown`
-  4. sınıf sticky (bölüm 2.1) ve kayıt `approved` değil → `novel` (kalıcı)
-  5. kayıt var ve (`learned` veya `approved`) → `normal`
-  6. fp yaşı < T_learn → `learning`
-  7. aksi halde → `novel`
+  4. davranış sticky (bölüm 2.1) ve kayıt `approved` değil → `novel` (kalıcı)
+  5. kayıt `approved` (kullanıcı onayı) → `normal`
+  6. fp yaşı < T_learn → `learning` (learned olsa bile; pencere içinde
+     delta hep 0 — "learning severity değiştirmez" kuralı önceliklidir)
+  7. kayıt `learned` → `normal`
+  8. aksi halde → `novel`
 - **2.1 Öğrenme kuralları (poisoning guard):**
   - Yalnız `outcome == success` olan event öğrenilir. **Outcome alanı OLMAYAN
     sınıf otomatik ÖĞRENİLEMEZ** — bugün outcome yalnız ptrace/setid/setgid/
@@ -70,10 +76,13 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
     process generation'larında ve farklı zaman kovalarında** (kova: 1 saat).
     İlk gözlem `candidate` yazar, ikincisi `learned=true` yapar.
   - Korelasyon zincirine girmiş veya Sigma alarmı tetiklemiş event **asla
-    otomatik öğrenilmez** (event'te `rule_source`/korelasyon işareti yoksa
-    bile: scorer, alert-üreten event id'lerini kısa pencerede işaretler —
-    uygulanabilirliği Rock B1'de netleşir; olmazsa bu satır "korelasyon
-    aktifken öğrenme gecikir" olarak gevşetilir ve loglanır).
+    otomatik öğrenilmez.** Mekanizma (scorer publish-öncesi karar veremez,
+    Sigma/correlate bus'ın eşzamanlı aboneleri): otomatik öğrenme yazımları
+    önce **pending-candidate** olur ve korelasyon penceresi (30s) + tampon
+    kadar **gecikmeli commit** edilir; main, alert/correlation event'lerini
+    bir **veto kanalına** bağlar — veto, event'in `(generation, class,
+    qualifier)` anahtarıyla eşleşen candidate'ı düşürür. Commit anına dek
+    veto gelmezse `learned` yazılır. (Kullanıcı `approve`'u vetodan muaf.)
   - `learning` penceresi: görülenler `candidate` olarak YAZILIR (kayıt var,
     learned değil) — pencere FP bastırmaz, yalnız novelty delta 0 yapar;
     event severity'si değişmeden görünür kalır, `novelty=learning` etiketiyle.
@@ -94,7 +103,12 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
   `POST /api/novelty/reset` (token-korumalı; corrupt'tan çıkışın tek yolu).
 
 ## 3. Scoring motoru (internal/score — saf paket) + NORMATİF TABLO
-- `Score(class, qualifier, ctx, outcome, noveltyState) → (severity, breakdown)`.
+- **İki aşamalı kontrat (sticky↔score döngüsel bağımlılığını kırar):**
+  1. `score.ClassifyBase(class, qualifier, ctx, outcome) → Policy{Base,
+     Floor, Cap, Sticky}` — tablodan okur; Sticky = base-sonuç high|critical.
+  2. `novelty.Lookup(key, policy.Sticky) → state` — durum makinesi 2.
+  3. `score.Apply(policy, state) → (severity, breakdown)`.
+  Novelty paketi scoring tablosunu KOPYALAMAZ; sticky'yi parametre alır.
 - **Sıra:** `base(class,qualifier,ctx)` → outcome düzeltmesi → novelty delta →
   clamp(floor, cap). `failed` outcome: sabit `low`, novelty delta UYGULANMAZ.
   `denied`: bir kademe düş + sınıf deniedFloor'u (ptrace/kmod/bpf: medium);
@@ -111,9 +125,9 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
 | setid | root→root (su/sudo yeniden kurulum) | medium | low | high |
 | setid | yetki bırakma | info | info | low |
 | setid | diğer | low | info | medium |
-| setgid | nonroot→root-grubu | high | medium | critical |
-| setgid | yetki bırakma | info | info | low |
-| setgid | diğer | low | info | medium |
+| setgid | to_root (uid≠0 → gid 0) | high | medium | critical |
+| setgid | reassert (root → gid 0) | low | info | medium |
+| setgid | other (→ gid≠0; drop dahil) | info | info | low |
 | kmod | init/finit/delete_module | high | medium | critical |
 | bpf | BPF_PROG_LOAD | high | medium | critical |
 | mount | sandbox-yolu (/run/credentials,/newroot,/oldroot) | low | info | medium |
@@ -127,11 +141,12 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
 | file_open | watchlist severity S (path-kuralından) | S | max(S-1, info) | min(S+1, critical) |
 
 - **Qualifier sözlüğü (kanonik, düşük kardinalite):** ptrace: `write|attach`;
-  setid/setgid: `to_root|reassert|drop|other`; kmod: `load|delete`; bpf:
-  `prog_load`; mount: `sandbox|other`; namespace: `newuser|other`; rawsock:
-  `sock_raw|af_packet`; unlink: `unlink|rename`; memfd: `-`; file_open:
-  watchlist yol-kuralı kimliği (ör. `/etc/shadow`) — kardinalite watchlist
-  boyu ile sınırlı.
+  setid: `to_root|reassert|drop|other`; setgid: `to_root|reassert|other`;
+  kmod: `load|delete`; bpf: `prog_load`; mount: `sandbox|other`; namespace:
+  `newuser|other`; rawsock: `sock_raw|af_packet`; unlink: `unlink|rename`;
+  memfd: `-`; file_open: watchlist yol-kuralı kimliği (ör. `/etc/shadow`) —
+  kardinalite watchlist boyu ile sınırlı. Tablo satırları mevcut secevents
+  davranışıyla birebir eşleşir; sapma görülürse tablo değil İLAN düzeltilir.
 - **breakdown** event'e yazılır: `Fields["base_severity"]` (context+outcome
   sonrası, novelty öncesi), `Fields["novelty"]`, `Fields["novelty_delta"]`,
   (shadow'da) `Fields["shadow_severity"]`. Adlandırma tek yerde sabitlenir.
@@ -178,10 +193,25 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
   paneli (onay butonu, mevcut token akışı).
 
 ## 6. Rock'lar (sıra = bağımlılık; her biri bağımsız shippable)
-0. **Rock A0 — outcome kapsamı (önkoşul):** mount/umount + namespace +
-   rawsock + memfd + unlink + file_open sınıflarına exit-korelasyonu (Adım 1
-   deseni: pending stash + SEC_EXIT). eBPF değişimi → `go generate` + sudo
-   restart. Proof: outcome tablo testleri; entry-only kalan sınıf listesi boş.
+0. **Rock A0 — outcome kapsamı + korelasyon success-gating (önkoşul):**
+   - Kalan puanlanan sınıflara exit-korelasyonu. **Kapsam sınıf adıyla değil
+     tracepoint manifestiyle tanımlanır:** mount/umount2; unshare/setns;
+     socket(AF_INET+SOCK_RAW / AF_PACKET); memfd_create; unlink/unlinkat/
+     rename/renameat2; open/openat/openat2 (watchlist). Proof "entry-only
+     kalan TRACEPOINT listesi boş" üzerinden yapılır.
+   - **ABI genişletmesi açık kapsam:** mevcut `pending_security`/
+     `security_event` yalnız aux/aux2+comm taşır, filename YOK — file_open/
+     memfd/mount/unlink path'e bağımlı. A0: pending map değerine filename
+     kopyası + sec-event struct'ına path alanı (veya sınıfın proc-ring'de
+     kalıp exit'te yayınlanması — Integrator seçer), ring kapasite gözden
+     geçirme, Go decode/routing güncellemesi.
+   - **Korelasyon success-gating:** `outcome != success` event correlate'e
+     girdi OLMAZ (PLAN.md Adım 1 şartı; bugün correlate outcome-körü —
+     başarısız AF_PACKET denemesi + log unlink'i critical rootkit_evasion
+     üretirdi). Respond zaten yalnız korelasyon alarmıyla tetikleniyor.
+   - eBPF değişimi → `go generate ./internal/ebpf/` + sudo restart.
+     Proof: outcome tablo testleri; tracepoint manifesti; correlate
+     success-gating pozitif/negatif testleri.
 1. **Rock A1 — identity primitive:** statx fp + generation cache + doğrulama
    + `fp_mismatch` sayacı. Proof: fp biçimi, PID-reuse simülasyonu (starttime
    uyuşmazlığı), silinmiş-binary, geç-hesaplama, kernel-thread `unknown`.
@@ -200,7 +230,9 @@ Rev.2: Same Page Meeting round-1 bulguları (20 madde) işlendi.
    testi; mevcut severity testleri bit-aynı geçer.
 6. **Rock D1 — shadow kablolama:** main wiring + shadow alanları + taxonomy
    dışlama + çıktı-eşdeğerlik regresyonları. Proof: uçtan uca fixture;
-   severity-permütasyon testi; `go test ./...`.
+   severity-permütasyon testi; **`outcome != success ⇒ korelasyon girdisi
+   değil` regresyonu** (severity-permütasyon tek başına outcome semantiğini
+   korumaz — round-2 #26); `go test ./...`.
 7. **Rock D2 — rapor + UI:** novelty-report.sh + rozet + novelty paneli.
    Proof: rapor örnek çıktısı; `npx tsc && npm run lint && npm run build`.
 8. **Rock E — aktivasyon:** Adım 3 FP/TP ölçümü + rolling-health penceresi

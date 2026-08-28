@@ -85,8 +85,10 @@ Odak: `execmon`, `internal/rules` (yenilik-kaynağı), Adım 0 sağlık kapısı
   (yeni paket; rules'taki emekli baseline profilleri ayrı kalır), enjekte
   arayüzden (execmon→novelty doğrudan bağımlılık yok; store hatası→fail-safe
   base_risk).
-- **Poisoning:** yüksek-risk otomatik öğrenilmez (onay şart); yalnız başarılı eylem
-  (Adım 1 return-code); sınıf-bazlı sticky quarantine.
+- **Poisoning:** hesaplanan base-sonucu high/critical olan davranış otomatik
+  öğrenilmez (onay şart — sticky, sınıf adına değil sonuca bağlı); yalnız
+  başarılı eylem (Adım 1 return-code); alarm tetikleyen event gecikmeli-commit
+  + veto ile öğrenme dışı.
 - **Whitelist (normatif):** score = file_open/ptrace/setid/kmod/memfd/bpf/setgid/
   mount/namespace/rawsock/unlink (+Adım 5); preserve = mass_delete/net_connect/
   dns_query/alert/process_exec/exit; tek akış + yerinde puanlama, `base_severity`
