@@ -76,7 +76,8 @@ Odak: `scripts/`, `docs/`.
   güncellenir (aşağı Roadmap disiplini).
 
 ## Adım 4 — Kimlik + novelty scoring (shadow → aktif)
-Odak: `execmon`, `internal/rules` (yenilik-kaynağı), Adım 0 sağlık kapısı.
+Odak: `execmon`, `internal/novelty` + `internal/score` (yeni paketler),
+Adım 0 sağlık kapısı.
 - **Kimlik = parmak izi:** kalıcı `device+inode+ctime_ns` + mount-ns (ayrı alan);
   exec-time digest/build-id **opsiyonel, Adım 5+/LSM işi** (aktivasyon güveni
   gerektirirse yeniden değerlendirilir); `PID+start_time` yalnız yaşam-döngüsü.

@@ -1,8 +1,8 @@
-# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.3)
+# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.4)
 
 PLAN.md Adım 4'ün uygulama seviyesi tasarımı. Amaç: **"sistemin olağan akışı
 haricindeki yeni çağrıyı alert et"** — süreç adına değil, ikili kimliğine göre.
-Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işlendi.
+Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 (30-36) işlendi.
 
 ## 0. Terimler
 - **fp (fingerprint):** çalışan ikilinin kalıcı kimliği (binaryID + contextID).
@@ -36,11 +36,13 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işle
   okunana dek aynı PID yeniden exec/exit yapabilir → yanlış binary'ye
   bağlanma riski. Önlemler: (a) starttime doğrulaması re-exec'i YAKALAMAZ
   (starttime değişmez) → ek doğrulama **dev/inode üzerinden, string değil**:
-  event'teki exec path'e best-effort `stat(path)` → dev:ino,
-  `statx(/proc/<pid>/exe)` dev:ino ile karşılaştırılır. `stat(path)`
-  yapılamıyorsa (relative path, farklı mount görünümü) sonuç `unverifiable`
-  sayılır, mismatch DEĞİL; yalnız dev:ino uyuşmazlığı `fp_mismatch` sayar ve
-  fp `unknown` olur. String farkı tek başına kimliği geçersiz kılmaz.
+  event'teki exec path **sürecin namespace görünümünden** çözülür:
+  `stat("/proc/<pid>/root/<path>")` → dev:ino (çıplak `stat(path)` EMBRA'nın
+  kendi mount ns'inde yanlış inode'a çözülebilir), `statx(/proc/<pid>/exe)`
+  dev:ino ile karşılaştırılır. Relative path (cwd bağlamı yok) veya stat
+  hatası → `unverifiable`, mismatch DEĞİL; yalnız dev:ino uyuşmazlığı
+  `fp_mismatch` sayar ve fp `unknown` olur. String farkı tek başına kimliği
+  geçersiz kılmaz.
   (b) shadow'da mismatch/unverifiable oranları AYRI raporlanır;
   (c) **aktivasyon şartı:** mismatch oranı eşik altında VEYA kernel-tarafı
   inode yakalama (Adım 5+/LSM) gelmiş olmalı.
@@ -51,7 +53,10 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işle
   - `fpMeta[fp] = {first_seen, last_seen}` — fp yaşı davranış kayıtlarından
     BAĞIMSIZ tutulur (ilk gözlemde yazılır; exec veya ilk güvenlik event'i).
   - `behavior[(fp, class, qualifier)] = {first_seen, last_seen, count,
-    learned bool, approved bool, generations int, last_gen string}`.
+    learned bool, approved bool, generations int, last_gen string,
+    last_qualifying_bucket int64}` — N=2 kuralının "farklı saat kovası"
+    şartı bu alandan doğrulanır (last_seen her gözlemde güncellenir,
+    qualifying-bucket yalnız sayılan gözlemde).
 - **Durum makinesi (normatif öncelik sırası — üstteki kazanır):**
   1. store kapalı → `disabled`
   2. store hatası / lookup başarısız → `error`
@@ -79,13 +84,21 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işle
     otomatik öğrenilmez.** Mekanizma (scorer publish-öncesi karar veremez,
     Sigma/correlate bus'ın eşzamanlı aboneleri): otomatik öğrenme yazımları
     önce **pending-candidate** olur ve korelasyon penceresi (30s) + tampon
-    kadar **gecikmeli commit** edilir; main, alert/correlation event'lerini
-    bir **veto kanalına** bağlar — veto, event'in `(generation, class,
-    qualifier)` anahtarıyla eşleşen candidate'ı düşürür. Commit anına dek
-    veto gelmezse `learned` yazılır. (Kullanıcı `approve`'u vetodan muaf.)
-  - `learning` penceresi: görülenler `candidate` olarak YAZILIR (kayıt var,
-    learned değil) — pencere FP bastırmaz, yalnız novelty delta 0 yapar;
-    event severity'si değişmeden görünür kalır, `novelty=learning` etiketiyle.
+    kadar **gecikmeli commit** edilir. **Veto anahtarı taşınır, türetilmez:**
+    scorer puanladığı event'e `CandidateKey=(generation,class,qualifier)`
+    yazar; correlator state kayıtları katkıda bulunan event'lerin
+    CandidateKey'lerini SAKLAR ve ürettiği alarm `veto_keys` listesini taşır
+    (çok-adımlı zincirde parent-generation'lı candidate + child-generation'lı
+    alarm sorunu böylece çözülür); Sigma alarmı kaynak event'in
+    CandidateKey'ini kopyalar. **Veto teslimi bus aboneliği DEĞİL** (bus dolu
+    kanalda düşürebilir): alert publisher wrapper'ından senkron ve kayıpsız
+    çağrılır. Commit anına dek veto gelmezse `learned` yazılır. (Kullanıcı
+    `approve`'u vetodan muaf.)
+  - `learning` penceresi (**yalnız non-sticky davranışlar için** — unapproved
+    sticky her yaşta `novel`, approved her yaşta `normal` kalır): görülenler
+    `candidate` olarak YAZILIR (kayıt var, learned değil) — pencere FP
+    bastırmaz, yalnız novelty delta 0 yapar; event severity'si değişmeden
+    görünür kalır, `novelty=learning` etiketiyle.
 - **Kalıcılık (baseline deseninden DAHA sıkı — mevcut desen yetersiz bulundu):**
   şema `version` alanı; 0600 izin; parent dizin mkdirall; `tmp + fsync +
   rename`; bozuk dosya SESSİZCE boş sayılmaz → `novelty.json.corrupt-<ts>`e
@@ -199,12 +212,15 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 bulguları (21-29) işle
      socket(AF_INET+SOCK_RAW / AF_PACKET); memfd_create; unlink/unlinkat/
      rename/renameat2; open/openat/openat2 (watchlist). Proof "entry-only
      kalan TRACEPOINT listesi boş" üzerinden yapılır.
-   - **ABI genişletmesi açık kapsam:** mevcut `pending_security`/
-     `security_event` yalnız aux/aux2+comm taşır, filename YOK — file_open/
-     memfd/mount/unlink path'e bağımlı. A0: pending map değerine filename
-     kopyası + sec-event struct'ına path alanı (veya sınıfın proc-ring'de
-     kalıp exit'te yayınlanması — Integrator seçer), ring kapasite gözden
-     geçirme, Go decode/routing güncellemesi.
+   - **ABI genişletmesi (NORMATİF tek seçenek):** `pending_security` map
+     değerine filename kopyası + `security_event` struct'ına path alanı;
+     ring kapasite gözden geçirme; Go decode/routing güncellemesi.
+     (Proc-ring'de-exit-yayın alternatifi ÇIKARILDI: procEvent outcome/errno
+     alanı taşımıyor ve aux çiftleri bazı sınıflarda dolu — round-3 #31.)
+   - **Manifest işaretleme:** her tracepoint "mevcut probe dönüşümü" veya
+     "yeni kapsam" olarak etiketlenir — open/openat2 YENİ kapsamdır (bugün
+     yalnız openat var), hacim/coverage etkisi ayrı değerlendirilir;
+     openat2 için `open_how` flag decode testi şarttır.
    - **Korelasyon success-gating:** `outcome != success` event correlate'e
      girdi OLMAZ (PLAN.md Adım 1 şartı; bugün correlate outcome-körü —
      başarısız AF_PACKET denemesi + log unlink'i critical rootkit_evasion

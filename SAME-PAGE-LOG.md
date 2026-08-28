@@ -176,3 +176,17 @@ Yeni bulgular:
 - 27: pending-candidate + korelasyon-penceresi gecikmeli commit + generation-anahtarlı veto
 - 28: PLAN.md sticky ifadesi sonuç-bazlı olarak düzeltildi
 - 29: dev/ino karşılaştırma; unverifiable ayrı sayaç, string farkı kimlik bozmaz
+
+## Round 3 (Codex) — VERDICT: NOT ALIGNED
+Öncekiler: 21/22/24/25/26/28 RESOLVED; 4/8/23/27/29 PARTIAL→yeni bulgulara bağlandı; 17/19/#11-eki RESOLVED.
+Yeni bulgular:
+30. BLOCKER veto anahtarı mevcut alarmlardan üretilemez → CandidateKey event'te taşınır, correlator
+    katkı-anahtarlarını saklar, alarm veto_keys taşır, teslim senkron publisher-wrapper (bus değil)
+31. MAJOR A0'ın proc-ring alternatifi outcome/errno taşıyamıyor → pending+pathful sec-event NORMATİF, alternatif çıkarıldı
+32. MAJOR dev/ino doğrulaması EMBRA ns'inde yanlış çözülür → /proc/<pid>/root/<path>; relative→unverifiable
+33. MINOR learning maddesine "non-sticky içindir" netleştirmesi
+34. MINOR veri modeline last_qualifying_bucket alanı
+35. MINOR PLAN.md odak satırı internal/rules→internal/novelty+score düzeltildi
+36. MINOR manifest "mevcut dönüşüm|yeni kapsam" etiketi; openat2 open_how decode testi
+
+## Visionary kararları (rev.4) — TÜMÜ KABUL (30,31,32,33,34,35,36 plana işlendi)
