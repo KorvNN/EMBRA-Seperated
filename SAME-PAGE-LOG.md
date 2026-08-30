@@ -190,3 +190,13 @@ Yeni bulgular:
 36. MINOR manifest "mevcut dönüşüm|yeni kapsam" etiketi; openat2 open_how decode testi
 
 ## Visionary kararları (rev.4) — TÜMÜ KABUL (30,31,32,33,34,35,36 plana işlendi)
+
+## Round 4 (Codex) — VERDICT: SAME PAGE ✅
+30-36 TÜMÜ RESOLVED. Veto/correlator yükü ve senkron wrapper uygulanabilir bulundu
+(sıra: önce senkron Veto, sonra bus.Publish; novelty kilidi altında publisher çağrılmaz —
+rock uygulama notu). İki uygulama detayı plana işlendi:
+- candidate_key/veto_keys detect.Fields() dışlama listesine eklendi
+- success-gating yalnız outcome-taşıyan event'lere (process_exec/net_connect elenmez)
+
+MEETING 2 SONUÇ: 4 round, 36 bulgu (10 BLOCKER dahil) → tamamı çözüldü.
+PLAN-ADIM4.md rev.4 uygulama sözleşmesidir. Rock sırası: A0→A1→A2→B1→B2→C→D1→D2 (E ayrı karar).

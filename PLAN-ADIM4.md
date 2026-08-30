@@ -185,8 +185,8 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
      kilitleyen regresyon testi eklenir: severity permütasyonları altında
      correlate/respond çıktısı değişmez;
   3. Sigma yüzeyi korunur: `detect.Fields()` scoring alanlarını (`fp`,
-     `novelty*`, `*_severity`) `embra.*` eşlemesinin DIŞINDA tutar —
-     kurallar scoring'e bağımlı hale gelemez.
+     `novelty*`, `*_severity`, `candidate_key`, `veto_keys`) `embra.*`
+     eşlemesinin DIŞINDA tutar — kurallar scoring'e bağımlı hale gelemez.
   PLAN.md'deki "bit-aynı görür" ifadesi "çıktı-eşdeğerliği garanti edilir"
   olarak güncellendi.
 - **Whitelist:** puanlanan tipler tablodakiler. **Preserve:** mass_delete,
@@ -224,7 +224,9 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
    - **Korelasyon success-gating:** `outcome != success` event correlate'e
      girdi OLMAZ (PLAN.md Adım 1 şartı; bugün correlate outcome-körü —
      başarısız AF_PACKET denemesi + log unlink'i critical rootkit_evasion
-     üretirdi). Respond zaten yalnız korelasyon alarmıyla tetikleniyor.
+     üretirdi). Gate yalnız **outcome alanı TAŞIYAN** event'lere uygulanır —
+     process_exec/net_connect gibi outcome'suz meşru girdiler elenmez.
+     Respond zaten yalnız korelasyon alarmıyla tetikleniyor.
    - eBPF değişimi → `go generate ./internal/ebpf/` + sudo restart.
      Proof: outcome tablo testleri; tracepoint manifesti; correlate
      success-gating pozitif/negatif testleri.
