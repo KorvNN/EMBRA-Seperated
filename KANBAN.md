@@ -64,18 +64,28 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         ring-buffer drop + userspace decode hata sayaçları; `/api/health` kernel
         kaybını da yansıtır → biri varsa degraded (`25b12b0`, `4b76215`). Canlı
         doğrulandı: 19 dk koşumda 2264 açılış-drop'u görünür oldu (steady leak değil)
-  - [~] **Adım 1 — Eylem başarısı:** enter→exit/return-code ile outcome (success/
+  - [x] **Adım 1 — Eylem başarısı:** enter→exit/return-code ile outcome (success/
         denied/failed)+errno; ptrace/set*id/set*gid/bpf/modül taşındı (`f927d3f`).
-        Canlı doğrulandı: denied setuid(0) artık critical değil high. **Kalan:**
-        mount/umount (filename pending) + correlate'in failed'i başarı zincirinden dışlaması
+        Canlı doğrulandı: denied setuid(0) artık critical değil high. Kalan kısım
+        Rock A0 ile kapandı (aşağıda, `22f4952`): mount/umount + tüm kalan
+        sınıflar exit-korelasyonlu; correlate success-gating eklendi
   - [x] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı
         (ölçüldü: 521→101 medium / 0 gerçek tehdit) (`10d8fa7`). Öğrenme/profil/
         poisoning korunur; detectDeviations Adım 4 novelty-kaynağı için yerinde;
         config no-op; `/api/baseline` alarms_enabled:false
   - [ ] **Adım 3 — Yetkili canlı doğrulama:** 2-3 kernel/distro/container + yük/soak;
         FP sayısal (olay/host-saat, alarm/host-gün), TP collector'dan başlayan senaryoyla
-  - [ ] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** parmak-izi kimlik
-        (device+inode+ns) + risk×yenilik×bağlam karar tablosu; zorunlu telemetri sağlıklıysa aktif
+  - [~] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** detaylı uygulama
+        sözleşmesi [`PLAN-ADIM4.md`](PLAN-ADIM4.md) — Same Page Meeting'den geçti
+        (4 round, 36 bulgu çözüldü, 2026-07-14; log: SAME-PAGE-LOG.md Meeting 2).
+        Rock sırası: A0✅→A1→A2→B1→B2→C→D1→D2 (E=aktivasyon, Adım 3 ölçümü sonrası):
+    - [x] **Rock A0 — outcome kapsamı + success-gating** (`22f4952`): kalan
+          güvenlik sınıfları (mount/ns/rawsock/memfd/unlink×4/open ailesi)
+          exit-korelasyonlu outcome+errno; ABI'ye filename (48→304B, ring 2MB);
+          yeni kapsam open/openat2; mass_delete yalnız başarılı sayar; correlate
+          başarısız event'i zincire almaz. Canlı doğrulama restart bekliyor
+    - [ ] Rock A1 fingerprint · A2 ortak pre-publish · B1/B2 novelty store ·
+          C score motoru · D1/D2 shadow+UI
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;

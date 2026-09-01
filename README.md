@@ -29,6 +29,30 @@ gözlemci olarak tasarlandı:
 - **İzler ve önerir, sistemi değiştirmez.** EMBRA gözlem ve tavsiye katmanıdır;
   hiçbir zaman sessizce yapılandırma değiştirmez. Müdahale her zaman sizin onayınıza bağlıdır.
 
+---
+
+## Tespit Yaklaşımı
+
+- **Outcome-farkında kernel sensörü.** Güvenlik-ilgili syscall'lar (ptrace,
+  setuid/setgid, kernel modülü, eBPF, mount, namespace, ham soket, izlenen
+  dosya erişimi/silmesi) enter→exit korelasyonuyla izlenir: başarısız deneme
+  başarılı eylemle aynı önemi almaz, alarmlar `outcome` + `errno` taşır.
+- **Sigma kuralları — tek kural formatı.** SigmaHQ Linux kural seti gömülü
+  gelir; yerel istisnalar upstream dosyalara dokunmadan Sigma v2 global
+  filter dokümanlarıyla tanımlanır (`configs/sigma/local/`).
+- **Korelasyon zincirleri.** Ters kabuk, fileless yürütme, yetki yükseltme +
+  kabuk, rootkit + iz temizleme, veri imhası, kimlik bilgisi sızdırma,
+  indir-ve-çalıştır desenleri çok-adımlı zincirlerle yakalanır; yalnız
+  gerçekleşen (başarılı) eylemler zincire girer.
+- **Telemetri dürüstlüğü.** Probe attach durumu, ring-buffer kayıpları ve
+  decode hataları `/api/health`'te görünür — sensör kaybettiğini saklamaz.
+- **Sırada:** ikili kimliği (parmak izi) başına yenilik puanlaması —
+  "bu süreç bunu ilk kez mi yapıyor" (tasarım: [`PLAN.md`](PLAN.md) +
+  [`PLAN-ADIM4.md`](PLAN-ADIM4.md)).
+
+Opsiyonel oto-tepki (`EMBRA_AUTO_SUSPEND`) varsayılan olarak **kapalıdır** ve
+yalnız çok-adımlı korelasyon teyidiyle tetiklenir; tehdit sorguları tamamen
+lokaldir — bağlantı hedefleri hiçbir dış servise gönderilmez.
 
 ---
 
