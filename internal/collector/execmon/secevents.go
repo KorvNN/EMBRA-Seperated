@@ -205,7 +205,7 @@ func applyOutcome(ev *event.Event, kind uint32, outcome uint8, errno int32) {
 
 // mountEvent: dosya sistemi bağlama/çözme. Container kaçışı, overlay ile
 // dosya gizleme, /proc üstüne bind-mount ile süreç saklama vektörleri.
-func mountEvent(pe *procEvent, target string) *event.Event {
+func mountEvent(pe *securityEvent, target string) *event.Event {
 	op := "mount"
 	if pe.Aux == 1 {
 		op = "umount"
@@ -221,6 +221,7 @@ func mountEvent(pe *procEvent, target string) *event.Event {
 	}
 	ev.Message = op + ": " + target
 	ev.Fields = map[string]string{"op": op, "target": target, "technique": "T1611"}
+	applyOutcome(ev, kindMount, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -253,7 +254,7 @@ func nsNames(flags uint32) string {
 
 // nsEvent: namespace oluşturma/katılma. Yeni user namespace = ayrıcalık
 // yükseltme vektörü (yükseltilir); mnt/pid/net = sandbox veya gizleme.
-func nsEvent(pe *procEvent) *event.Event {
+func nsEvent(pe *securityEvent) *event.Event {
 	op := "unshare"
 	if pe.Aux2 == 1 {
 		op = "setns"
@@ -266,12 +267,13 @@ func nsEvent(pe *procEvent) *event.Event {
 	names := nsNames(pe.Aux)
 	ev.Message = op + " (" + names + ")"
 	ev.Fields = map[string]string{"op": op, "namespaces": names, "technique": "T1611"}
+	applyOutcome(ev, kindNS, pe.Outcome, pe.Err)
 	return ev
 }
 
 // rawsockEvent: AF_PACKET gerçek L2 paket erişimi sağlar; SOCK_RAW ise ping,
 // ICMP ve DNS erişilebilirlik kontrolleri gibi meşru amaçlarla da sık kullanılır.
-func rawsockEvent(pe *procEvent) *event.Event {
+func rawsockEvent(pe *securityEvent) *event.Event {
 	kind := "SOCK_RAW"
 	severity := "low"
 	message := "ham IP soketi (SOCK_RAW) açıldı"
@@ -284,12 +286,13 @@ func rawsockEvent(pe *procEvent) *event.Event {
 	ev.Severity = severity
 	ev.Message = message
 	ev.Fields = map[string]string{"kind": kind, "technique": "T1040"}
+	applyOutcome(ev, kindRawSock, pe.Outcome, pe.Err)
 	return ev
 }
 
 // unlinkEvent: izlenen bir yolda silme/yeniden adlandırma. /var/log altında
 // olması iz temizleme (anti-forensics), /etc altında config sabotajı şüphesi.
-func unlinkEvent(pe *procEvent, path string) *event.Event {
+func unlinkEvent(pe *securityEvent, path string) *event.Event {
 	op := "unlink"
 	messageOp := "silme"
 	if pe.Aux == 1 {
@@ -300,6 +303,7 @@ func unlinkEvent(pe *procEvent, path string) *event.Event {
 	ev.Severity = "high"
 	ev.Message = "izlenen yolda " + messageOp + ": " + path
 	ev.Fields = map[string]string{"op": op, "path": path, "technique": "T1070"}
+	applyOutcome(ev, kindUnlink, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -318,7 +322,7 @@ func massDeleteEvent(pe *procEvent) *event.Event {
 	return ev
 }
 
-func memfdEvent(pe *procEvent, name string) *event.Event {
+func memfdEvent(pe *securityEvent, name string) *event.Event {
 	// Wayland/tarayıcılar memfd'yi meşru ve sık kullanır; bu yüzden
 	// severity info'dur — korelasyon katmanı memfd+exec zincirini
 	// gördüğünde yükseltir (fileless yürütme).
@@ -326,5 +330,29 @@ func memfdEvent(pe *procEvent, name string) *event.Event {
 	ev.Severity = "info"
 	ev.Message = "memfd_create: " + name
 	ev.Fields = map[string]string{"name": name, "technique": "T1620"}
+	applyOutcome(ev, kindMemfd, pe.Outcome, pe.Err)
+	return ev
+}
+
+// openEvent, kernel'in kaba filtresinden geçen open ailesini userspace
+// watchlist'inde sınıflandırır; kindOpen filtresi bilinçli olarak burada kalır.
+func openEvent(pe *securityEvent, path string) *event.Event {
+	sev, ok := classifyOpen(path, pe.Aux)
+	if !ok {
+		return nil
+	}
+	ev := event.New(event.SourceEmbra, event.TypeFileOpen)
+	ev.Severity = sev
+	access := accessLabel(pe.Aux)
+	ev.Message = path + " (" + access + ")"
+	ev.Fields = map[string]string{
+		"path":   path,
+		"access": access,
+		"flags":  "0o" + strconv.FormatUint(uint64(pe.Aux), 8),
+	}
+	if tech := fileTechnique(path, writeIntent(pe.Aux)); tech != "" {
+		ev.Fields["technique"] = tech
+	}
+	applyOutcome(ev, kindOpen, pe.Outcome, pe.Err)
 	return ev
 }

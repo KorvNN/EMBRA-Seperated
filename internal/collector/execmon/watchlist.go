@@ -7,7 +7,10 @@
 // gizli veriler (shadow, ssh anahtarları) okumada da raporlanır.
 package execmon
 
-import "strings"
+import (
+	"encoding/binary"
+	"strings"
+)
 
 // open(2) flag'leri (x86-64).
 const (
@@ -56,6 +59,16 @@ var sevUp = map[string]string{
 // taşımadığını söyler.
 func writeIntent(flags uint32) bool {
 	return flags&oAccMode != oRdonly || flags&(oCreat|oTrunc) != 0
+}
+
+// decodeOpenHowFlags, openat2'nin kullanıcı alanındaki struct open_how
+// değerinden ilk u64 flags alanını çözer. Kernel tarafındaki okumanın Go
+// aynasıdır; kısa buffer geçersizdir, syscall flag'leri alt 32 bitte tutulur.
+func decodeOpenHowFlags(how []byte) (uint32, bool) {
+	if len(how) < 8 {
+		return 0, false
+	}
+	return uint32(binary.LittleEndian.Uint64(how[:8])), true
 }
 
 // accessLabel, flag'leri frontend'in çevirebileceği makine-okur etikete çevirir.

@@ -27,14 +27,15 @@ type SyscallCounterMassOpVal struct {
 }
 
 type SyscallCounterPendingSecurity struct {
-	_    structs.HostLayout
-	Kind uint32
-	Aux  uint32
-	Aux2 uint32
-	Pid  uint32
-	Ppid uint32
-	Uid  uint32
-	Comm [16]int8
+	_        structs.HostLayout
+	Kind     uint32
+	Aux      uint32
+	Aux2     uint32
+	Pid      uint32
+	Ppid     uint32
+	Uid      uint32
+	Comm     [16]int8
+	Filename [256]int8
 }
 
 // LoadSyscallCounter returns the embedded CollectionSpec for SyscallCounter.
@@ -89,18 +90,33 @@ type SyscallCounterProgramSpecs struct {
 	TpExitDeleteModule *ebpf.ProgramSpec `ebpf:"tp_exit_delete_module"`
 	TpExitFinitModule  *ebpf.ProgramSpec `ebpf:"tp_exit_finit_module"`
 	TpExitInitModule   *ebpf.ProgramSpec `ebpf:"tp_exit_init_module"`
+	TpExitMemfdCreate  *ebpf.ProgramSpec `ebpf:"tp_exit_memfd_create"`
+	TpExitMount        *ebpf.ProgramSpec `ebpf:"tp_exit_mount"`
+	TpExitOpen         *ebpf.ProgramSpec `ebpf:"tp_exit_open"`
+	TpExitOpenat       *ebpf.ProgramSpec `ebpf:"tp_exit_openat"`
+	TpExitOpenat2      *ebpf.ProgramSpec `ebpf:"tp_exit_openat2"`
 	TpExitPtrace       *ebpf.ProgramSpec `ebpf:"tp_exit_ptrace"`
+	TpExitRename       *ebpf.ProgramSpec `ebpf:"tp_exit_rename"`
+	TpExitRenameat2    *ebpf.ProgramSpec `ebpf:"tp_exit_renameat2"`
 	TpExitSetgid       *ebpf.ProgramSpec `ebpf:"tp_exit_setgid"`
+	TpExitSetns        *ebpf.ProgramSpec `ebpf:"tp_exit_setns"`
 	TpExitSetregid     *ebpf.ProgramSpec `ebpf:"tp_exit_setregid"`
 	TpExitSetresgid    *ebpf.ProgramSpec `ebpf:"tp_exit_setresgid"`
 	TpExitSetresuid    *ebpf.ProgramSpec `ebpf:"tp_exit_setresuid"`
 	TpExitSetreuid     *ebpf.ProgramSpec `ebpf:"tp_exit_setreuid"`
 	TpExitSetuid       *ebpf.ProgramSpec `ebpf:"tp_exit_setuid"`
+	TpExitSocket       *ebpf.ProgramSpec `ebpf:"tp_exit_socket"`
+	TpExitUmount       *ebpf.ProgramSpec `ebpf:"tp_exit_umount"`
+	TpExitUnlink       *ebpf.ProgramSpec `ebpf:"tp_exit_unlink"`
+	TpExitUnlinkat     *ebpf.ProgramSpec `ebpf:"tp_exit_unlinkat"`
+	TpExitUnshare      *ebpf.ProgramSpec `ebpf:"tp_exit_unshare"`
 	TpFinitModule      *ebpf.ProgramSpec `ebpf:"tp_finit_module"`
 	TpInitModule       *ebpf.ProgramSpec `ebpf:"tp_init_module"`
 	TpMemfd            *ebpf.ProgramSpec `ebpf:"tp_memfd"`
 	TpMount            *ebpf.ProgramSpec `ebpf:"tp_mount"`
+	TpOpen             *ebpf.ProgramSpec `ebpf:"tp_open"`
 	TpOpenat           *ebpf.ProgramSpec `ebpf:"tp_openat"`
+	TpOpenat2          *ebpf.ProgramSpec `ebpf:"tp_openat2"`
 	TpPtrace           *ebpf.ProgramSpec `ebpf:"tp_ptrace"`
 	TpRename           *ebpf.ProgramSpec `ebpf:"tp_rename"`
 	TpRenameat2        *ebpf.ProgramSpec `ebpf:"tp_renameat2"`
@@ -198,18 +214,33 @@ type SyscallCounterPrograms struct {
 	TpExitDeleteModule *ebpf.Program `ebpf:"tp_exit_delete_module"`
 	TpExitFinitModule  *ebpf.Program `ebpf:"tp_exit_finit_module"`
 	TpExitInitModule   *ebpf.Program `ebpf:"tp_exit_init_module"`
+	TpExitMemfdCreate  *ebpf.Program `ebpf:"tp_exit_memfd_create"`
+	TpExitMount        *ebpf.Program `ebpf:"tp_exit_mount"`
+	TpExitOpen         *ebpf.Program `ebpf:"tp_exit_open"`
+	TpExitOpenat       *ebpf.Program `ebpf:"tp_exit_openat"`
+	TpExitOpenat2      *ebpf.Program `ebpf:"tp_exit_openat2"`
 	TpExitPtrace       *ebpf.Program `ebpf:"tp_exit_ptrace"`
+	TpExitRename       *ebpf.Program `ebpf:"tp_exit_rename"`
+	TpExitRenameat2    *ebpf.Program `ebpf:"tp_exit_renameat2"`
 	TpExitSetgid       *ebpf.Program `ebpf:"tp_exit_setgid"`
+	TpExitSetns        *ebpf.Program `ebpf:"tp_exit_setns"`
 	TpExitSetregid     *ebpf.Program `ebpf:"tp_exit_setregid"`
 	TpExitSetresgid    *ebpf.Program `ebpf:"tp_exit_setresgid"`
 	TpExitSetresuid    *ebpf.Program `ebpf:"tp_exit_setresuid"`
 	TpExitSetreuid     *ebpf.Program `ebpf:"tp_exit_setreuid"`
 	TpExitSetuid       *ebpf.Program `ebpf:"tp_exit_setuid"`
+	TpExitSocket       *ebpf.Program `ebpf:"tp_exit_socket"`
+	TpExitUmount       *ebpf.Program `ebpf:"tp_exit_umount"`
+	TpExitUnlink       *ebpf.Program `ebpf:"tp_exit_unlink"`
+	TpExitUnlinkat     *ebpf.Program `ebpf:"tp_exit_unlinkat"`
+	TpExitUnshare      *ebpf.Program `ebpf:"tp_exit_unshare"`
 	TpFinitModule      *ebpf.Program `ebpf:"tp_finit_module"`
 	TpInitModule       *ebpf.Program `ebpf:"tp_init_module"`
 	TpMemfd            *ebpf.Program `ebpf:"tp_memfd"`
 	TpMount            *ebpf.Program `ebpf:"tp_mount"`
+	TpOpen             *ebpf.Program `ebpf:"tp_open"`
 	TpOpenat           *ebpf.Program `ebpf:"tp_openat"`
+	TpOpenat2          *ebpf.Program `ebpf:"tp_openat2"`
 	TpPtrace           *ebpf.Program `ebpf:"tp_ptrace"`
 	TpRename           *ebpf.Program `ebpf:"tp_rename"`
 	TpRenameat2        *ebpf.Program `ebpf:"tp_renameat2"`
@@ -239,18 +270,33 @@ func (p *SyscallCounterPrograms) Close() error {
 		p.TpExitDeleteModule,
 		p.TpExitFinitModule,
 		p.TpExitInitModule,
+		p.TpExitMemfdCreate,
+		p.TpExitMount,
+		p.TpExitOpen,
+		p.TpExitOpenat,
+		p.TpExitOpenat2,
 		p.TpExitPtrace,
+		p.TpExitRename,
+		p.TpExitRenameat2,
 		p.TpExitSetgid,
+		p.TpExitSetns,
 		p.TpExitSetregid,
 		p.TpExitSetresgid,
 		p.TpExitSetresuid,
 		p.TpExitSetreuid,
 		p.TpExitSetuid,
+		p.TpExitSocket,
+		p.TpExitUmount,
+		p.TpExitUnlink,
+		p.TpExitUnlinkat,
+		p.TpExitUnshare,
 		p.TpFinitModule,
 		p.TpInitModule,
 		p.TpMemfd,
 		p.TpMount,
+		p.TpOpen,
 		p.TpOpenat,
+		p.TpOpenat2,
 		p.TpPtrace,
 		p.TpRename,
 		p.TpRenameat2,

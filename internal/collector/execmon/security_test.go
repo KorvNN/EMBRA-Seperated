@@ -3,6 +3,7 @@ package execmon
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -11,12 +12,13 @@ func TestSecurityEventDecode(t *testing.T) {
 	want := securityEvent{PID: 42, PPID: 7, UID: 1000, Kind: kindPtrace,
 		Aux: 5, Aux2: 99, Outcome: outcomeDenied, Err: 1}
 	copy(want.Comm[:], "injector")
+	copy(want.Filename[:], "/var/log/auth.log")
 	var raw bytes.Buffer
 	if err := binary.Write(&raw, binary.LittleEndian, want); err != nil {
 		t.Fatal(err)
 	}
-	if raw.Len() != 48 {
-		t.Fatalf("security_event ABI boyutu = %d, beklenen 48", raw.Len())
+	if raw.Len() != 304 {
+		t.Fatalf("security_event ABI boyutu = %d, beklenen 304", raw.Len())
 	}
 	var got securityEvent
 	if err := binary.Read(bytes.NewReader(raw.Bytes()), binary.LittleEndian, &got); err != nil {
@@ -50,10 +52,74 @@ func TestToSecurityEventRoutingAndFields(t *testing.T) {
 	if ev.Severity != "medium" {
 		t.Errorf("denied bpf severity = %q, beklenen medium (floor)", ev.Severity)
 	}
-	// Bilinmeyen kind (ör. mount sec_events'te değil) nil dönmeli.
-	other := securityEvent{Kind: kindMount}
+	// Bilinmeyen kind nil dönmeli.
+	other := securityEvent{Kind: 99}
 	if toSecurityEvent(&other, "efe") != nil {
 		t.Error("kapsam dışı kind için nil beklenir")
+	}
+}
+
+func TestNewSecurityClassesOutcomePolicy(t *testing.T) {
+	type classCase struct {
+		name, path string
+		kind       uint32
+		aux, aux2  uint32
+		base       string
+	}
+	classes := []classCase{
+		{name: "mount", kind: kindMount, path: "/etc", base: "medium"},
+		{name: "umount", kind: kindMount, path: "/etc", aux: 1, base: "medium"},
+		{name: "unshare", kind: kindNS, aux: 0x10000000, base: "high"},
+		{name: "setns", kind: kindNS, aux: 0x40000000, aux2: 1, base: "medium"},
+		{name: "sock_raw", kind: kindRawSock, aux: 2, aux2: 3, base: "low"},
+		{name: "af_packet", kind: kindRawSock, aux: 17, base: "medium"},
+		{name: "memfd_create", kind: kindMemfd, path: "payload", base: "info"},
+		{name: "unlink", kind: kindUnlink, path: "/var/log/auth.log", base: "high"},
+		{name: "rename", kind: kindUnlink, path: "/var/log/auth.log", aux: 1, base: "high"},
+		{name: "open_family", kind: kindOpen, path: "/etc/shadow", aux: oRdonly, base: "critical"},
+	}
+	outcomes := []struct {
+		name    string
+		value   uint8
+		errno   int32
+		message string
+	}{
+		{name: "success", value: outcomeSuccess},
+		{name: "denied", value: outcomeDenied, errno: 13, message: "reddedildi"},
+		{name: "failed", value: outcomeFailed, errno: 22, message: "başarısız"},
+	}
+	for ci, class := range classes {
+		for _, outcome := range outcomes {
+			t.Run(class.name+"/"+outcome.name, func(t *testing.T) {
+				se := &securityEvent{PID: uint32(2000 + ci*10 + int(outcome.value)), PPID: 1,
+					UID: 1000, Kind: class.kind, Aux: class.aux, Aux2: class.aux2,
+					Outcome: outcome.value, Err: outcome.errno}
+				copy(se.Filename[:], class.path)
+				ev := toSecurityEvent(se, "user")
+				if ev == nil {
+					t.Fatal("event üretilmedi")
+				}
+				want := class.base
+				if outcome.value == outcomeDenied {
+					i := severityIndex(class.base)
+					if i > 0 {
+						i--
+					}
+					want = severityRank[i]
+				} else if outcome.value == outcomeFailed {
+					want = "low"
+				}
+				if ev.Severity != want {
+					t.Fatalf("severity=%q, beklenen %q", ev.Severity, want)
+				}
+				if ev.Fields["outcome"] != outcome.name || ev.Fields["errno"] != strconv.Itoa(int(outcome.errno)) {
+					t.Fatalf("outcome alanları yanlış: %+v", ev.Fields)
+				}
+				if outcome.message != "" && !strings.Contains(ev.Message, outcome.message) {
+					t.Fatalf("mesaj %q, %q içermiyor", ev.Message, outcome.message)
+				}
+			})
+		}
 	}
 }
 

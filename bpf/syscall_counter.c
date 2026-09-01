@@ -151,6 +151,7 @@ struct security_event {
     __u8  outcome; // 0=success, 1=denied, 2=failed
     __u8  pad[3];
     __s32 err;
+    char  filename[FILENAME_LEN];
 };
 
 struct pending_security {
@@ -161,11 +162,14 @@ struct pending_security {
     __u32 ppid;
     __u32 uid;
     char  comm[TASK_COMM_LEN];
+    char  filename[FILENAME_LEN];
 };
 
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
-    __uint(max_entries, 256 * 1024);
+    // Kayıt 48 bayttan 304 bayta çıktı: eski 256KB ring yaklaşık 5460 kayıt
+    // tutuyordu. 2MB/304B yaklaşık 6900 kayıtla eski burst toleransını aşar.
+    __uint(max_entries, 2 * 1024 * 1024);
 } sec_events SEC(".maps");
 
 struct {
@@ -248,7 +252,7 @@ int tp_exit(struct trace_event_raw_sched_process_template *ctx)
     return 0;
 }
 
-// ---------- Hassas dosya erişimi (openat) izleme ----------
+// ---------- Hassas dosya erişimi (open/openat/openat2) izleme ----------
 //
 // Her open'ı raporlamak timeline'ı boğar; kernel tarafında kaba bir
 // prefix filtresi uygulanır (yalnız mutlak yollar), ince eleme ve
@@ -290,44 +294,6 @@ static __always_inline int is_watched_path(const char *p)
            (has_prefix(p, "/home/", 6) && contains_ssh(p));
 }
 
-SEC("tracepoint/syscalls/sys_enter_openat")
-int tp_openat(struct trace_event_raw_sys_enter *ctx)
-{
-    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev) {
-        note_ringbuf_drop(0);
-        return 0;
-    }
-
-    long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename),
-                                     (const char *)ctx->args[1]);
-    // Yalnız mutlak yollar: dirfd'ye göreli yolları çözemeyiz.
-    if (n <= 1 || ev->filename[0] != '/')
-        goto drop;
-
-    if (!(has_prefix(ev->filename, "/etc/", 5) ||
-          has_prefix(ev->filename, "/root/", 6) ||
-          has_prefix(ev->filename, "/boot/", 6) ||
-          has_prefix(ev->filename, "/var/spool/cron", 15) ||
-          (has_prefix(ev->filename, "/home/", 6) && contains_ssh(ev->filename))))
-        goto drop;
-
-    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
-    ev->ppid = current_ppid();
-    ev->uid  = (__u32)bpf_get_current_uid_gid();
-    ev->kind = PROC_EVENT_OPEN;
-    ev->aux  = (__u32)ctx->args[2]; // open flag'leri (O_WRONLY, O_CREAT...)
-    ev->aux2 = 0;
-    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
-
-    bpf_ringbuf_submit(ev, 0);
-    return 0;
-
-drop:
-    bpf_ringbuf_discard(ev, 0);
-    return 0;
-}
-
 // ---------- Güvenlik açısından ilginç syscall'lar ----------
 //
 // ptrace, setuid ailesi, kernel modülü yükleme ve memfd_create düşük
@@ -349,6 +315,55 @@ static __always_inline void stash_sec(__u32 kind, __u32 aux, __u32 aux2)
         note_ringbuf_drop(3);
 }
 
+// stash_sec_path, path taşıyan sınıfların enter kaydını aynı pending ABI'sine
+// yazar. Path'siz mevcut sınıflar stash_sec ile alanı sıfır bırakmayı sürdürür.
+static __always_inline void stash_sec_path(__u32 kind, __u32 aux, __u32 aux2,
+                                           const char *uptr)
+{
+    __u64 id = bpf_get_current_pid_tgid();
+    struct pending_security p = {};
+    p.kind = kind;
+    p.aux = aux;
+    p.aux2 = aux2;
+    p.pid = (__u32)(id >> 32);
+    p.ppid = current_ppid();
+    p.uid = (__u32)bpf_get_current_uid_gid();
+    bpf_get_current_comm(p.comm, sizeof(p.comm));
+    bpf_probe_read_user_str(p.filename, sizeof(p.filename), uptr);
+    if (bpf_map_update_elem(&pending, &id, &p, BPF_ANY) != 0)
+        note_ringbuf_drop(3);
+}
+
+// open ailesinin çekirdek tarafındaki kaba prefix filtresi değişmedi; yalnız geçen
+// kayıt artık proc-ring yerine exit korelasyonu için pending'e yazılır.
+static __always_inline int stash_watched_open(const char *uptr, __u32 flags)
+{
+    __u64 id = bpf_get_current_pid_tgid();
+    struct pending_security p = {};
+    long n = bpf_probe_read_user_str(p.filename, sizeof(p.filename), uptr);
+    if (n <= 1 || p.filename[0] != '/')
+        return 0;
+    if (!(has_prefix(p.filename, "/etc/", 5) ||
+          has_prefix(p.filename, "/root/", 6) ||
+          has_prefix(p.filename, "/boot/", 6) ||
+          has_prefix(p.filename, "/var/spool/cron", 15) ||
+          (has_prefix(p.filename, "/home/", 6) && contains_ssh(p.filename))))
+        return 0;
+    p.kind = PROC_EVENT_OPEN;
+    p.aux = flags;
+    p.pid = (__u32)(id >> 32);
+    p.ppid = current_ppid();
+    p.uid = (__u32)bpf_get_current_uid_gid();
+    bpf_get_current_comm(p.comm, sizeof(p.comm));
+    if (bpf_map_update_elem(&pending, &id, &p, BPF_ANY) != 0)
+        note_ringbuf_drop(3);
+    return 0;
+}
+
+// note_destructive aşağıda tanımlıdır; finish_sec yalnız başarılı yıkıcı
+// syscall exit'lerinde çağırarak deneme değil gerçekleşen eylemi sayar.
+static __always_inline void note_destructive(void);
+
 static __always_inline int finish_sec(struct trace_event_raw_sys_exit *ctx)
 {
     __u64 id = bpf_get_current_pid_tgid();
@@ -356,48 +371,62 @@ static __always_inline int finish_sec(struct trace_event_raw_sys_exit *ctx)
     if (!found)
         return 0;
 
-    // Map pointer'ını delete sonrasında kullanmamak için önce stack'e kopyala.
-    struct pending_security p = {};
-    __builtin_memcpy(&p, found, sizeof(p));
     __s64 ret = ctx->ret;
+
+    // Sayaç ring rezervasyonundan bağımsızdır: sec-ring dolu olsa da başarılı
+    // yıkıcı eylem gerçekleşmiştir ve hız penceresine girmelidir.
+    if (found->kind == PROC_EVENT_UNLINK && ret >= 0)
+        note_destructive();
+    // İzleme listesi dışındaki yıkıcı çağrılar yalnız sayaç içindir.
+    if (found->kind == PROC_EVENT_UNLINK && found->filename[0] == '\0') {
+        bpf_map_delete_elem(&pending, &id);
+        return 0;
+    }
     struct security_event *ev = bpf_ringbuf_reserve(&sec_events, sizeof(*ev), 0);
     if (!ev) {
         note_ringbuf_drop(2);
         bpf_map_delete_elem(&pending, &id);
         return 0;
     }
-    ev->pid = p.pid;
-    ev->ppid = p.ppid;
-    ev->uid = p.uid;
-    __builtin_memcpy(ev->comm, p.comm, sizeof(ev->comm));
-    ev->kind = p.kind;
-    ev->aux = p.aux;
-    ev->aux2 = p.aux2;
+    ev->pid = found->pid;
+    ev->ppid = found->ppid;
+    ev->uid = found->uid;
+    __builtin_memcpy(ev->comm, found->comm, sizeof(ev->comm));
+    ev->kind = found->kind;
+    ev->aux = found->aux;
+    ev->aux2 = found->aux2;
     ev->outcome = ret >= 0 ? 0 : (ret == -1 || ret == -13 ? 1 : 2);
     ev->pad[0] = ev->pad[1] = ev->pad[2] = 0;
     ev->err = ret < 0 ? (__s32)(-ret) : 0;
+    __builtin_memcpy(ev->filename, found->filename, sizeof(ev->filename));
     bpf_ringbuf_submit(ev, 0);
     bpf_map_delete_elem(&pending, &id);
     return 0;
 }
 
-// Bu rock kapsamı dışındaki enter-only olayların mevcut proc_event yolu.
-static __always_inline struct embra_proc_event *sec_event(__u32 kind)
+// Yeni kapsam: open(2), openat ile aynı filtre ve outcome akışını kullanır.
+SEC("tracepoint/syscalls/sys_enter_open")
+int tp_open(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev) {
-        note_ringbuf_drop(0);
+    return stash_watched_open((const char *)ctx->args[0], (__u32)ctx->args[1]);
+}
+
+// Mevcut probe dönüşümü: openat artık entry-only proc-ring olayı değildir.
+SEC("tracepoint/syscalls/sys_enter_openat")
+int tp_openat(struct trace_event_raw_sys_enter *ctx)
+{
+    return stash_watched_open((const char *)ctx->args[1], (__u32)ctx->args[2]);
+}
+
+// Yeni kapsam: openat2'nin open_how.flags alanı struct'ın ilk u64'üdür.
+// Tracepoint bulunmayan <5.6 kernel'lerde loader bu çifti opsiyonel sayar.
+SEC("tracepoint/syscalls/sys_enter_openat2")
+int tp_openat2(struct trace_event_raw_sys_enter *ctx)
+{
+    __u64 flags = 0;
+    if (bpf_probe_read_user(&flags, sizeof(flags), (const void *)ctx->args[2]) != 0)
         return 0;
-    }
-    ev->pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
-    ev->ppid = current_ppid();
-    ev->uid = (__u32)bpf_get_current_uid_gid();
-    ev->kind = kind;
-    ev->aux = 0;
-    ev->aux2 = 0;
-    ev->filename[0] = 0;
-    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
-    return ev;
+    return stash_watched_open((const char *)ctx->args[1], (__u32)flags);
 }
 
 // ptrace: yalnız müdahaleci istekler (izleme değil, ele geçirme/yazma).
@@ -457,12 +486,8 @@ int tp_finit_module(struct trace_event_raw_sys_enter *ctx)
 SEC("tracepoint/syscalls/sys_enter_memfd_create")
 int tp_memfd(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MEMFD);
-    if (!ev)
-        return 0;
-    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
-    ev->aux = (__u32)ctx->args[1]; // flag'ler
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec_path(PROC_EVENT_MEMFD, (__u32)ctx->args[1], 0,
+                   (const char *)ctx->args[0]);
     return 0;
 }
 
@@ -506,24 +531,14 @@ int tp_setresgid(struct trace_event_raw_sys_enter *ctx)
 SEC("tracepoint/syscalls/sys_enter_mount")
 int tp_mount(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MOUNT);
-    if (!ev)
-        return 0;
-    ev->aux = 0;
-    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[1]);
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec_path(PROC_EVENT_MOUNT, 0, 0, (const char *)ctx->args[1]);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_umount")
 int tp_umount(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_MOUNT);
-    if (!ev)
-        return 0;
-    ev->aux = 1;
-    bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), (const char *)ctx->args[0]);
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec_path(PROC_EVENT_MOUNT, 1, 0, (const char *)ctx->args[0]);
     return 0;
 }
 
@@ -539,24 +554,14 @@ int tp_unshare(struct trace_event_raw_sys_enter *ctx)
     long flags = ctx->args[0];
     if (!(flags & CLONE_NEW_MASK)) // namespace ile ilgisiz unshare = gürültü
         return 0;
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_NS);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)flags;
-    ev->aux2 = 0;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_NS, (__u32)flags, 0);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_setns")
 int tp_setns(struct trace_event_raw_sys_enter *ctx)
 {
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_NS);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)ctx->args[1]; // nstype
-    ev->aux2 = 1;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_NS, (__u32)ctx->args[1], 1); // nstype
     return 0;
 }
 
@@ -570,12 +575,7 @@ int tp_socket(struct trace_event_raw_sys_enter *ctx)
     long type   = ctx->args[1] & 0xf; // SOCK_NONBLOCK/CLOEXEC bitlerini at
     if (domain != 17 && type != 3)
         return 0;
-    struct embra_proc_event *ev = sec_event(PROC_EVENT_RAWSOCK);
-    if (!ev)
-        return 0;
-    ev->aux  = (__u32)domain;
-    ev->aux2 = (__u32)type;
-    bpf_ringbuf_submit(ev, 0);
+    stash_sec(PROC_EVENT_RAWSOCK, (__u32)domain, (__u32)type);
     return 0;
 }
 
@@ -604,6 +604,21 @@ SEC_EXIT(bpf)
 SEC_EXIT(init_module)
 SEC_EXIT(finit_module)
 SEC_EXIT(delete_module)
+// Mevcut probe dönüşümleri.
+SEC_EXIT(mount)
+SEC_EXIT(umount)
+SEC_EXIT(unshare)
+SEC_EXIT(setns)
+SEC_EXIT(socket)
+SEC_EXIT(memfd_create)
+SEC_EXIT(unlink)
+SEC_EXIT(unlinkat)
+SEC_EXIT(rename)
+SEC_EXIT(renameat2)
+SEC_EXIT(openat)
+// Yeni kapsam.
+SEC_EXIT(open)
+SEC_EXIT(openat2)
 
 // ---------- Toplu dosya imhası (ransomware / wiper) sayacı ----------
 //
@@ -629,8 +644,8 @@ struct {
 #define MASS_WINDOW_NS (4ULL * 1000000000ULL) // 4 saniyelik pencere
 #define MASS_THRESHOLD 80                      // pencerede 80 silme/rename = fırtına
 
-// note_destructive, bir silme/rename'i sürecin hız sayacına işler; eşik
-// aşıldığında (pencere başına bir kez) toplu-imha olayı yayınlar.
+// note_destructive, BAŞARILI bir silme/rename'i sürecin hız sayacına işler;
+// eşik aşıldığında (pencere başına bir kez) toplu-imha olayı yayınlar.
 static __always_inline void note_destructive(void)
 {
     __u32 pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
@@ -668,61 +683,51 @@ static __always_inline void note_destructive(void)
     bpf_ringbuf_submit(ev, 0);
 }
 
-// emit_watched_path, izlenen bir yola yapılan silme/yeniden adlandırmayı
-// raporlar (openat kalıbı: ayır, oku, filtrele, uymuyorsa at). uptr =
-// kullanıcı-alanı yol işaretçisi, aux = 0 silme / 1 yeniden adlandırma.
-static __always_inline int emit_watched_path(const char *uptr, __u32 aux)
+// stash_destructive, bütün silme/yeniden adlandırmaları başarı sayacı için
+// saklar; izlenen mutlak yolları ayrıca çıkış olayı için korur. uptr = kullanıcı
+// alanı yol işaretçisi, aux = 0 silme / 1 yeniden adlandırma.
+static __always_inline int stash_destructive(const char *uptr, __u32 aux)
 {
-    struct embra_proc_event *ev = bpf_ringbuf_reserve(&proc_events, sizeof(*ev), 0);
-    if (!ev) {
-        note_ringbuf_drop(0);
-        return 0;
-    }
-    long n = bpf_probe_read_user_str(ev->filename, sizeof(ev->filename), uptr);
-    if (n <= 1 || ev->filename[0] != '/' || !is_watched_path(ev->filename))
-        goto drop;
-
-    ev->pid  = (__u32)(bpf_get_current_pid_tgid() >> 32);
-    ev->ppid = current_ppid();
-    ev->uid  = (__u32)bpf_get_current_uid_gid();
-    ev->kind = PROC_EVENT_UNLINK;
-    ev->aux  = aux;
-    ev->aux2 = 0;
-    bpf_get_current_comm(ev->comm, sizeof(ev->comm));
-    bpf_ringbuf_submit(ev, 0);
-    return 0;
-
-drop:
-    bpf_ringbuf_discard(ev, 0);
+    __u64 id = bpf_get_current_pid_tgid();
+    struct pending_security p = {};
+    long n = bpf_probe_read_user_str(p.filename, sizeof(p.filename), uptr);
+    // Her çağrı başarı sayacı için pending'e girer; yalnız izlenen mutlak
+    // yol tekil security_event olarak yayınlanır.
+    if (n <= 1 || p.filename[0] != '/' || !is_watched_path(p.filename))
+        p.filename[0] = '\0';
+    p.kind = PROC_EVENT_UNLINK;
+    p.aux = aux;
+    p.pid = (__u32)(id >> 32);
+    p.ppid = current_ppid();
+    p.uid = (__u32)bpf_get_current_uid_gid();
+    bpf_get_current_comm(p.comm, sizeof(p.comm));
+    if (bpf_map_update_elem(&pending, &id, &p, BPF_ANY) != 0)
+        note_ringbuf_drop(3);
     return 0;
 }
 
 SEC("tracepoint/syscalls/sys_enter_unlinkat")
 int tp_unlinkat(struct trace_event_raw_sys_enter *ctx)
 {
-    note_destructive();
-    return emit_watched_path((const char *)ctx->args[1], 0);
+    return stash_destructive((const char *)ctx->args[1], 0);
 }
 
 SEC("tracepoint/syscalls/sys_enter_unlink")
 int tp_unlink(struct trace_event_raw_sys_enter *ctx)
 {
-    note_destructive();
-    return emit_watched_path((const char *)ctx->args[0], 0);
+    return stash_destructive((const char *)ctx->args[0], 0);
 }
 
 SEC("tracepoint/syscalls/sys_enter_renameat2")
 int tp_renameat2(struct trace_event_raw_sys_enter *ctx)
 {
-    note_destructive();
-    return emit_watched_path((const char *)ctx->args[1], 1); // oldname
+    return stash_destructive((const char *)ctx->args[1], 1); // oldname
 }
 
 SEC("tracepoint/syscalls/sys_enter_rename")
 int tp_rename(struct trace_event_raw_sys_enter *ctx)
 {
-    note_destructive();
-    return emit_watched_path((const char *)ctx->args[0], 1); // oldpath
+    return stash_destructive((const char *)ctx->args[0], 1); // oldpath
 }
 
 char LICENSE[] SEC("license") = "GPL";

@@ -1,6 +1,7 @@
 package execmon
 
 import (
+	"encoding/binary"
 	"os"
 	"testing"
 
@@ -300,7 +301,7 @@ func TestMountEvent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pe := sample(kindMount, "mount", tt.target)
 			pe.Aux = tt.aux
-			ev := mountEvent(pe, tt.target)
+			ev := mountEvent(securityFromProc(pe), tt.target)
 			if ev == nil || ev.Type != event.TypeMount || ev.Severity != tt.severity {
 				t.Fatalf("mount event yanlış: %+v", ev)
 			}
@@ -395,6 +396,21 @@ func TestAccessLabel(t *testing.T) {
 	}
 }
 
+func TestDecodeOpenHowFlags(t *testing.T) {
+	how := make([]byte, 24)
+	binary.LittleEndian.PutUint64(how[:8], uint64(oWronly|oCreat|oTrunc))
+	// mode ve resolve alanları flags decode'una karışmamalı.
+	binary.LittleEndian.PutUint64(how[8:16], 0xffffffffffffffff)
+	binary.LittleEndian.PutUint64(how[16:24], 0xaaaaaaaaaaaaaaaa)
+	flags, ok := decodeOpenHowFlags(how)
+	if !ok || flags != oWronly|oCreat|oTrunc {
+		t.Fatalf("open_how flags=%#x ok=%v", flags, ok)
+	}
+	if _, ok := decodeOpenHowFlags(how[:7]); ok {
+		t.Fatal("kısa open_how geçerli sayılmamalı")
+	}
+}
+
 func TestSelfSuppressionTransitive(t *testing.T) {
 	// EMBRA'nın kendi file_open olayı, tür ayrımından önce elenir.
 	selfOpen := sample(kindOpen, "embra", "/etc/ssh/sshd_config")
@@ -467,7 +483,8 @@ func TestMemfdEvent(t *testing.T) {
 }
 
 func TestMassDeleteEvent(t *testing.T) {
-	// Çekirdek hız sayacının bildirdiği toplu imha olayı → high alarm, T1485.
+	// Yalnız başarılı exit'lerle artan çekirdek hız sayacının bildirimi Go
+	// tarafında mevcut severity/mesaj sözleşmesini aynen korur.
 	pe := sample(kindMassDel, "cryptor", "")
 	pe.Aux = 80 // eşik anındaki sayaç
 	ev := toEvent(pe, "kroven")
@@ -479,6 +496,9 @@ func TestMassDeleteEvent(t *testing.T) {
 	}
 	if ev.Fields["technique"] != "T1485" || ev.Fields["ops"] != "80" {
 		t.Errorf("alanlar yanlış: %+v", ev.Fields)
+	}
+	if _, ok := ev.Fields["outcome"]; ok {
+		t.Errorf("proc-ring mass_delete outcome taşımamalı: %+v", ev.Fields)
 	}
 }
 
@@ -514,5 +534,55 @@ func TestSecurityEventEnrichesProcessIdentity(t *testing.T) {
 	}
 	if ev.Fields["thread"] != "Cache2 I/O" {
 		t.Fatalf("kernel thread adı korunmadı: %+v", ev.Fields)
+	}
+}
+
+func TestSecurityRingSelfSuppression(t *testing.T) {
+	se := &securityEvent{PID: selfPID, PPID: 1, UID: 0, Kind: kindOpen,
+		Aux: oRdonly, Outcome: outcomeSuccess}
+	copy(se.Comm[:], "embra")
+	copy(se.Filename[:], "/etc/ssh/sshd_config")
+	t.Cleanup(func() {
+		selfMu.Lock()
+		delete(selfTree, selfPID)
+		selfMu.Unlock()
+	})
+
+	if ev := toSecurityEvent(se, "root"); ev != nil {
+		t.Fatalf("security-ring self-PID olayı bastırılmalıydı: %+v", ev)
+	}
+}
+
+func TestSecurityRingEnrichesProcessIdentity(t *testing.T) {
+	pid := uint32(os.Getpid())
+	wantBinary, wantComm := readExe(pid), readComm(pid)
+	if wantBinary == "" || wantComm == "" {
+		t.Skip("test sürecinin /proc kimliği okunamıyor")
+	}
+
+	selfMu.Lock()
+	oldSelfPID := selfPID
+	selfPID = ^uint32(0)
+	selfMu.Unlock()
+	t.Cleanup(func() {
+		selfMu.Lock()
+		selfPID = oldSelfPID
+		delete(selfTree, pid)
+		selfMu.Unlock()
+	})
+
+	se := &securityEvent{PID: pid, PPID: 1, UID: 1000, Kind: kindMount,
+		Outcome: outcomeSuccess}
+	copy(se.Comm[:], "sec-ring-thread")
+	copy(se.Filename[:], "/etc/x")
+	ev := toSecurityEvent(se, "kroven")
+	if ev == nil {
+		t.Fatal("security-ring güvenlik event'i üretilmedi")
+	}
+	if ev.Binary != wantBinary || ev.Comm != wantComm {
+		t.Fatalf("security-ring kimliği zenginleştirilmedi: binary=%q comm=%q", ev.Binary, ev.Comm)
+	}
+	if ev.Fields["thread"] != "sec-ring-thread" {
+		t.Fatalf("security-ring thread adı korunmadı: %+v", ev.Fields)
 	}
 }

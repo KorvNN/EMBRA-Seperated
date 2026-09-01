@@ -178,6 +178,12 @@ func (c *Correlator) Handle(ev *event.Event) {
 	if ev.Type == event.TypeAlert {
 		return // kendi çıktımız / diğer motorların alarmı
 	}
+	// Outcome taşıyan syscall olaylarında yalnız gerçekleşmiş eylem zincir
+	// state'ini günceller veya tamamlar. Outcome taşımayan yaşam-döngüsü ve ağ
+	// olaylarının mevcut korelasyon davranışı değişmez.
+	if outcome, ok := ev.Fields["outcome"]; ok && outcome != "success" {
+		return
+	}
 	now := c.now()
 
 	c.mu.Lock()

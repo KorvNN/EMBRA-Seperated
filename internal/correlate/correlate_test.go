@@ -294,6 +294,34 @@ func TestRootkitEvasionRawSocketSamePID(t *testing.T) {
 	}
 }
 
+func TestRootkitEvasionOutcomeGating(t *testing.T) {
+	t.Run("başarısız AF_PACKET zinciri başlatmaz", func(t *testing.T) {
+		c, out, _ := newTest(0)
+		c.Handle(ev(event.TypeRawSock, 505, 1, "", map[string]string{
+			"kind": "AF_PACKET", "outcome": "denied", "errno": "1",
+		}))
+		c.Handle(ev(event.TypeUnlink, 505, 1, "", map[string]string{
+			"path": "/var/log/auth.log", "outcome": "success", "errno": "0",
+		}))
+		if len(*out) != 0 {
+			t.Fatalf("başarısız AF_PACKET zincir üretmemeliydi: %+v", *out)
+		}
+	})
+
+	t.Run("başarılı dizi zinciri tamamlar", func(t *testing.T) {
+		c, out, _ := newTest(0)
+		c.Handle(ev(event.TypeRawSock, 506, 1, "", map[string]string{
+			"kind": "AF_PACKET", "outcome": "success", "errno": "0",
+		}))
+		c.Handle(ev(event.TypeUnlink, 506, 1, "", map[string]string{
+			"path": "/var/log/auth.log", "outcome": "success", "errno": "0",
+		}))
+		if len(*out) != 1 || (*out)[0].Fields["correlation"] != "rootkit_evasion" {
+			t.Fatalf("başarılı dizi rootkit_evasion üretmeliydi: %+v", *out)
+		}
+	})
+}
+
 // Aynı PID olsa bile gizli-yetenek yüklemesiyle log silme arasında pencere
 // dolmuşsa zincir tetiklenmemeli (per-PID stealth kaydının süresi geçmeli).
 func TestRootkitEvasionSamePIDWindowExpiry(t *testing.T) {
@@ -343,6 +371,20 @@ func TestDataDestructionMassDeleteThenUnlink(t *testing.T) {
 	}
 	if !strings.Contains(a.Message, "wiper/anti-forensics") {
 		t.Fatalf("alarm mesajı zinciri açıklamıyor: %q", a.Message)
+	}
+}
+
+func TestFailedUnlinkDoesNotFeedDataDestruction(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeMassDelete, 805, 1, "/usr/bin/wiper", nil))
+	c.Handle(ev(event.TypeUnlink, 805, 1, "/usr/bin/wiper", map[string]string{
+		"path": "/var/log/auth.log", "outcome": "failed", "errno": "16",
+	}))
+	if len(*out) != 0 {
+		t.Fatalf("başarısız unlink data_destruction üretmemeliydi: %+v", *out)
+	}
+	if dr := c.destruction[805]; !dr.unlinkAt.IsZero() {
+		t.Fatalf("başarısız unlink state'i güncelledi: %+v", dr)
 	}
 }
 

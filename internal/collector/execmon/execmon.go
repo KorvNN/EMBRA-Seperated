@@ -39,18 +39,19 @@ type procEvent struct {
 }
 
 // securityEvent, C tarafındaki struct security_event ile birebir aynı
-// bellek düzenindedir (48 byte). Proc_event ABI'sinden bağımsız tutulur.
+// bellek düzenindedir (304 byte). Proc_event ABI'sinden bağımsız tutulur.
 type securityEvent struct {
-	PID     uint32
-	PPID    uint32
-	UID     uint32
-	Comm    [16]byte
-	Kind    uint32
-	Aux     uint32
-	Aux2    uint32
-	Outcome uint8
-	Pad     [3]byte
-	Err     int32
+	PID      uint32
+	PPID     uint32
+	UID      uint32
+	Comm     [16]byte
+	Kind     uint32
+	Aux      uint32
+	Aux2     uint32
+	Outcome  uint8
+	Pad      [3]byte
+	Err      int32
+	Filename [256]byte
 }
 
 const (
@@ -278,22 +279,7 @@ func toEvent(pe *procEvent, username string) *event.Event {
 		ev.Severity = "info"
 		ev.Message = comm + " çıktı" + exitReason(pe.Aux)
 	case kindOpen:
-		sev, ok := classifyOpen(path, pe.Aux)
-		if !ok {
-			return nil
-		}
-		ev = event.New(event.SourceEmbra, event.TypeFileOpen)
-		ev.Severity = sev
-		access := accessLabel(pe.Aux)
-		ev.Message = path + " (" + access + ")"
-		ev.Fields = map[string]string{
-			"path":   path,
-			"access": access,
-			"flags":  "0o" + strconv.FormatUint(uint64(pe.Aux), 8),
-		}
-		if tech := fileTechnique(path, writeIntent(pe.Aux)); tech != "" {
-			ev.Fields["technique"] = tech
-		}
+		ev = openEvent(securityFromProc(pe), path)
 	case kindPtrace:
 		ev = ptraceEvent(securityFromProc(pe))
 	case kindSetID:
@@ -304,19 +290,19 @@ func toEvent(pe *procEvent, username string) *event.Event {
 		if memfdThrottled(pe.PID) {
 			return nil
 		}
-		ev = memfdEvent(pe, path)
+		ev = memfdEvent(securityFromProc(pe), path)
 	case kindBPF:
 		ev = bpfEvent(securityFromProc(pe))
 	case kindSetGID:
 		ev = setgidEvent(securityFromProc(pe))
 	case kindMount:
-		ev = mountEvent(pe, path)
+		ev = mountEvent(securityFromProc(pe), path)
 	case kindNS:
-		ev = nsEvent(pe)
+		ev = nsEvent(securityFromProc(pe))
 	case kindRawSock:
-		ev = rawsockEvent(pe)
+		ev = rawsockEvent(securityFromProc(pe))
 	case kindUnlink:
-		ev = unlinkEvent(pe, path)
+		ev = unlinkEvent(securityFromProc(pe), path)
 	case kindMassDel:
 		ev = massDeleteEvent(pe)
 	default:
@@ -357,11 +343,21 @@ func toEvent(pe *procEvent, username string) *event.Event {
 }
 
 func securityFromProc(pe *procEvent) *securityEvent {
-	return &securityEvent{PID: pe.PID, PPID: pe.PPID, UID: pe.UID, Comm: pe.Comm,
+	se := &securityEvent{PID: pe.PID, PPID: pe.PPID, UID: pe.UID, Comm: pe.Comm,
 		Kind: pe.Kind, Aux: pe.Aux, Aux2: pe.Aux2, Outcome: outcomeSuccess}
+	se.Filename = pe.Filename
+	return se
 }
 
 func toSecurityEvent(se *securityEvent, username string) *event.Event {
+	// Rock A2'de ortak pre-publish yoluna taşınana kadar proc-ring ile aynı
+	// self-suppression semantiğini security-ring girişinde minimal olarak aynala.
+	if selfSuppressed(&procEvent{PID: se.PID, PPID: se.PPID, Kind: se.Kind}) {
+		return nil
+	}
+
+	path := cString(se.Filename[:])
+	comm := cString(se.Comm[:])
 	var ev *event.Event
 	switch se.Kind {
 	case kindPtrace:
@@ -374,6 +370,22 @@ func toSecurityEvent(se *securityEvent, username string) *event.Event {
 		ev = bpfEvent(se)
 	case kindSetGID:
 		ev = setgidEvent(se)
+	case kindOpen:
+		ev = openEvent(se, path)
+	case kindMount:
+		ev = mountEvent(se, path)
+	case kindNS:
+		ev = nsEvent(se)
+	case kindRawSock:
+		ev = rawsockEvent(se)
+	case kindMemfd:
+		// Throttle outcome uygulanıp yayınlanmadan önceki mevcut konumundadır.
+		if memfdThrottled(se.PID) {
+			return nil
+		}
+		ev = memfdEvent(se, path)
+	case kindUnlink:
+		ev = unlinkEvent(se, path)
 	default:
 		return nil
 	}
@@ -381,9 +393,18 @@ func toSecurityEvent(se *securityEvent, username string) *event.Event {
 		return nil
 	}
 	ev.PID, ev.PPID = se.PID, se.PPID
-	ev.Comm, ev.User = cString(se.Comm[:]), username
+	ev.Comm, ev.User = comm, username
 	if ev.Fields == nil {
 		ev.Fields = map[string]string{}
+	}
+	// Proc-ring güvenlik olaylarıyla aynı best-effort süreç kimliği: kernel
+	// comm'u thread adıysa süreç comm'unu düzelt, özgün adı bağlamda koru.
+	if ev.Binary == "" {
+		ev.Binary = readExe(se.PID)
+	}
+	if processComm := readComm(se.PID); processComm != "" && processComm != comm {
+		ev.Comm = processComm
+		ev.Fields["thread"] = comm
 	}
 	ev.Fields["uid"] = strconv.FormatUint(uint64(se.UID), 10)
 	ev.Fields["outcome"] = outcomeName(se.Outcome)

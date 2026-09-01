@@ -91,3 +91,37 @@ func TestBuildProbeManifestPartialResults(t *testing.T) {
 		t.Errorf("denenmemiş probe attached=false, err boş olmalı: %#v", got[2])
 	}
 }
+
+func TestRockA0ProbeManifest(t *testing.T) {
+	specs := securityProbeSpecs(&SyscallCounterObjects{})
+	byName := make(map[string]probeSpec, len(specs))
+	for _, spec := range specs {
+		byName[spec.name] = spec
+	}
+
+	converted := []string{
+		"mount", "umount", "unshare", "setns", "socket", "memfd_create",
+		"unlink", "unlinkat", "rename", "renameat2", "openat",
+	}
+	for _, syscall := range converted {
+		for _, phase := range []string{"sys_enter_", "sys_exit_"} {
+			name := phase + syscall
+			if _, ok := byName[name]; !ok {
+				t.Errorf("mevcut probe dönüşümü manifestte yok: %s", name)
+			}
+		}
+	}
+	for _, syscall := range []string{"open", "openat2"} {
+		for _, phase := range []string{"sys_enter_", "sys_exit_"} {
+			name := phase + syscall
+			spec, ok := byName[name]
+			if !ok {
+				t.Errorf("yeni kapsam manifestte yok: %s", name)
+				continue
+			}
+			if syscall == "openat2" && spec.required {
+				t.Errorf("openat2 opsiyonel olmalı: %s", name)
+			}
+		}
+	}
+}
