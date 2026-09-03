@@ -51,6 +51,19 @@ func TestCorrelationTriggersSuspend(t *testing.T) {
 	}
 }
 
+func TestCorrelationTriggerIgnoresInputSeverity(t *testing.T) {
+	for _, severity := range []string{"info", "low", "medium", "high", "critical"} {
+		r, suspended, published := newTest(nil)
+		alert := corrAlert(556, "cred_exfil")
+		alert.Severity = severity
+		r.handle(alert)
+		if len(*suspended) != 1 || len(*published) != 1 {
+			t.Fatalf("severity=%q responder çıktısı değişti: suspended=%v published=%d",
+				severity, *suspended, len(*published))
+		}
+	}
+}
+
 func TestSingleEventDoesNotTrigger(t *testing.T) {
 	// Ham ptrace event'i (correlation değil) oto-tepki tetiklemez.
 	r, suspended, _ := newTest(nil)

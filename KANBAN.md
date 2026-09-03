@@ -1,7 +1,7 @@
 # EMBRA — İş Panosu
 
 > Kısa durum panosu. Faz detayları ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-> Son güncelleme: 2026-07-12.
+> Son güncelleme: 2026-08-03.
 
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Karar: 8 günde geniş bir dikey
 > dilim kuruldu (collector matrisi, Sigma motoru, korelasyon, threat-intel +
@@ -84,8 +84,71 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           exit-korelasyonlu outcome+errno; ABI'ye filename (48→304B, ring 2MB);
           yeni kapsam open/openat2; mass_delete yalnız başarılı sayar; correlate
           başarısız event'i zincire almaz. Canlı doğrulama restart bekliyor
-    - [ ] Rock A1 fingerprint · A2 ortak pre-publish · B1/B2 novelty store ·
-          C score motoru · D1/D2 shadow+UI
+    - [x] **Rock A1 — identity primitive:** `/proc/<pid>/exe` statx ile
+          `dev:ino:ctime_ns@mount-ns` fingerprint; starttime doğrulamalı 8192
+          generation LRU, PID-reuse ve geç-hesaplama, exec-path dev+inode TOCTOU
+          kontrolü; shebang script→yorumlayıcı inode farkı meşru `unverifiable`
+          olarak ayrılır. Total/verified/mismatch/unverifiable/unknown/eviction
+          sayaçlarıyla oran ölçülebilir. Silinmiş binary, kernel-thread unknown,
+          negatif-cache yokluğu ve yarış yolları birim+race testli;
+          `/api/health.fingerprint` görünür. Tek-host canlı ölçüm: 254 exec,
+          252 verified + 2 meşru shebang unverifiable, 0 mismatch/unknown;
+          çok-kernel ölçümü Adım 3'te (2026-08-03)
+          Uzun gözlemde görülen mismatch örneklerinin çoğunun systemd'nin
+          `/proc/self/fd/N` üzerinden exec yolu olduğu ayrıştırıldı: hedef PID
+          fd'si üzerinden doğrulama ve kapanmış/yeniden-kullanılmış magic-fd için
+          `unverifiable` sınıflaması eklendi; gerçek fd-exec entegrasyon testi
+          eşleşen ve farklı inode yollarını kapsıyor. Yeni sayaç ölçümü restart
+          sonrası alınacak (2026-08-03)
+    - [x] **Rock A2 — ortak pre-publish:** proc ve security ring reader tek
+          `prepare()` sırasından geçer: self-suppression → conversion → generation/fp
+          → enjekte dar `Scorer` callback'i. Security-before-exec geç-hesaplama,
+          iki-reader self-event bastırma, filtreli-event kısa devresi ve eşzamanlı
+          reader yolları race testli. Kod doğrulandı; canlı restart bekliyor
+          (2026-08-03)
+    - [x] **Rock B1 — bellek-içi novelty durum makinesi:** bağımsız `fpMeta` ve
+          `(fp,class,qualifier)` behavior kayıtları; normatif
+          disabled→error→unknown→sticky→approved→learning→learned→novel önceliği;
+          yalnız başarılı outcome için farklı generation + farklı saat kovasında
+          N=2 öğrenme; 35s pending-candidate ve senkron veto; sticky davranışlarda
+          yalnız kullanıcı onayı. `process_exec` fp yaşını ayrı başlatır, onay
+          gözlem sayılmaz. İlk-gün sticky saldırısı, tek-gözlem, korelasyon veto,
+          deadline yarışı, pause/error ve eşzamanlılık testleri geçti; race ve tam
+          `make check` temiz (2026-08-03)
+    - [x] **Rock B2 — kalıcılık + API:** version'lı `novelty.json`; `0600`,
+          `mkdirall`, tmp+fsync+rename+dizin-fsync atomik yazım; tek bounded/coalescing
+          flush worker ve disk/kuyruk hatasında fail-safe `error`; bozuk dosyada
+          `.corrupt-<ts>` karantinası ve yalnız reset ile çıkış; 4096-fp LRU.
+          `GET /api/novelty`, token-korumalı exact/wildcard approve + reset ve
+          `/api/health.novelty_store` bağlandı. Restart, izin, LRU, wildcard,
+          corrupt/reset, flush/queue hata testleri + 20 tekrarlı race koşumu ve
+          tam `make check` geçti; canlı restart bekliyor (2026-08-03)
+    - [x] **Rock C — saf score motoru:** `internal/score` tek normatif
+          class×qualifier×context tablosu; outcome önce, novelty ±1 sonra,
+          floor/cap clamp; failed sabit low, denied sınıf floor'u ve sonuç-bazlı
+          sticky. 26 politika satırı × 3 outcome × 6 novelty tam kombinasyon
+          testli (%92,3); execmon'daki dağınık severity kararları kaldırılıp 24
+          gerçek builder mapping × 3 outcome ile bit-eşdeğer doğrulandı
+          (2026-08-03)
+    - [x] **Rock D1 — shadow kablolama:** main gerçek scorer'ı execmon'un ortak
+          pre-publish hattına enjekte ediyor; `base_severity`, `novelty`,
+          `novelty_delta`, `shadow_severity`, uygun event'te `candidate_key`
+          yazılıyor, canonical severity korunuyor. Sigma kaynak candidate'ı,
+          correlator tüm katkı candidate'larını `veto_keys` ile taşıyor; alert
+          publisher bus'tan önce senkron veto ediyor. Scoring metadata Sigma
+          taxonomy'sinden dışarıda; preserve event'ler değişmiyor; correlate ve
+          respond severity-permütasyon testli. Tam `go test -race ./...`,
+          `make check` ve binary build geçti; canlı restart bekliyor (2026-08-03)
+    - [x] **Rock D2 — rapor + UI:** `scripts/novelty-report.sh` canonical→shadow
+          severity etkisini event sınıfı/kademe/geçiş bazında, fp mismatch oranı
+          ve novelty store sağlığıyla raporluyor. UI'da Kimlik & Yenilik paneli,
+          exact ve açıkça ayrılmış wildcard sınıf onayı, kontrollü reset ve
+          event akış/detay novelty rozetleri eklendi. Frontend lint + production
+          build ve 1s canlı rapor smoke testi geçti; çalışan süreç eski binary
+          olduğu için shadow event/store uçtan uca görünümü restart bekliyor
+          (2026-08-03)
+    - [ ] **Rock E — aktivasyon:** Adım 3 çok-host FP/TP ölçümü + rolling-health
+          penceresi sonrası ayrı karar; D2 bunu otomatik başlatmaz
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;

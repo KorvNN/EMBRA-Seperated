@@ -16,6 +16,7 @@ import (
 	"embra/internal/bus"
 	"embra/internal/ebpf"
 	"embra/internal/event"
+	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
 	"embra/internal/store"
@@ -66,7 +67,7 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
 func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b := bus.New()
 	probes := []ebpf.ProbeStatus{{Group: "sched", Name: "exec", Required: true, Attached: true}}
-	rec := serve(HealthHandler(b, probes, nil), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(b, probes, nil, nil), http.MethodGet, "/api/health", "")
 	var initial map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
@@ -74,7 +75,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	if rec.Code != http.StatusOK || initial["status"] != "ok" || initial["dropped_deliveries"] != float64(0) {
 		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
 	}
-	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops"} {
+	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops", "fingerprint", "novelty_store", "novelty"} {
 		if _, ok := initial[field]; !ok {
 			t.Fatalf("yeni alan eksik: %s (%s)", field, rec.Body.String())
 		}
@@ -84,7 +85,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b.Subscribe(1)
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
-	rec = serve(HealthHandler(b, probes, nil), http.MethodGet, "/api/health", "")
+	rec = serve(HealthHandler(b, probes, nil, nil), http.MethodGet, "/api/health", "")
 	var dropped map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &dropped); err != nil {
 		t.Fatal(err)
@@ -97,6 +98,15 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 type fakeStats struct{ reads, decodes uint64 }
 
 func (s fakeStats) Stats() (uint64, uint64) { return s.reads, s.decodes }
+
+type fakeFingerprintStats struct {
+	fakeStats
+	total, verified, mismatch, unverifiable, unknown, evictions uint64
+}
+
+func (s fakeFingerprintStats) FingerprintStats() (uint64, uint64, uint64, uint64, uint64, uint64) {
+	return s.total, s.verified, s.mismatch, s.unverifiable, s.unknown, s.evictions
+}
 
 func TestHealthStatusTelemetrySignals(t *testing.T) {
 	healthy := []ebpf.ProbeStatus{{Required: true, Attached: true}}
@@ -123,12 +133,97 @@ func TestHealthStatusTelemetrySignals(t *testing.T) {
 	}
 }
 
+func TestHealthHandlerReportsFingerprintStats(t *testing.T) {
+	stats := fakeFingerprintStats{
+		fakeStats:    fakeStats{reads: 1, decodes: 2},
+		total:        20,
+		verified:     18,
+		mismatch:     3,
+		unverifiable: 4,
+		unknown:      5,
+		evictions:    6,
+	}
+	rec := serve(HealthHandler(bus.New(), nil, nil, nil, stats), http.MethodGet, "/api/health", "")
+	var got struct {
+		Fingerprint fingerprintSummary `json:"fingerprint"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Fingerprint != (fingerprintSummary{Total: 20, Verified: 18, Mismatch: 3, Unverifiable: 4, Unknown: 5, Evictions: 6}) {
+		t.Fatalf("fingerprint sayaçları yanlış: %+v", got.Fingerprint)
+	}
+}
+
+func TestHealthHandlerReportsNoveltyFailure(t *testing.T) {
+	noveltyStore := novelty.New(novelty.Config{})
+	noveltyStore.SetError(errors.New("disk"))
+	rec := serve(HealthHandler(bus.New(), nil, nil, noveltyStore), http.MethodGet, "/api/health", "")
+	var got struct {
+		Status       string         `json:"status"`
+		NoveltyStore string         `json:"novelty_store"`
+		Novelty      novelty.Health `json:"novelty"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "degraded" || got.NoveltyStore != "error" || got.Novelty.Error == "" {
+		t.Fatalf("novelty hatası health'e yansımadı: %+v", got)
+	}
+}
+
+func TestNoveltyHandlersViewApproveAndReset(t *testing.T) {
+	store := novelty.New(novelty.Config{})
+	key := novelty.Key{Fingerprint: "1:2:3@4", Class: "file_open", Qualifier: "/etc/shadow"}
+	store.Observe(novelty.Observation{Key: key, Generation: "10:1", Outcome: "failed"})
+
+	rec := serve(NoveltyHandler(store), http.MethodGet, "/api/novelty", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("novelty GET status/header yanlış: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var view novelty.View
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Fingerprints) != 1 || len(view.Behaviors) != 1 || view.Behaviors[0].State != novelty.StateLearning {
+		t.Fatalf("novelty view yanlış: %+v", view)
+	}
+
+	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
+		`{"fp":"1:2:3@4","class":"file_open","qualifier":"*"}`)
+	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
+		t.Fatalf("wildcard approve başarısız: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if state := store.Lookup(key, true); state != novelty.StateNormal {
+		t.Fatalf("API wildcard onayı uygulanmadı: %q", state)
+	}
+
+	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve", `{}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("boş approve status=%d", rec.Code)
+	}
+
+	store.SetError(errors.New("flush"))
+	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
+		`{"fp":"1:2:3@4","class":"file_open","qualifier":"*"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("hatalı store approve kabul etti: %d", rec.Code)
+	}
+	rec = serve(NoveltyResetHandler(store), http.MethodPost, "/api/novelty/reset", "")
+	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
+		t.Fatalf("novelty reset başarısız: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if view := store.View(); len(view.Fingerprints) != 0 || len(view.Behaviors) != 0 || view.Health.Status != "ok" {
+		t.Fatalf("reset store'u temizlemedi: %+v", view)
+	}
+}
+
 func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 	probes := []ebpf.ProbeStatus{
 		{Name: "required", Required: true, Attached: true},
 		{Name: "optional", Attached: false, Err: "yok"},
 	}
-	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, nil, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
 	var got struct {
 		Status       string       `json:"status"`
 		Probes       probeSummary `json:"probes"`

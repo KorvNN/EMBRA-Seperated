@@ -111,6 +111,7 @@ const navOptions: NavPref[] = [
   "dashboard",
   "alerts",
   "baseline",
+  "novelty",
   "tree",
   "network",
   "intel",

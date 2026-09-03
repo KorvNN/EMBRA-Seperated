@@ -21,6 +21,7 @@ const dict = {
   "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
   "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
   "nav.baseline": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
+  "nav.novelty": { tr: "Kimlik & Yenilik", en: "Identity & Novelty" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
   "nav.intel": { tr: "Tehdit İstihbaratı", en: "Threat Intel" },
@@ -170,6 +171,75 @@ const dict = {
     tr: "yalnız olmayan profiller eklenir, var olanlara dokunulmaz",
     en: "only missing profiles are added; existing ones are untouched",
   },
+
+  /* --- Executable kimliği + davranış yeniliği --- */
+  "novelty.title": { tr: "Kimlik & Davranış Yeniliği", en: "Identity & Behavior Novelty" },
+  "novelty.shadowDesc": {
+    tr: "Gölge mod: EMBRA executable kimliğine göre davranışın yeni, öğreniliyor veya normal olduğunu hesaplar ve olası yeni önemi gösterir; gerçek alarm önemini henüz değiştirmez.",
+    en: "Shadow mode: EMBRA evaluates whether behavior is novel, learning or normal per executable identity and shows the prospective severity; it does not change actual alert severity yet.",
+  },
+  "novelty.state.normal": { tr: "NORMAL", en: "NORMAL" },
+  "novelty.state.novel": { tr: "YENİ", en: "NOVEL" },
+  "novelty.state.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
+  "novelty.state.unknown": { tr: "BİLİNMİYOR", en: "UNKNOWN" },
+  "novelty.state.disabled": { tr: "KAPALI", en: "DISABLED" },
+  "novelty.state.error": { tr: "HATA", en: "ERROR" },
+  "novelty.badgeShadow": {
+    tr: "Gölge önem: {severity} (canlı önem değişmedi)",
+    en: "Shadow severity: {severity} (live severity unchanged)",
+  },
+  "novelty.fingerprints": { tr: "executable kimliği", en: "executable identities" },
+  "novelty.behaviors": { tr: "davranış", en: "behaviors" },
+  "novelty.pending": { tr: "bekleyen aday", en: "pending candidates" },
+  "novelty.novelCount": { tr: "yeni davranış", en: "novel behaviors" },
+  "novelty.learningCount": { tr: "öğreniliyor", en: "learning" },
+  "novelty.evictions": { tr: "LRU çıkarımı", en: "LRU evictions" },
+  "novelty.search": {
+    tr: "Kimlik, event sınıfı, niteleyici veya durum ara…",
+    en: "Search identity, event class, qualifier or state…",
+  },
+  "novelty.state": { tr: "Durum", en: "State" },
+  "novelty.fingerprint": { tr: "Kimlik (fp)", en: "Identity (fp)" },
+  "novelty.class": { tr: "Event sınıfı", en: "Event class" },
+  "novelty.qualifier": { tr: "Niteleyici", en: "Qualifier" },
+  "novelty.observations": { tr: "Gözlem", en: "Observations" },
+  "novelty.generations": { tr: "Nesil", en: "Generations" },
+  "novelty.lastSeen": { tr: "Son görülme", en: "Last seen" },
+  "novelty.actions": { tr: "Onay", en: "Approval" },
+  "novelty.approveExact": { tr: "Bu davranış", en: "This behavior" },
+  "novelty.approveExactTitle": {
+    tr: "Yalnız bu fp + event sınıfı + niteleyici üçlüsünü normal kabul et (token gerekir)",
+    en: "Approve only this fp + event class + qualifier tuple as normal (requires token)",
+  },
+  "novelty.approveClass": { tr: "Tüm sınıf", en: "Whole class" },
+  "novelty.approveClassTitle": {
+    tr: "Bu executable kimliği için event sınıfının tüm niteleyicilerini normal kabul et — geniş onaydır (token gerekir)",
+    en: "Approve every qualifier in this event class for this executable identity — broad approval (requires token)",
+  },
+  "novelty.approved": { tr: "onaylı", en: "approved" },
+  "novelty.classApproved": { tr: "sınıf onaylı", en: "class approved" },
+  "novelty.reset": { tr: "Kayıtları sıfırla", en: "Reset records" },
+  "novelty.resetTitle": {
+    tr: "Tüm executable kimliği, öğrenme ve onay kayıtlarını sil (token gerekir)",
+    en: "Delete all executable identity, learning and approval records (requires token)",
+  },
+  "novelty.resetConfirm": {
+    tr: "Tüm kimlik ilk-görülme zamanları, öğrenilmiş davranışlar ve kullanıcı onayları kalıcı olarak silinecek. Öğrenme baştan başlayacak. Devam edilsin mi?",
+    en: "All identity first-seen timestamps, learned behaviors and user approvals will be permanently deleted. Learning will restart. Continue?",
+  },
+  "novelty.fetchError": {
+    tr: "Novelty durumu alınamadı — backend erişilebilir mi?",
+    en: "Could not fetch novelty state — is the backend reachable?",
+  },
+  "novelty.storeError": {
+    tr: "Novelty store hata durumunda; onaylar kapalı. Kontrollü sıfırlama gerekir.",
+    en: "Novelty store is in an error state; approvals are disabled. A controlled reset is required.",
+  },
+  "novelty.empty": {
+    tr: "Henüz puanlanabilir davranış görülmedi. Executable kimlikleri oluşsa bile tablo yalnız güvenlik davranışı gözlemlendiğinde dolar.",
+    en: "No scoreable behavior has been observed yet. Identities may exist, but this table fills only after a security behavior is observed.",
+  },
+  "novelty.noMatch": { tr: "Aramayla eşleşen davranış yok.", en: "No behavior matches the search." },
 
   /* --- Kernel event akışı --- */
   "feed.title": { tr: "Kernel Event Akışı", en: "Kernel Event Feed" },
@@ -548,6 +618,7 @@ export type NavPref =
   | "dashboard"
   | "alerts"
   | "baseline"
+  | "novelty"
   | "tree"
   | "network"
   | "intel"

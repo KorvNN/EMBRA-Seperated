@@ -94,6 +94,11 @@ func accessLabel(flags uint32) string {
 // classifyOpen, yolun raporlanıp raporlanmayacağını ve severity'sini
 // döndürür. ok=false ise event üretilmez.
 func classifyOpen(path string, flags uint32) (severity string, ok bool) {
+	_, severity, ok = classifyOpenPolicy(path, flags)
+	return severity, ok
+}
+
+func classifyOpenPolicy(path string, flags uint32) (qualifier, severity string, ok bool) {
 	write := writeIntent(flags)
 
 	// /etc/ld.so.preload yazımı = sistem geneli kütüphane enjeksiyonu
@@ -101,36 +106,40 @@ func classifyOpen(path string, flags uint32) (severity string, ok bool) {
 	// yalnız yazım raporlanır, kritiktir.
 	if path == "/etc/ld.so.preload" {
 		if write {
-			return "critical", true
+			return "/etc/ld.so.preload", "critical", true
 		}
-		return "", false
+		return "", "", false
 	}
 
 	// SSH anahtar dizinleri: okuma bile anahtar hırsızlığı olabilir.
 	if strings.Contains(path, "/.ssh/") {
 		if write {
-			return "critical", true
+			return "/.ssh/", "critical", true
 		}
-		return "high", true
+		return "/.ssh/", "high", true
 	}
 
 	for _, r := range watchlist {
 		if strings.HasPrefix(path, r.prefix) {
 			if write {
-				return sevUp[r.readSev], true
+				return r.prefix, sevUp[r.readSev], true
 			}
 			if r.readSev == "" {
-				return "", false
+				return "", "", false
 			}
-			return r.readSev, true
+			return r.prefix, r.readSev, true
 		}
 	}
 
 	// Liste dışı ama /etc veya /boot altına yazma: config değişikliği.
 	if write && (strings.HasPrefix(path, "/etc/") || strings.HasPrefix(path, "/boot/")) {
-		return "medium", true
+		qualifier := "/etc/*"
+		if strings.HasPrefix(path, "/boot/") {
+			qualifier = "/boot/*"
+		}
+		return qualifier, "medium", true
 	}
-	return "", false
+	return "", "", false
 }
 
 // fileTechnique, izlenen bir dosya erişimini erişim yönüne göre MITRE ATT&CK

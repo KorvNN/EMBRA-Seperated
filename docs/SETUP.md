@@ -69,6 +69,7 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 |---|---|---|
 | `EMBRA_ADDR` | `:8080` | HTTP dinleme adresi |
 | `EMBRA_DB` | `<home>/embra.db` | SQLite timeline yolu |
+| `EMBRA_NOVELTY_STORE` | root: `/var/lib/embra/novelty.json`; kullanıcı: `~/.local/state/embra/novelty.json` | novelty öğrenme/onay store yolu; dosya `0600` ve atomik yazılır |
 | `EMBRA_HOME` | otomatik | kök dizin (configs/, frontend/out burada aranır) |
 | `EMBRA_TOKEN` | oturumluk üretilir | müdahale, alarm temizleme ve baseline yönetim uçları için |
 | `EMBRA_AUTO_SUSPEND` | kapalı | `1` ise yüksek-güven sinyalde (korelasyon zincirleri + `mass_delete`) süreci otomatik `SIGSTOP` ile dondurur. Geri dönülebilir — panelden **Sürdür (SIGCONT)**. Varsayılan **kapalı** ("izler ve önerir" felsefesinin opt-in istisnası) |
@@ -88,20 +89,39 @@ Okuma uçları:
 
 ```
 GET /api/health · /api/tree · /api/connections · /api/alerts · /api/baseline ·
-    /api/baseline/export · /api/events · /api/hardening · /api/system ·
+    /api/baseline/export · /api/events · /api/novelty · /api/hardening · /api/system ·
     /api/threat · /api/threat/lookup?ip=… · /api/respond
 ```
 
-`GET /api/health`, event bus abone kuyruğu dolduğu için kaç teslimatın
-düştüğünü `dropped_deliveries` alanında verir; değer sıfırdan büyükse durum
-`degraded` olur.
+`GET /api/health`; event bus teslimat kaybı, kernel ring-buffer drop'u,
+userspace read/decode hatası ve zorunlu probe attach durumunu gösterir. Bu
+telemetri kayıplarından biri varsa durum `degraded` olur. `fingerprint` nesnesi
+A1 kimlik çözümünün `total`, `verified`, `mismatch`, `unverifiable`, `unknown`
+ve generation-cache `evictions` sayaçlarını taşır; bunlar shadow/aktivasyon
+kalibrasyonu içindir ve tek başına mevcut health durumunu değiştirmez. Shebang
+script ile gerçek yorumlayıcı inode'u arasındaki beklenen fark `mismatch` değil
+`unverifiable` sayılır. Aynı şekilde systemd gibi `/proc/self/fd/N` veya
+`/dev/fd/N` üzerinden exec yapan bileşenlerde kapanmış/yeniden kullanılmış fd
+farkı da saldırı kanıtı sayılmaz; hedef PID fd'si eşleşmiyorsa `unverifiable`
+olur. `novelty_store` alanı `ok`, `disabled`, `error` veya
+`corrupt` değerini; `novelty` nesnesi kuyruk, flush, LRU ve kayıt sayaçlarını
+taşır. `error/corrupt` genel health durumunu `degraded` yapar.
+
+`GET /api/novelty`, fingerprint ve davranış kayıtlarını durumlarıyla listeler.
+Bozuk store başlangıçta `.corrupt-<timestamp>` adına karantinaya alınır ve
+öğrenme durur; yalnız token-korumalı novelty reset yeni, boş şema oluşturur.
+Shadow scoring aktiftir: puanlanan event'ler `base_severity`, `novelty`,
+`novelty_delta` ve `shadow_severity` taşır; canonical `severity` aktivasyon
+kapısına kadar değişmez. Arayüzde **Kimlik & Yenilik** paneli store sağlığını,
+öğrenilen davranışları ve exact/class-geneli onayları gösterir.
 
 Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
 ```
 POST /api/kill · /api/suspend · /api/resume · /api/baseline/approve ·
      /api/baseline/unapprove · /api/baseline/import · /api/baseline/enable ·
-     /api/baseline/reset · /api/alerts/clear · /api/respond/enable
+     /api/baseline/reset · /api/novelty/approve · /api/novelty/reset ·
+     /api/alerts/clear · /api/respond/enable
 ```
 
 ## Test
@@ -114,6 +134,15 @@ go vet ./...                                     # Go statik analiz
 (cd frontend && npm run lint)                    # Next/React/TypeScript lint
 (cd frontend && npm run build)                   # statik üretim çıktısı
 ```
+
+Shadow etkisini bir gözlem penceresinde raporlamak için:
+
+```bash
+./scripts/novelty-report.sh 300
+```
+
+Çıktı event sınıfı başına canonical→shadow önem geçişlerini/kademe farklarını,
+fingerprint mismatch oranını ve novelty store sağlığını birlikte verir.
 
 ## Mimari (özet)
 

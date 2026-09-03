@@ -28,8 +28,10 @@ import (
 	"embra/internal/hardening"
 	"embra/internal/netmon"
 	"embra/internal/noise"
+	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
+	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/threat"
 
@@ -219,14 +221,43 @@ func main() {
 		clog.OK("DNSmon", "DNS sorguları izleniyor")
 	}
 
-	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil)
-	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, sup.Publish)
+	// 3.15. Novelty store kalıcılık/API/health'i sunar; aşağıdaki shadow
+	// scorer aynı instance'ı execmon kimlik akışına bağlar.
+	noveltyPath := strings.TrimSpace(os.Getenv("EMBRA_NOVELTY_STORE"))
+	if noveltyPath == "" {
+		if defaultPath, pathErr := novelty.DefaultPath(); pathErr != nil {
+			clog.Warn("Novelty", "kalıcılık yolu belirlenemedi: %v — bellek-içi çalışıyor", pathErr)
+		} else {
+			noveltyPath = defaultPath
+		}
+	}
+	noveltyStore := novelty.New(novelty.Config{PersistPath: noveltyPath})
+	defer func() {
+		if err := noveltyStore.Close(); err != nil {
+			clog.Errorf("Novelty", "store kapanış/flush hatası: %v", err)
+		}
+	}()
+	noveltyHealth := noveltyStore.Health()
+	if noveltyHealth.Status == "error" || noveltyHealth.Status == "corrupt" {
+		clog.Warn("Novelty", "store %s: %s", noveltyHealth.Status, noveltyHealth.Error)
+	} else if noveltyHealth.Persisted {
+		clog.OK("Novelty", "store hazır: %s", noveltyPath)
+	} else {
+		clog.Info("Novelty", "bellek-içi store hazır")
+	}
+
+	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil).
+	// Shadow scorer yalnız breakdown alanlarını yazar; canonical severity'yi
+	// Rock E aktivasyonuna dek değiştirmez.
+	shadowScorer := scoring.New(noveltyStore)
+	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, sup.Publish, shadowScorer)
 	if err != nil {
 		clog.Fatal("Execmon", err)
 	}
 	defer em.Close()
 	go em.Run()
 	clog.OK("Execmon", "exec/exit izleniyor")
+	clog.OK("Scoring", "novelty shadow modu devrede — canonical severity korunuyor")
 
 	// 3.5. Tetragon adapter'ı (runtime bağımlılığı; kuruluysa bağlanır).
 	// Export dosyası henüz yoksa adapter arka planda bekler ve dosya
@@ -287,7 +318,8 @@ func main() {
 	}
 	if len(sigmaRules) > 0 {
 		sigmaEngine := detect.NewEngine(sigmaRules, sigmaFilters)
-		det := detect.NewDetector(sigmaEngine, b.Publish)
+		alertPublish := scoring.VetoingPublisher(noveltyStore, b.Publish)
+		det := detect.NewDetector(sigmaEngine, alertPublish)
 		go det.Run(b.Subscribe(1024))
 		if sigmaEngine.Filters() > 0 {
 			clog.OK("Detect", "%d Sigma kuralı, %d filtre", sigmaEngine.Len(), sigmaEngine.Filters())
@@ -301,7 +333,7 @@ func main() {
 	// 4.6. Korelasyon katmanı: tek-event Sigma'nın göremediği çok-adımlı
 	// desenler (memfd→exec dosyasız yürütme, ters kabuk zinciri) — zaman
 	// penceresi + süreç soyağacıyla. Alarmlar aynı akışa (bus) düşer.
-	cor := correlate.New(0, b.Publish)
+	cor := correlate.New(0, scoring.VetoingPublisher(noveltyStore, b.Publish))
 	go cor.Run(b.Subscribe(1024))
 	clog.OK("Correlate", "korelasyon devrede — 6 zincir")
 
@@ -354,13 +386,14 @@ func main() {
 		proc, conn := ebpf.ReadRingbufDrops(objs)
 		return proc + conn
 	}
-	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, nm, em))
+	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, noveltyStore, nm, em))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))
 	r.Get("/api/baseline", api.BaselineHandler(engine))
 	r.Get("/api/baseline/export", api.BaselineExportHandler(engine))
 	r.Get("/api/events", api.EventsHandler(st))
+	r.Get("/api/novelty", api.NoveltyHandler(noveltyStore))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
 	r.Get("/api/system", api.SystemHandler())
 	r.Get("/api/threat", api.ThreatHandler(threats, feed))
@@ -381,6 +414,8 @@ func main() {
 		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
 		pr.Post("/api/baseline/enable", api.BaselineEnableHandler(engine))
 		pr.Post("/api/baseline/reset", api.BaselineResetHandler(engine))
+		pr.Post("/api/novelty/approve", api.NoveltyApproveHandler(noveltyStore))
+		pr.Post("/api/novelty/reset", api.NoveltyResetHandler(noveltyStore))
 	})
 
 	// Frontend statik dosyalarını (Next.js export çıktısı) kökte (/) yayınla.

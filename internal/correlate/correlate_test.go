@@ -265,6 +265,43 @@ func TestRootkitEvasionChain(t *testing.T) {
 	}
 }
 
+func TestCorrelationAlarmCarriesAllContributorVetoKeys(t *testing.T) {
+	c, out, _ := newTest(0)
+	c.Handle(ev(event.TypeBPF, 401, 1, "", map[string]string{
+		"cmd": "BPF_PROG_LOAD", "candidate_key": "candidate-bpf",
+	}))
+	c.Handle(ev(event.TypeUnlink, 401, 1, "", map[string]string{
+		"path": "/var/log/auth.log", "candidate_key": "candidate-unlink",
+	}))
+	if len(*out) != 1 {
+		t.Fatalf("korelasyon alarmı yok: %+v", *out)
+	}
+	if got := (*out)[0].Fields["veto_keys"]; got != "candidate-bpf,candidate-unlink" {
+		t.Fatalf("katkı event'lerinin veto anahtarları kayıp: %q", got)
+	}
+}
+
+func TestCorrelationOutputIgnoresInputSeverity(t *testing.T) {
+	run := func(severity string) *event.Event {
+		c, out, _ := newTest(0)
+		first := ev(event.TypeBPF, 402, 1, "", map[string]string{"cmd": "BPF_PROG_LOAD"})
+		first.Severity = severity
+		second := ev(event.TypeUnlink, 402, 1, "", map[string]string{"path": "/var/log/auth.log"})
+		second.Severity = severity
+		c.Handle(first)
+		c.Handle(second)
+		if len(*out) != 1 {
+			t.Fatalf("severity=%q alarm sayısı=%d", severity, len(*out))
+		}
+		return (*out)[0]
+	}
+	low, critical := run("info"), run("critical")
+	if low.Severity != critical.Severity || low.Message != critical.Message ||
+		low.Fields["correlation"] != critical.Fields["correlation"] {
+		t.Fatalf("girdi severity'si korelasyon çıktısını değiştirdi: low=%+v critical=%+v", low, critical)
+	}
+}
+
 func TestRootkitEvasionDifferentPIDsIgnored(t *testing.T) {
 	// NetworkManager/DNS ham soketi ile journald rotasyonundaki log silme
 	// farklı süreçlerdir; pencere içinde olsalar da birleştirilmemeli.

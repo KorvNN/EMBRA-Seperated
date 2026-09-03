@@ -46,6 +46,46 @@ export type BaselineStatus = {
   processes: BaselineProcess[] | null
 }
 
+export type NoveltyState = "normal" | "novel" | "learning" | "unknown" | "disabled" | "error"
+
+export type NoveltyHealth = {
+  status: "ok" | "disabled" | "error" | "corrupt"
+  persisted: boolean
+  pending: number
+  queue_depth: number
+  flush_errors: number
+  queue_full: number
+  evictions: number
+  fingerprints: number
+  behaviors: number
+  error?: string
+}
+
+export type NoveltyFingerprint = {
+  fp: string
+  first_seen: string
+  last_seen: string
+}
+
+export type NoveltyBehavior = {
+  key: { fp: string; class: string; qualifier: string }
+  first_seen: string
+  last_seen: string
+  count: number
+  learned: boolean
+  approved: boolean
+  generations: number
+  last_gen?: string
+  last_qualifying_bucket?: number
+  state: NoveltyState
+}
+
+export type NoveltyView = {
+  health: NoveltyHealth
+  fingerprints: NoveltyFingerprint[]
+  behaviors: NoveltyBehavior[]
+}
+
 export type ThreatStatus = "clean" | "suspicious" | "malicious"
 
 export type Connection = {
@@ -272,6 +312,8 @@ export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getBaseline = () => get<BaselineStatus>("/api/baseline")
 
+export const getNovelty = () => get<NoveltyView>("/api/novelty")
+
 // Threat-intel feed durumu + lokal IP/domain sorgusu.
 export type ThreatFeedSource = {
   name: string
@@ -302,7 +344,7 @@ export const lookupThreat = (ip: string) =>
 
 // Davranış profili yönetim uçları tespit davranışını değiştirdiği için
 // kill/suspend ile aynı token'ı ister.
-async function postBaseline(path: string, body: string, token: string): Promise<ActionResult> {
+async function postManaged(path: string, body: string, token: string): Promise<ActionResult> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     headers: {
@@ -320,37 +362,51 @@ async function postBaseline(path: string, body: string, token: string): Promise<
 
 // Kullanıcı onayı: syscall'ları sürecin normal profiline işler.
 export const approveBaseline = (process: string, syscalls: string[], token: string) =>
-  postBaseline("/api/baseline/approve", JSON.stringify({ process, syscalls }), token)
+  postManaged("/api/baseline/approve", JSON.stringify({ process, syscalls }), token)
 
 // unapproveBaseline, daha önce onaylanmış syscall'ları geri çeker (yeniden
 // sapma olarak raporlanır). approveBaseline ile aynı token'ı ister.
 export const unapproveBaseline = (process: string, syscalls: string[], token: string) =>
-  postBaseline("/api/baseline/unapprove", JSON.stringify({ process, syscalls }), token)
+  postManaged("/api/baseline/unapprove", JSON.stringify({ process, syscalls }), token)
 
 // Dışa aktarılmış baseline.json içeriğini yükler.
 // mode "replace": mevcut profiller değiştirilir; "add": yalnız olmayanlar eklenir.
 export const importBaseline = (fileText: string, mode: "replace" | "add", token: string) =>
-  postBaseline(`/api/baseline/import?mode=${mode}`, fileText, token)
+  postManaged(`/api/baseline/import?mode=${mode}`, fileText, token)
 
 // Davranış profili motorunu açar/kapar (öğrenme + sapma tespiti).
 export const setBaselineEnabled = (enabled: boolean, token: string) =>
-  postBaseline("/api/baseline/enable", JSON.stringify({ enabled }), token)
+  postManaged("/api/baseline/enable", JSON.stringify({ enabled }), token)
 
 // Öğrenilmiş profilleri siler, öğrenmeyi yeniden başlatır (onaylar korunur).
-export const resetBaseline = (token: string) => postBaseline("/api/baseline/reset", "{}", token)
+export const resetBaseline = (token: string) => postManaged("/api/baseline/reset", "{}", token)
 
 // Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
 export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
 // clearAlerts, geçmiş anomalileri (alarm + yüksek/kritik event) timeline'dan siler.
-export const clearAlerts = (token: string) => postBaseline("/api/alerts/clear", "{}", token)
+export const clearAlerts = (token: string) => postManaged("/api/alerts/clear", "{}", token)
 
 // Oto-tepki (auto-suspend) durumu ve aç/kapa.
 export const getRespond = async () =>
   (await get<{ enabled: boolean }>("/api/respond")) ?? { enabled: false }
 
 export const setRespondEnabled = (enabled: boolean, token: string) =>
-  postBaseline("/api/respond/enable", JSON.stringify({ enabled }), token)
+  postManaged("/api/respond/enable", JSON.stringify({ enabled }), token)
+
+export const approveNovelty = (
+  fp: string,
+  behaviorClass: string,
+  qualifier: string,
+  token: string,
+) =>
+  postManaged(
+    "/api/novelty/approve",
+    JSON.stringify({ fp, class: behaviorClass, qualifier }),
+    token,
+  )
+
+export const resetNovelty = (token: string) => postManaged("/api/novelty/reset", "{}", token)
 
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; severity?: string; limit?: number } = {},

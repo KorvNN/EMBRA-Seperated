@@ -412,11 +412,16 @@ func TestDecodeOpenHowFlags(t *testing.T) {
 }
 
 func TestSelfSuppressionTransitive(t *testing.T) {
+	m := &Monitor{}
+	prepareProc := func(pe *procEvent, user string) *event.Event {
+		return m.prepare(prepareInput{PID: pe.PID, PPID: pe.PPID, Kind: pe.Kind,
+			ExecPath: cString(pe.Filename[:])}, func() *event.Event { return toEvent(pe, user) })
+	}
 	// EMBRA'nın kendi file_open olayı, tür ayrımından önce elenir.
 	selfOpen := sample(kindOpen, "embra", "/etc/ssh/sshd_config")
 	selfOpen.PID, selfOpen.PPID = selfPID, 1
 	selfOpen.Aux = oRdonly
-	if ev := toEvent(selfOpen, "root"); ev != nil {
+	if ev := prepareProc(selfOpen, "root"); ev != nil {
 		t.Fatalf("EMBRA'nın kendi file_open olayı elenmeliydi: %+v", ev)
 	}
 	selfMu.Lock()
@@ -426,25 +431,25 @@ func TestSelfSuppressionTransitive(t *testing.T) {
 	// Doğrudan çocuğumuz (ppid == selfPID) elenir ve alt-ağaca kaydedilir.
 	child := sample(kindExec, "nvidia-smi", "/usr/bin/nvidia-smi")
 	child.PID, child.PPID = 90001, selfPID
-	if ev := toEvent(child, "root"); ev != nil {
+	if ev := prepareProc(child, "root"); ev != nil {
 		t.Fatalf("kendi çocuğumuz elenmeliydi: %+v", ev)
 	}
 	// Onun çocuğu (ppid == 90001) geçişli olarak elenir.
 	grand := sample(kindExec, "helper", "/usr/bin/helper")
 	grand.PID, grand.PPID = 90002, 90001
-	if ev := toEvent(grand, "root"); ev != nil {
+	if ev := prepareProc(grand, "root"); ev != nil {
 		t.Fatalf("alt-ağaç geçişli elenmeliydi: %+v", ev)
 	}
 	// Bizden olmayan bir süreç (ppid alt-ağaçta değil) elenmez.
 	other := sample(kindExec, "bash", "/usr/bin/bash")
 	other.PID, other.PPID = 90003, 7777
-	if ev := toEvent(other, "kroven"); ev == nil {
+	if ev := prepareProc(other, "kroven"); ev == nil {
 		t.Fatal("ilgisiz süreç elenmemeliydi")
 	}
 	// Çocuk çıkınca kayıttan düşer (harita şişmez).
 	exit := sample(kindExit, "nvidia-smi", "")
 	exit.PID, exit.PPID = 90001, selfPID
-	toEvent(exit, "root")
+	prepareProc(exit, "root")
 	selfMu.Lock()
 	_, still := selfTree[90001]
 	selfMu.Unlock()
@@ -509,19 +514,6 @@ func TestSecurityEventEnrichesProcessIdentity(t *testing.T) {
 		t.Skip("test sürecinin /proc kimliği okunamıyor")
 	}
 
-	// toEvent kendi sürecini normalde gürültü olarak bastırır; bu testte
-	// gerçek /proc kaydını kullanabilmek için yalnız test süresince değiştir.
-	selfMu.Lock()
-	oldSelfPID := selfPID
-	selfPID = ^uint32(0)
-	selfMu.Unlock()
-	t.Cleanup(func() {
-		selfMu.Lock()
-		selfPID = oldSelfPID
-		delete(selfTree, pid)
-		selfMu.Unlock()
-	})
-
 	pe := sample(kindMassDel, "Cache2 I/O", "")
 	pe.PID = pid
 	pe.Aux = 80
@@ -548,7 +540,10 @@ func TestSecurityRingSelfSuppression(t *testing.T) {
 		selfMu.Unlock()
 	})
 
-	if ev := toSecurityEvent(se, "root"); ev != nil {
+	m := &Monitor{}
+	ev := m.prepare(prepareInput{PID: se.PID, PPID: se.PPID, Kind: se.Kind},
+		func() *event.Event { return toSecurityEvent(se, "root") })
+	if ev != nil {
 		t.Fatalf("security-ring self-PID olayı bastırılmalıydı: %+v", ev)
 	}
 }
@@ -559,17 +554,6 @@ func TestSecurityRingEnrichesProcessIdentity(t *testing.T) {
 	if wantBinary == "" || wantComm == "" {
 		t.Skip("test sürecinin /proc kimliği okunamıyor")
 	}
-
-	selfMu.Lock()
-	oldSelfPID := selfPID
-	selfPID = ^uint32(0)
-	selfMu.Unlock()
-	t.Cleanup(func() {
-		selfMu.Lock()
-		selfPID = oldSelfPID
-		delete(selfTree, pid)
-		selfMu.Unlock()
-	})
 
 	se := &securityEvent{PID: pid, PPID: 1, UID: 1000, Kind: kindMount,
 		Outcome: outcomeSuccess}

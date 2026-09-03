@@ -166,17 +166,31 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
   severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra akıllı puanlama**:
   1. ✅ **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
      drop + decode sayaçları; `/api/health` kernel kaybını yansıtır (canlı doğrulandı).
-  2. 🔨 **Eylem başarısı** (kısmi) — ptrace/set*id/set*gid/bpf/modül'de entry→exit/
-     return-code + outcome (success/denied/failed). Kalan: mount/umount + correlate.
+  2. ✅ **Eylem başarısı** — puanlanan güvenlik sınıflarında entry→exit/return-code
+     + outcome (success/denied/failed); korelasyon yalnız başarılı girdiyi alır.
   3. ✅ **Baseline emekliliği** — ham-syscall alarmı kapalı (521→0); profil yenilik-kaynağı.
   4. ⬜ **Yetkili canlı doğrulama** — 2-3 kernel/distro/container + yük/soak; FP sayısal,
      TP collector'dan başlayan senaryoyla.
-  5. ⬜ **Kimlik + novelty scoring** — parmak-izi kimlik (device+inode+ns) +
-     risk×yenilik×bağlam; zorunlu telemetri sağlıklıysa shadow→aktif.
+  5. 🔨 **Kimlik + novelty scoring** — A1 parmak-izi kimlik primitive'i
+     (`device+inode+ctime_ns+mount-ns`, PID generation LRU ve TOCTOU sayaçları)
+     kodlandı/race testli ve tek hostta 254 exec'te 0 mismatch/unknown ile canlı
+     ölçüldü. A2 ortak pre-publish hattı da kodlandı/race testli: iki ring reader
+     suppression→identity→scorer sırasını paylaşır. B1 bellek-içi novelty durum
+     makinesi de tamamlandı: process_exec'ten başlayan fp yaşı, success-only
+     farklı-generation+saat-kovası N=2 öğrenme, sticky onayı ve gecikmeli veto
+     poisoning koruması race testli. B2 de version/0600/atomik yazım,
+     corrupt-karantina, 4096-fp LRU, bounded flush worker, yönetim API'leri ve
+     health entegrasyonuyla tamamlandı. Rock C normatif score tablosu ve Rock D1
+     shadow kablolaması da tamamlandı: mevcut severity korunurken base/novelty/
+     delta/shadow breakdown yazılıyor; Sigma+korelasyon alarmı gecikmeli öğrenme
+     adaylarını senkron veto ediyor. D2 rapor + UI da tamamlandı: sınıf/kademe
+     bazlı shadow etki raporu, novelty rozetleri ve exact/wildcard onaylı Kimlik
+     & Yenilik paneli hazır. Sırada Adım 3 çok-host ölçüm kapısına bağlı, ayrı
+     Rock E aktivasyon kararı var.
   6. ⬜ **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
      scoring'in önkoşulu değil. Statik/Sigma/korelasyon/oto-tepki etkilenmez.
-  *(Ayrıca canlı FP kataloğu: rootkit_evasion ✅, rawsock ✅ düzeltildi; mkfifo/p10k,
-  mount, self-flag, UI-tonu, alarm→komut zenginleştirme kaldı — bkz. KANBAN.)*
+  *(Canlı FP kataloğunda rootkit_evasion, rawsock, mkfifo/p10k, mount, self-flag,
+  UI tonu ve alarm→komut zenginleştirme kapandı; açıklar için bkz. KANBAN.)*
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,
   `hardening`) test altına alındı; eBPF loader memlock hata yolu da kontrollü
   kapanış için regresyon testine bağlandı — mantık katmanı zaten testli.

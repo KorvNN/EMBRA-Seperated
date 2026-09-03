@@ -236,23 +236,45 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
 2. **Rock A2 — ortak pre-publish:** iki reader tek `prepare()` yolunda;
    security-ring self-suppression düzeltmesi. Proof: self-event'ler her iki
    yoldan bastırılır; sıra-yarış testi (security önce gelir → geç-hesaplama).
+   **Durum (2026-08-03):** kodlandı; dar `Scorer` kontratı enjekte edildi,
+   security-before-exec + iki-reader suppression + paralel race testleri geçti.
 3. **Rock B1 — novelty durum makinesi (bellek-içi):** fpMeta + behavior +
    normatif geçiş sırası + N=2/kova + sticky-sonuç kuralı. Proof: durum
    makinesi TAM tablo testi; poisoning senaryoları (ilk-24h saldırısı,
    tek-gözlem, korelasyonlu event).
+   **Durum (2026-08-03):** kodlandı; process_exec'ten bağımsız fp yaşı,
+   success-only N=2, gecikmeli candidate/veto ve fail-safe disabled/error
+   davranışı birim + race testleriyle doğrulandı. Kalıcılık/API B2'de.
 4. **Rock B2 — kalıcılık + API:** sıkı store (version/0600/fsync/corrupt-
    karantina) + `/api/novelty*` uçları + health entegrasyonu. Proof: bozuk
    dosya karantinası, restart-sonrası durum, onay akışı, LRU.
+   **Durum (2026-08-03):** tamamlandı; bounded/coalescing disk worker,
+   fail-safe queue/flush error, exact+wildcard onay ve reset dahil proof
+   senaryoları race testli. Main varsayılan yolu root'ta
+   `/var/lib/embra/novelty.json`, kullanıcıda `~/.local/state/embra/novelty.json`;
+   event/scoring bağlantısı bağımlılık gereği D1'de etkinleşecek.
 5. **Rock C — score motoru:** normatif tablo kodu + secevents if'lerinin
    tabloya taşınması. Proof: sınıf×qualifier×outcome×novelty TAM kombinasyon
    testi; mevcut severity testleri bit-aynı geçer.
+   **Durum (2026-08-03):** tamamlandı; 26 satır × 3 outcome × 6 novelty tam
+   kombinasyon ve 24 collector mapping × 3 outcome eşdeğerlik testi geçti.
 6. **Rock D1 — shadow kablolama:** main wiring + shadow alanları + taxonomy
    dışlama + çıktı-eşdeğerlik regresyonları. Proof: uçtan uca fixture;
    severity-permütasyon testi; **`outcome != success ⇒ korelasyon girdisi
    değil` regresyonu** (severity-permütasyon tek başına outcome semantiğini
    korumaz — round-2 #26); `go test ./...`.
+   **Durum (2026-08-03):** tamamlandı; tek-event shadow annotation,
+   process_exec fp-age başlangıcı, success-only candidate, Sigma+korelasyon
+   veto-key propagation ve bus-öncesi senkron veto bağlandı. Tam repo race,
+   kalite ve build kapıları geçti; canlı restart/ölçüm bekliyor.
 7. **Rock D2 — rapor + UI:** novelty-report.sh + rozet + novelty paneli.
    Proof: rapor örnek çıktısı; `npx tsc && npm run lint && npm run build`.
+   **Durum (2026-08-03):** tamamlandı; rapor canonical→shadow kademe etkisini
+   sınıf ve geçiş bazında, fp mismatch yüzdesi ve store health ile veriyor.
+   Kimlik & Yenilik paneli exact/wildcard onay + kontrollü reset sunuyor;
+   feed ve süreç event detaylarında novelty rozeti görünür. Lint/production
+   build ve canlı API'ye karşı 1s script smoke testi geçti; tam shadow veri
+   görünümü yeni binary restart'ından sonra doğrulanacak.
 8. **Rock E — aktivasyon:** Adım 3 FP/TP ölçümü + rolling-health penceresi
    ön şart; ayrı karar noktası.
 

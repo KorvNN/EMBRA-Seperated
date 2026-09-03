@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"embra/internal/score"
 )
 
 func TestSecurityEventDecode(t *testing.T) {
@@ -101,11 +103,7 @@ func TestNewSecurityClassesOutcomePolicy(t *testing.T) {
 				}
 				want := class.base
 				if outcome.value == outcomeDenied {
-					i := severityIndex(class.base)
-					if i > 0 {
-						i--
-					}
-					want = severityRank[i]
+					want = string(score.Step(score.Severity(class.base), -1))
 				} else if outcome.value == outcomeFailed {
 					want = "low"
 				}

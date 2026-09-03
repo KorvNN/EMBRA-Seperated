@@ -53,6 +53,12 @@ func (d *Detector) alert(src *event.Event, f Finding) *event.Event {
 	if cmdline := src.Fields["parent_cmdline"]; cmdline != "" {
 		ev.Fields["parent_cmdline"] = cmdline
 	}
+	// Sigma alarmı kaynağın gecikmeli-learning adayını aynen taşır. Main'deki
+	// vetoing publisher bunu bus'a yayınlamadan önce senkron veto eder.
+	if candidate := src.Fields["candidate_key"]; candidate != "" {
+		ev.Fields["candidate_key"] = candidate
+		ev.Fields["veto_keys"] = candidate
+	}
 	// ATT&CK tekniği: önce kuralın etiketinden, yoksa tetikleyen event'ten.
 	if tech := f.Technique; tech != "" {
 		ev.Fields["technique"] = tech

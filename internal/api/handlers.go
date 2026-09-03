@@ -20,6 +20,7 @@ import (
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
+	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
 	"embra/internal/store"
@@ -31,6 +32,23 @@ import (
 
 type statsSource interface {
 	Stats() (readErrs, decodeErrs uint64)
+}
+
+type fingerprintStatsSource interface {
+	FingerprintStats() (total, verified, mismatch, unverifiable, unknown, evictions uint64)
+}
+
+type fingerprintSummary struct {
+	Total        uint64 `json:"total"`
+	Verified     uint64 `json:"verified"`
+	Mismatch     uint64 `json:"mismatch"`
+	Unverifiable uint64 `json:"unverifiable"`
+	Unknown      uint64 `json:"unknown"`
+	Evictions    uint64 `json:"evictions"`
+}
+
+type noveltyHealthSource interface {
+	Health() novelty.Health
 }
 
 type probeSummary struct {
@@ -66,14 +84,17 @@ func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
 
 // HealthHandler, probe attach sonuçları ile userspace teslimat/okuma/çözümleme
 // kayıplarını görünür kılar.
-func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, monitors ...statsSource) http.HandlerFunc {
+func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, noveltyStore noveltyHealthSource, monitors ...statsSource) http.HandlerFunc {
 	type response struct {
-		Status            string       `json:"status"`
-		DroppedDeliveries uint64       `json:"dropped_deliveries"`
-		Probes            probeSummary `json:"probes"`
-		ReadErrors        uint64       `json:"read_errors"`
-		DecodeErrors      uint64       `json:"decode_errors"`
-		RingbufDrops      uint64       `json:"ringbuf_drops"`
+		Status            string             `json:"status"`
+		DroppedDeliveries uint64             `json:"dropped_deliveries"`
+		Probes            probeSummary       `json:"probes"`
+		ReadErrors        uint64             `json:"read_errors"`
+		DecodeErrors      uint64             `json:"decode_errors"`
+		RingbufDrops      uint64             `json:"ringbuf_drops"`
+		Fingerprint       fingerprintSummary `json:"fingerprint"`
+		NoveltyStore      string             `json:"novelty_store"`
+		Novelty           novelty.Health     `json:"novelty"`
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		dropped := b.Dropped()
@@ -82,16 +103,103 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 			kernelDrops = ringbufDrops()
 		}
 		var readErrs, decodeErrs uint64
+		var fingerprint fingerprintSummary
+		noveltyHealth := novelty.Health{Status: "disabled"}
+		if noveltyStore != nil {
+			noveltyHealth = noveltyStore.Health()
+		}
 		for _, monitor := range monitors {
 			reads, decodes := monitor.Stats()
 			readErrs += reads
 			decodeErrs += decodes
+			if source, ok := monitor.(fingerprintStatsSource); ok {
+				total, verified, mismatch, unverifiable, unknown, evictions := source.FingerprintStats()
+				fingerprint.Total += total
+				fingerprint.Verified += verified
+				fingerprint.Mismatch += mismatch
+				fingerprint.Unverifiable += unverifiable
+				fingerprint.Unknown += unknown
+				fingerprint.Evictions += evictions
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		status := healthStatus(probes, dropped, readErrs, decodeErrs, kernelDrops)
+		if noveltyHealth.Status == "error" || noveltyHealth.Status == "corrupt" {
+			status = "degraded"
+		}
 		json.NewEncoder(w).Encode(response{
-			Status:            healthStatus(probes, dropped, readErrs, decodeErrs, kernelDrops),
+			Status:            status,
 			DroppedDeliveries: dropped, Probes: summarizeProbes(probes),
 			ReadErrors: readErrs, DecodeErrors: decodeErrs, RingbufDrops: kernelDrops,
+			Fingerprint: fingerprint, NoveltyStore: noveltyHealth.Status, Novelty: noveltyHealth,
+		})
+	}
+}
+
+func NoveltyHandler(store *novelty.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(store.View())
+	}
+}
+
+type noveltyApproveRequest struct {
+	Fingerprint string `json:"fp"`
+	Class       string `json:"class"`
+	Qualifier   string `json:"qualifier"`
+}
+
+func NoveltyApproveHandler(store *novelty.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req noveltyApproveRequest
+		dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "novelty_approve", Message: "geçersiz istek: gövde {\"fp\":\"...\",\"class\":\"...\",\"qualifier\":\"...\"} olmalı",
+			})
+			return
+		}
+		health := store.Health()
+		if health.Status == "error" || health.Status == "corrupt" {
+			writeAction(w, http.StatusConflict, actionResponse{
+				Action: "novelty_approve", Message: "novelty store hata durumunda; önce reset gerekli",
+			})
+			return
+		}
+		key := novelty.Key{
+			Fingerprint: strings.TrimSpace(req.Fingerprint),
+			Class:       strings.TrimSpace(req.Class),
+			Qualifier:   strings.TrimSpace(req.Qualifier),
+		}
+		if !store.Approve(key) {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "novelty_approve", Message: "fp, class ve qualifier boş olamaz",
+			})
+			return
+		}
+		if err := store.Flush(r.Context()); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "novelty_approve", Message: "onay kalıcılaştırılamadı: " + err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "novelty_approve", Message: "davranış normal olarak onaylandı",
+		})
+	}
+}
+
+func NoveltyResetHandler(store *novelty.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := store.Reset(r.Context()); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "novelty_reset", Message: "novelty store sıfırlanamadı: " + err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "novelty_reset", Message: "novelty kayıtları silindi",
 		})
 	}
 }

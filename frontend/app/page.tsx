@@ -16,6 +16,7 @@ import { EventsFeed } from "@/components/panels/events-feed"
 import { SystemMonitor } from "@/components/panels/system-monitor"
 import { SettingsPanel } from "@/components/panels/settings-panel"
 import { BaselinePanel } from "@/components/panels/baseline-panel"
+import { NoveltyPanel } from "@/components/panels/novelty-panel"
 import { ThreatIntelPanel } from "@/components/panels/threat-intel-panel"
 import { ConfirmDialog } from "@/components/panels/confirm-dialog"
 import { PrefsProvider, useI18n } from "@/lib/i18n"
@@ -45,6 +46,7 @@ const navIds: NavId[] = [
   "dashboard",
   "alerts",
   "baseline",
+  "novelty",
   "tree",
   "network",
   "intel",
@@ -303,6 +305,7 @@ function Console() {
               />
             )}
             {nav === "baseline" && <BaselinePanel token={token} />}
+            {nav === "novelty" && <NoveltyPanel token={token} />}
             {nav === "tree" && (
               <ProcessTree
                 roots={tree}

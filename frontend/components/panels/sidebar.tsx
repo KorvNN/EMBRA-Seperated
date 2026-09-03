@@ -8,6 +8,7 @@ export type NavId =
   | "dashboard"
   | "alerts"
   | "baseline"
+  | "novelty"
   | "tree"
   | "network"
   | "intel"
@@ -19,6 +20,7 @@ const mainNav: NavId[] = [
   "dashboard",
   "alerts",
   "baseline",
+  "novelty",
   "tree",
   "network",
   "intel",

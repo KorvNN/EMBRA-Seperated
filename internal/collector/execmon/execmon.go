@@ -82,13 +82,27 @@ type Monitor struct {
 	rd         *ringbuf.Reader
 	secRD      *ringbuf.Reader
 	publish    func(*event.Event)
+	identities *generationCache
+	scorer     Scorer
 	users      sync.Map // uid (string) -> kullanıcı adı önbelleği
 	readErrs   atomic.Uint64
 	decodeErrs atomic.Uint64
 }
 
+// Scorer, execmon'u novelty/scoring paketlerinden ayıran dar pre-publish
+// kontratıdır. Implementasyon main tarafından enjekte edilir; nil geçilebilir.
+type Scorer interface {
+	Prepare(ev *event.Event, gen Generation)
+}
+
+type prepareInput struct {
+	PID, PPID uint32
+	Kind      uint32
+	ExecPath  string
+}
+
 // New, verilen ring buffer map'i için bir Monitor oluşturur.
-func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event)) (*Monitor, error) {
+func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event), scorer Scorer) (*Monitor, error) {
 	rd, err := ringbuf.NewReader(procEvents)
 	if err != nil {
 		return nil, fmt.Errorf("ring buffer okuyucu oluşturulamadı: %w", err)
@@ -98,7 +112,13 @@ func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event)) (*Monitor,
 		rd.Close()
 		return nil, fmt.Errorf("güvenlik ring buffer okuyucusu oluşturulamadı: %w", err)
 	}
-	return &Monitor{rd: rd, secRD: secRD, publish: publish}, nil
+	return &Monitor{
+		rd:         rd,
+		secRD:      secRD,
+		publish:    publish,
+		identities: newGenerationCache(procIdentityResolver{}, defaultGenerationCacheSize),
+		scorer:     scorer,
+	}, nil
 }
 
 // Run, ring buffer'ı sürekli okur. Close() çağrılana kadar bloklar.
@@ -118,7 +138,10 @@ func (m *Monitor) Run() {
 			m.decodeErrs.Add(1)
 			continue
 		}
-		ev := toEvent(&pe, m.username(pe.UID))
+		ev := m.prepare(prepareInput{
+			PID: pe.PID, PPID: pe.PPID, Kind: pe.Kind,
+			ExecPath: cString(pe.Filename[:]),
+		}, func() *event.Event { return toEvent(&pe, m.username(pe.UID)) })
 		if ev == nil {
 			continue // izleme listesi dışında kalan open
 		}
@@ -141,7 +164,9 @@ func (m *Monitor) runSecurity() {
 			m.decodeErrs.Add(1)
 			continue
 		}
-		if ev := toSecurityEvent(&se, m.username(se.UID)); ev != nil {
+		ev := m.prepare(prepareInput{PID: se.PID, PPID: se.PPID, Kind: se.Kind},
+			func() *event.Event { return toSecurityEvent(&se, m.username(se.UID)) })
+		if ev != nil {
 			m.publish(ev)
 		}
 	}
@@ -159,6 +184,59 @@ func (m *Monitor) Close() error {
 // Stats, userspace ring-buffer okuma ve çözümleme hata toplamlarını döndürür.
 func (m *Monitor) Stats() (readErrs, decodeErrs uint64) {
 	return m.readErrs.Load(), m.decodeErrs.Load()
+}
+
+// IdentityStats, fingerprint çözümünün shadow/aktivasyon ölçümlerini döndürür.
+func (m *Monitor) IdentityStats() IdentityStats { return m.identities.Stats() }
+
+// FingerprintStats, API gibi execmon paketine bağımlı olmaması gereken
+// tüketiciler için kimlik sayaçlarını yalın tuple olarak sunar.
+func (m *Monitor) FingerprintStats() (total, verified, mismatch, unverifiable, unknown, evictions uint64) {
+	stats := m.IdentityStats()
+	return stats.Total, stats.Verified, stats.Mismatch, stats.Unverifiable, stats.Unknown, stats.Evictions
+}
+
+// prepare, proc ve security ring reader'larının tek pre-publish hattıdır.
+// Sıra normatiftir: self-suppression → event dönüşümü → generation/fp → scorer.
+func (m *Monitor) prepare(input prepareInput, build func() *event.Event) *event.Event {
+	if selfSuppressed(&procEvent{PID: input.PID, PPID: input.PPID, Kind: input.Kind}) {
+		return nil
+	}
+	ev := build()
+	if ev == nil {
+		return nil
+	}
+	gen := m.enrichIdentity(ev, input.PID, input.Kind, input.ExecPath)
+	if m.scorer != nil {
+		m.scorer.Prepare(ev, gen)
+	}
+	return ev
+}
+
+// enrichIdentity, A1 generation cache'ini iki ring reader'a scoring'den
+// bağımsız biçimde bağlar. A2 bu çağrıyı ortak prepare() yoluna taşıyacaktır.
+func (m *Monitor) enrichIdentity(ev *event.Event, pid, kind uint32, execPath string) Generation {
+	if m.identities == nil {
+		return Generation{PID: pid, Fingerprint: unknownFingerprint}
+	}
+	if kind == kindExit {
+		m.identities.RemoveExit(pid)
+		return Generation{PID: pid, Fingerprint: unknownFingerprint}
+	}
+	var gen Generation
+	if kind == kindExec {
+		gen = m.identities.ObserveExec(pid, execPath)
+	} else {
+		gen = m.identities.Lookup(pid)
+	}
+	if ev.Fields == nil {
+		ev.Fields = map[string]string{}
+	}
+	ev.Fields["fp"] = gen.Fingerprint
+	if kind == kindExec && gen.Verification != "" {
+		ev.Fields["fp_verification"] = string(gen.Verification)
+	}
+	return gen
 }
 
 // username, uid'yi kullanıcı adına çevirir (önbellekli).
@@ -245,11 +323,6 @@ func memfdThrottled(pid uint32) bool {
 // toEvent, ham BPF kaydını ortak event modeline çevirir. İzleme listesi
 // dışında kalan open olayları için nil döner (event üretilmez).
 func toEvent(pe *procEvent, username string) *event.Event {
-	// EMBRA'nın kendi spawn ettiği yardımcı süreçleri (alt-ağaç) gizle.
-	if selfSuppressed(pe) {
-		return nil
-	}
-
 	comm := cString(pe.Comm[:])
 	path := cString(pe.Filename[:])
 
@@ -350,12 +423,6 @@ func securityFromProc(pe *procEvent) *securityEvent {
 }
 
 func toSecurityEvent(se *securityEvent, username string) *event.Event {
-	// Rock A2'de ortak pre-publish yoluna taşınana kadar proc-ring ile aynı
-	// self-suppression semantiğini security-ring girişinde minimal olarak aynala.
-	if selfSuppressed(&procEvent{PID: se.PID, PPID: se.PPID, Kind: se.Kind}) {
-		return nil
-	}
-
 	path := cString(se.Filename[:])
 	comm := cString(se.Comm[:])
 	var ev *event.Event
