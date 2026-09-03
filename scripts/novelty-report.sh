@@ -33,7 +33,18 @@ trap 'rm -f "$EVENTS_FILE" "$HEALTH_FILE"' EXIT HUP INT TERM
 
 SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "EMBRA novelty shadow gözlemi başladı: ${DURATION}s (since=$SINCE)" >&2
-sleep "$DURATION"
+REMAINING=$DURATION
+while [ "$REMAINING" -gt 0 ]; do
+	STEP=30
+	if [ "$REMAINING" -lt "$STEP" ]; then
+		STEP=$REMAINING
+	fi
+	sleep "$STEP"
+	REMAINING=$((REMAINING - STEP))
+	if [ "$REMAINING" -gt 0 ]; then
+		echo "EMBRA novelty gözlemi sürüyor: ${REMAINING}s kaldı" >&2
+	fi
+done
 
 curl -fsS --max-time 20 \
 	"$API_BASE/api/events?since=$SINCE&limit=5000" \
@@ -54,9 +65,10 @@ jq -n \
     else null end;
   def scored:
     select(.fields.shadow_severity != null and
-           ((.severity | rank) != null) and
+           (((.fields.legacy_severity // .severity) | rank) != null) and
            ((.fields.shadow_severity | rank) != null));
-  def move: ((.fields.shadow_severity | rank) - (.severity | rank));
+  def legacy: (.fields.legacy_severity // .severity);
+  def move: ((.fields.shadow_severity | rank) - (legacy | rank));
   def pct($part; $total):
     if $total > 0 then (($part * 10000 / $total) | round / 100) else 0 end;
 
@@ -67,6 +79,7 @@ jq -n \
   | {
       since: $since,
       duration_seconds: $duration,
+      scoring: ($health.scoring // {requested: "shadow", effective: "shadow", state: "shadow"}),
       sampled_events: ($all | length),
       scored_events: ($scored | length),
       severity_impact: {
@@ -93,9 +106,9 @@ jq -n \
                   | sort_by(.steps)
                 ),
                 transitions: (
-                  group_by((.severity // "unknown") + " -> " + (.fields.shadow_severity // "unknown"))
+                  group_by((legacy // "unknown") + " -> " + (.fields.shadow_severity // "unknown"))
                   | map({
-                      from: (.[0].severity // "unknown"),
+                      from: (.[0] | legacy // "unknown"),
                       to: (.[0].fields.shadow_severity // "unknown"),
                       count: length
                     })

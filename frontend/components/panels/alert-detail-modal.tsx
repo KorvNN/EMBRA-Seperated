@@ -70,7 +70,7 @@ export function AlertDetailModal({
     return () => window.removeEventListener("keydown", onKey)
   }, [onClose])
 
-  const srcLabel = ["sigma", "lolbin", "profile", "baseline", "correlation"].includes(alert.source)
+  const srcLabel = ["sigma", "lolbin", "profile", "correlation"].includes(alert.source)
     ? t(`src.${alert.source}` as TKey)
     : alert.source.toUpperCase()
 

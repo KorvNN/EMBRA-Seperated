@@ -15,17 +15,16 @@ import { ProcessDetailModal } from "@/components/panels/process-detail-modal"
 import { EventsFeed } from "@/components/panels/events-feed"
 import { SystemMonitor } from "@/components/panels/system-monitor"
 import { SettingsPanel } from "@/components/panels/settings-panel"
-import { BaselinePanel } from "@/components/panels/baseline-panel"
 import { NoveltyPanel } from "@/components/panels/novelty-panel"
 import { ThreatIntelPanel } from "@/components/panels/threat-intel-panel"
 import { ConfirmDialog } from "@/components/panels/confirm-dialog"
 import { PrefsProvider, useI18n } from "@/lib/i18n"
 import {
-  approveBaseline,
   flattenTree,
   getAlerts,
   getConnections,
   getHardening,
+  getHealth,
   clearAlerts,
   getTimelineAlerts,
   getTree,
@@ -37,6 +36,7 @@ import {
   type Connection,
   type HardeningReport,
   type ProcessNode,
+  type ScoringModeStatus,
 } from "@/lib/api"
 
 const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
@@ -45,7 +45,6 @@ const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
 const navIds: NavId[] = [
   "dashboard",
   "alerts",
-  "baseline",
   "novelty",
   "tree",
   "network",
@@ -86,6 +85,7 @@ function Console() {
   const [hardening, setHardening] = useState<HardeningReport | null>(null)
   const [scanning, setScanning] = useState(false)
   const [backendOk, setBackendOk] = useState(true)
+  const [scoring, setScoring] = useState<ScoringModeStatus | null>(null)
   const [selectedPid, setSelectedPid] = useState<number | null>(null)
   const search = ""
   const [token, setToken] = useState("")
@@ -103,25 +103,24 @@ function Console() {
 
   const refresh = useCallback(async () => {
     try {
-      // Sigma/baseline alarmları timeline'dan gelir (type=alert), rules
-      // engine'in anlık listesiyle tek listede birleşir.
-      const [t, a, c, sig] = await Promise.all([
+      // Timeline alarmları ile rules engine'in anlık statik profil/LOLBin
+      // listesi tek görünümde birleştirilir.
+      const [t, a, c, sig, health] = await Promise.all([
         getTree(),
         getAlerts(),
         getConnections(),
         getTimelineAlerts().catch(() => []),
+        getHealth(),
       ])
       setTree(t)
-      // Davranış profili sapmaları YALNIZ canlı motordan gelir: "Profile
-      // ekle" onayından sonraki değerlendirmede kendiliğinden düşerler.
-      // Timeline'daki baseline kayıtları tarihçedir (event akışında durur),
-      // paneli doldurmaz. Diğer kaynaklarda timeline sürümü önceliklidir
-      // (zaman damgası taşır); ×N eki karşılaştırmadan atılır.
-      const hist = sig.filter((s) => s.source !== "baseline")
+      // Timeline sürümü zaman damgası taşıdığı için önceliklidir; ×N eki
+      // karşılaştırmadan atılır.
+      const hist = sig
       const seen = new Set(hist.map((s) => `${s.pid}:${s.reason.replace(/ \(×\d+\)$/, "")}`))
       const live = a.filter((x) => !seen.has(`${x.pid}:${x.reason}`))
       setRawAlerts([...hist, ...live])
       setConnections(c)
+      setScoring(health.scoring)
       setBackendOk(true)
     } catch {
       setBackendOk(false)
@@ -135,16 +134,15 @@ function Console() {
     return () => clearInterval(timer)
   }, [refresh, prefs.pollMs])
 
-  // Ayarlardaki filtreler: baseline gürültüsü + minimum önem eşiği.
+  // Ayarlardaki minimum önem eşiği.
   // Ham liste ayrı tutulur ki ayar değişince yeniden fetch gerekmesin.
   const alerts = useMemo(
     () =>
       rawAlerts.filter(
         (a) =>
-          (prefs.showBaseline || a.source !== "baseline") &&
           sevRank[normalizeSeverity(a.severity)] >= sevRank[prefs.minSev],
       ),
-    [rawAlerts, prefs.showBaseline, prefs.minSev],
+    [rawAlerts, prefs.minSev],
   )
 
   const rescan = useCallback(async () => {
@@ -212,23 +210,6 @@ function Console() {
     [token, t, prefs.confirmKill, doAct],
   )
 
-  // Baseline onayı: alarmın syscall'ları sürecin normal profiline işlenir.
-  // Token doğrulaması kill/suspend ile aynı; sonuç mesajı paneline döner.
-  const approve = useCallback(
-    async (a: Alert): Promise<{ ok: boolean; text: string }> => {
-      const tk = token.trim()
-      if (!tk) return { ok: false, text: t("page.noToken") }
-      if (!validToken(tk)) return { ok: false, text: t("page.badToken") }
-      try {
-        const r = await approveBaseline(a.process, a.syscalls, tk)
-        return { ok: r.success, text: r.message || t("page.noHttp") }
-      } catch (e) {
-        return { ok: false, text: `${t("page.reqFail")} ${e}` }
-      }
-    },
-    [token, t],
-  )
-
   // Geçmiş anomalileri sil: timeline'dan alarm + yüksek/kritik event kayıtları
   // temizlenir. Token gerekir (kalıcı veri siler); sonrası panel yenilenir.
   const clearAnoms = useCallback(async (): Promise<{ ok: boolean; text: string }> => {
@@ -271,7 +252,13 @@ function Console() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar title={t(`nav.${nav}`)} backendOk={backendOk} token={token} onToken={saveToken} />
+        <Topbar
+          title={t(`nav.${nav}`)}
+          backendOk={backendOk}
+          scoring={scoring}
+          token={token}
+          onToken={saveToken}
+        />
 
         <div
           className={
@@ -299,13 +286,11 @@ function Console() {
                 nodes={pidMap}
                 onSelect={select}
                 onAction={act}
-                onApprove={approve}
                 onClear={clearAnoms}
                 search={search}
               />
             )}
-            {nav === "baseline" && <BaselinePanel token={token} />}
-            {nav === "novelty" && <NoveltyPanel token={token} />}
+            {nav === "novelty" && <NoveltyPanel token={token} scoring={scoring} />}
             {nav === "tree" && (
               <ProcessTree
                 roots={tree}

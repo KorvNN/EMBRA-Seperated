@@ -7,10 +7,12 @@ import {
   approveNovelty,
   getNovelty,
   resetNovelty,
+  unapproveNovelty,
   validToken,
   type NoveltyBehavior,
   type NoveltyState,
   type NoveltyView,
+  type ScoringModeStatus,
 } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
 import { ConfirmDialog } from "@/components/panels/confirm-dialog"
@@ -27,7 +29,7 @@ function behaviorID(b: NoveltyBehavior) {
   return `${b.key.fp}\u0000${b.key.class}\u0000${b.key.qualifier}`
 }
 
-export function NoveltyPanel({ token }: { token: string }) {
+export function NoveltyPanel({ token, scoring }: { token: string; scoring: ScoringModeStatus | null }) {
   const { t, prefs } = useI18n()
   const [view, setView] = useState<NoveltyView | null>(null)
   const [failed, setFailed] = useState(false)
@@ -70,14 +72,6 @@ export function NoveltyPanel({ token }: { token: string }) {
     return counts
   }, [view])
 
-  const wildcardApprovals = useMemo(() => {
-    const keys = new Set<string>()
-    for (const b of view?.behaviors ?? []) {
-      if (b.approved && b.key.qualifier === "*") keys.add(`${b.key.fp}\u0000${b.key.class}`)
-    }
-    return keys
-  }, [view])
-
   const requireToken = () => {
     const tk = token.trim()
     if (!tk) {
@@ -98,6 +92,27 @@ export function NoveltyPanel({ token }: { token: string }) {
     setBusy(id)
     try {
       const r = await approveNovelty(behavior.key.fp, behavior.key.class, qualifier, tk)
+      setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
+      if (r.success) await load()
+    } catch (e) {
+      setMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const unapprove = async (behavior: NoveltyBehavior) => {
+    const tk = requireToken()
+    if (!tk) return
+    const id = `${behaviorID(behavior)}\u0000unapprove`
+    setBusy(id)
+    try {
+      const r = await unapproveNovelty(
+        behavior.key.fp,
+        behavior.key.class,
+        behavior.key.qualifier,
+        tk,
+      )
       setMsg({ ok: r.success, text: r.message || t("page.noHttp") })
       if (r.success) await load()
     } catch (e) {
@@ -161,8 +176,30 @@ export function NoveltyPanel({ token }: { token: string }) {
         </button>
       </div>
 
-      <p className="mb-3 max-w-3xl text-[11px] leading-relaxed text-muted-foreground">
-        {t("novelty.shadowDesc")}
+      <p
+        className={cn(
+          "mb-3 max-w-3xl rounded-lg border p-2.5 text-[11px] leading-relaxed",
+          scoring?.state === "active"
+            ? "border-destructive/30 bg-destructive/10 text-foreground"
+            : scoring?.state === "fallback"
+              ? "border-[var(--gold)]/40 bg-[var(--gold)]/10 text-foreground"
+              : "border-border bg-background/40 text-muted-foreground",
+        )}
+      >
+        {t(
+          scoring?.state === "active"
+            ? "novelty.activeDesc"
+            : scoring?.state === "warming"
+              ? "novelty.warmingDesc"
+              : scoring?.state === "fallback"
+                ? "novelty.fallbackDesc"
+                : "novelty.shadowDesc",
+          scoring?.state === "warming"
+            ? { seconds: scoring.warmup_remaining_seconds ?? 0 }
+            : scoring?.state === "fallback"
+              ? { reason: scoring.reason ?? "unknown" }
+              : undefined,
+        )}
       </p>
 
       {failed && <p className="mb-2 text-xs text-destructive">{t("novelty.fetchError")}</p>}
@@ -225,9 +262,6 @@ export function NoveltyPanel({ token }: { token: string }) {
             <tbody className="divide-y divide-border/60">
               {behaviors.map((behavior) => {
                 const rowID = behaviorID(behavior)
-                const classApproved = wildcardApprovals.has(
-                  `${behavior.key.fp}\u0000${behavior.key.class}`,
-                )
                 return (
                   <tr key={rowID} className="hover:bg-muted/20">
                     <td className="px-2 py-2"><NoveltyBadge state={behavior.state} /></td>
@@ -251,32 +285,27 @@ export function NoveltyPanel({ token }: { token: string }) {
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex justify-end gap-1">
-                        {behavior.approved || classApproved ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-[#15803d]">
+                        {behavior.approved ? (
+                          <button
+                            type="button"
+                            onClick={() => unapprove(behavior)}
+                            disabled={busy !== "" || unhealthy}
+                            className="inline-flex items-center gap-1 rounded border border-[#86efac] px-1.5 py-1 text-[10px] text-[#15803d] hover:bg-[#dcfce7] disabled:opacity-50"
+                            title={t("novelty.unapproveTitle")}
+                          >
                             <BadgeCheck className="size-3" aria-hidden />
-                            {classApproved ? t("novelty.classApproved") : t("novelty.approved")}
-                          </span>
+                            {t("novelty.unapprove")}
+                          </button>
                         ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => approve(behavior, behavior.key.qualifier)}
-                              disabled={busy !== "" || unhealthy}
-                              className="rounded border border-border px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-muted disabled:opacity-50"
-                              title={t("novelty.approveExactTitle")}
-                            >
-                              {t("novelty.approveExact")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => approve(behavior, "*")}
-                              disabled={busy !== "" || unhealthy}
-                              className="rounded border border-primary/40 px-1.5 py-1 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-50"
-                              title={t("novelty.approveClassTitle")}
-                            >
-                              {t("novelty.approveClass")}
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => approve(behavior, behavior.key.qualifier)}
+                            disabled={busy !== "" || unhealthy}
+                            className="rounded border border-border px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-muted disabled:opacity-50"
+                            title={t("novelty.approveExactTitle")}
+                          >
+                            {t("novelty.approveExact")}
+                          </button>
                         )}
                       </div>
                     </td>

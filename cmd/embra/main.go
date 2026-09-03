@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +48,41 @@ func envEnabled(key string) bool {
 		return true
 	}
 	return false
+}
+
+func scoringConfigFromEnv() (scoring.ModeConfig, error) {
+	cfg := scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second}
+	mode, err := scoring.ParseMode(os.Getenv("EMBRA_SCORING"))
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Requested = mode
+	if raw := strings.TrimSpace(os.Getenv("EMBRA_SCORING_HEALTH_WINDOW")); raw != "" {
+		window, parseErr := time.ParseDuration(raw)
+		if parseErr != nil || window <= 0 {
+			return scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second},
+				errors.New("EMBRA_SCORING_HEALTH_WINDOW pozitif duration olmalı (ör. 60s)")
+		}
+		cfg.HealthWindow = window
+	}
+	if raw := strings.TrimSpace(os.Getenv("EMBRA_SCORING_MAX_FP_MISMATCH_RATE")); raw != "" {
+		rate, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || rate < 0 || rate > 1 {
+			return scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second},
+				errors.New("EMBRA_SCORING_MAX_FP_MISMATCH_RATE 0..1 arasında olmalı")
+		}
+		cfg.MaxFPMismatchRate = rate
+	}
+	return cfg, nil
+}
+
+func requiredProbesHealthy(probes []ebpf.ProbeStatus) bool {
+	for _, probe := range probes {
+		if probe.Required && !probe.Attached {
+			return false
+		}
+	}
+	return true
 }
 
 // findBase, proje kökünü bulur: önce çalışma dizini, sonra binary'nin
@@ -247,17 +283,70 @@ func main() {
 	}
 
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil).
-	// Shadow scorer yalnız breakdown alanlarını yazar; canonical severity'yi
-	// Rock E aktivasyonuna dek değiştirmez.
-	shadowScorer := scoring.New(noveltyStore)
-	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, sup.Publish, shadowScorer)
+	// Varsayılan shadow'dur. EMBRA_SCORING=active istendiğinde controller önce
+	// temiz rolling-health penceresini bekler; bütünlük kaybında oturumluk
+	// fallback latch ile canonical severity'yi korumaya döner.
+	scoringCfg, scoringCfgErr := scoringConfigFromEnv()
+	if scoringCfgErr != nil {
+		clog.Warn("Scoring", "%v — güvenli varsayılan shadow kullanılacak", scoringCfgErr)
+	}
+	scoringMode := scoring.NewModeController(scoringCfg)
+	scorer := scoring.New(noveltyStore, scoringMode)
+	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, sup.Publish, scorer)
 	if err != nil {
 		clog.Fatal("Execmon", err)
 	}
 	defer em.Close()
+
+	ringbufDrops := func() uint64 {
+		proc, conn := ebpf.ReadRingbufDrops(objs)
+		return proc + conn
+	}
+	scoringSnapshot := func() scoring.HealthSnapshot {
+		netReads, netDecodes := nm.Stats()
+		execReads, execDecodes := em.Stats()
+		fpTotal, _, fpMismatch, _, _, _ := em.FingerprintStats()
+		noveltyStatus := noveltyStore.Health()
+		return scoring.HealthSnapshot{
+			RequiredProbesHealthy: requiredProbesHealthy(probeManifest),
+			NoveltyStatus:         noveltyStatus.Status, NoveltyPersisted: noveltyStatus.Persisted,
+			DroppedDeliveries: b.Dropped(), ReadErrors: netReads + execReads,
+			DecodeErrors: netDecodes + execDecodes, RingbufDrops: ringbufDrops(),
+			FingerprintTotal: fpTotal, FingerprintMismatch: fpMismatch,
+		}
+	}
+	gateCtx, gateCancel := context.WithCancel(context.Background())
+	defer gateCancel()
+	go scoringMode.Run(gateCtx, time.Second, scoringSnapshot)
 	go em.Run()
 	clog.OK("Execmon", "exec/exit izleniyor")
-	clog.OK("Scoring", "novelty shadow modu devrede — canonical severity korunuyor")
+	if scoringCfg.Requested == scoring.ModeActive {
+		clog.Warn("Scoring", "ACTIVE istendi — %s temiz sağlık penceresi boyunca shadow warming", scoringCfg.HealthWindow)
+	} else {
+		clog.OK("Scoring", "novelty shadow modu devrede — canonical severity korunuyor")
+	}
+	go func() {
+		previous := scoringMode.Status().State
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-gateCtx.Done():
+				return
+			case <-ticker.C:
+				status := scoringMode.Status()
+				if status.State == previous {
+					continue
+				}
+				previous = status.State
+				if status.State == scoring.StateActive {
+					clog.Warn("Scoring", "ACTIVE — canonical severity novelty skoruyla değiştiriliyor")
+				} else if status.State == scoring.StateFallback {
+					clog.Errorf("Scoring", "FALLBACK → shadow (oturumluk): %s", status.Reason)
+				}
+			}
+		}
+	}()
 
 	// 3.5. Tetragon adapter'ı (runtime bağımlılığı; kuruluysa bağlanır).
 	// Export dosyası henüz yoksa adapter arka planda bekler ve dosya
@@ -275,18 +364,10 @@ func main() {
 		clog.OK("Tetragon", "export izleniyor: %s", tetraLog)
 	}
 
-	// 4. Rules engine'i başlat (statik kurallar + dinamik baseline)
+	// 4. Rules engine'i başlat (statik process profilleri + LOLBin)
 	// (cfg adım 2.6'da yüklendi)
 	engine := rules.New(cfg)
 	engine.SetPublisher(b.Publish)
-	// Baseline kalıcılığı: öğrenilen profil + kullanıcı onayları diske
-	// yazılır; restart 30 dakikalık öğrenmeyi sıfırlamaz.
-	blPath := filepath.Join(base, "baseline.json")
-	if ready, err := engine.LoadBaseline(blPath); err != nil {
-		clog.Warn("Rules", "baseline dosyası okunamadı (%s): %v — öğrenme sıfırdan başlıyor", blPath, err)
-	} else if ready {
-		clog.OK("Rules", "baseline yüklendi (%s)", blPath)
-	}
 	engine.Start(10*time.Second, func() []rules.ProcessProfile {
 		nodes := collector.FlatList(objs)
 		profiles := make([]rules.ProcessProfile, 0, len(nodes))
@@ -302,10 +383,7 @@ func main() {
 	}, nil)
 	if cfg != nil {
 		clog.OK("Rules", "%d profil · %d LOLBin", len(cfg.Profiles), len(cfg.Lolbins))
-	} else {
-		clog.OK("Rules", "yalnız dinamik baseline çalışıyor")
 	}
-	clog.Info("Rules", "baseline alarmları kapalı — profiller öğrenilmeye devam ediyor; min_deviation_syscalls/ignore_processes artık etkisiz")
 
 	// 4.5. Sigma tespit motoru: configs/sigma altındaki kuralları
 	// yükler, bus'a abone olur ve eşleşmeleri alarm event'i olarak geri
@@ -382,16 +460,10 @@ func main() {
 	}))
 
 	// Salt-okunur API rotaları (token gerektirmez)
-	ringbufDrops := func() uint64 {
-		proc, conn := ebpf.ReadRingbufDrops(objs)
-		return proc + conn
-	}
-	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, noveltyStore, nm, em))
+	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, noveltyStore, scoringMode, nm, em))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))
-	r.Get("/api/baseline", api.BaselineHandler(engine))
-	r.Get("/api/baseline/export", api.BaselineExportHandler(engine))
 	r.Get("/api/events", api.EventsHandler(st))
 	r.Get("/api/novelty", api.NoveltyHandler(noveltyStore))
 	r.Get("/api/hardening", api.HardeningHandler(scanner))
@@ -408,13 +480,8 @@ func main() {
 		pr.Post("/api/resume", api.ResumeHandler())
 		pr.Post("/api/alerts/clear", api.ClearAlertsHandler(st))
 		pr.Post("/api/respond/enable", api.RespondEnableHandler(resp))
-		// Davranış profili yönetimi tespit davranışını değiştirir — aynı korumada.
-		pr.Post("/api/baseline/approve", api.BaselineApproveHandler(engine))
-		pr.Post("/api/baseline/unapprove", api.BaselineUnapproveHandler(engine))
-		pr.Post("/api/baseline/import", api.BaselineImportHandler(engine))
-		pr.Post("/api/baseline/enable", api.BaselineEnableHandler(engine))
-		pr.Post("/api/baseline/reset", api.BaselineResetHandler(engine))
 		pr.Post("/api/novelty/approve", api.NoveltyApproveHandler(noveltyStore))
+		pr.Post("/api/novelty/unapprove", api.NoveltyUnapproveHandler(noveltyStore))
 		pr.Post("/api/novelty/reset", api.NoveltyResetHandler(noveltyStore))
 	})
 

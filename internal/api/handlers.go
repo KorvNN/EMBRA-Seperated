@@ -23,6 +23,7 @@ import (
 	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
+	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/sysinfo"
 	"embra/internal/threat"
@@ -49,6 +50,10 @@ type fingerprintSummary struct {
 
 type noveltyHealthSource interface {
 	Health() novelty.Health
+}
+
+type scoringStatusSource interface {
+	Status() scoring.ModeStatus
 }
 
 type probeSummary struct {
@@ -84,7 +89,7 @@ func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
 
 // HealthHandler, probe attach sonuçları ile userspace teslimat/okuma/çözümleme
 // kayıplarını görünür kılar.
-func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, noveltyStore noveltyHealthSource, monitors ...statsSource) http.HandlerFunc {
+func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, noveltyStore noveltyHealthSource, scoringMode scoringStatusSource, monitors ...statsSource) http.HandlerFunc {
 	type response struct {
 		Status            string             `json:"status"`
 		DroppedDeliveries uint64             `json:"dropped_deliveries"`
@@ -95,6 +100,7 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 		Fingerprint       fingerprintSummary `json:"fingerprint"`
 		NoveltyStore      string             `json:"novelty_store"`
 		Novelty           novelty.Health     `json:"novelty"`
+		Scoring           scoring.ModeStatus `json:"scoring"`
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		dropped := b.Dropped()
@@ -105,8 +111,14 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 		var readErrs, decodeErrs uint64
 		var fingerprint fingerprintSummary
 		noveltyHealth := novelty.Health{Status: "disabled"}
+		scoringStatus := scoring.ModeStatus{
+			Requested: scoring.ModeShadow, Effective: scoring.ModeShadow, State: scoring.StateShadow,
+		}
 		if noveltyStore != nil {
 			noveltyHealth = noveltyStore.Health()
+		}
+		if scoringMode != nil {
+			scoringStatus = scoringMode.Status()
 		}
 		for _, monitor := range monitors {
 			reads, decodes := monitor.Stats()
@@ -127,11 +139,15 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 		if noveltyHealth.Status == "error" || noveltyHealth.Status == "corrupt" {
 			status = "degraded"
 		}
+		if scoringStatus.State == scoring.StateFallback {
+			status = "degraded"
+		}
 		json.NewEncoder(w).Encode(response{
 			Status:            status,
 			DroppedDeliveries: dropped, Probes: summarizeProbes(probes),
 			ReadErrors: readErrs, DecodeErrors: decodeErrs, RingbufDrops: kernelDrops,
 			Fingerprint: fingerprint, NoveltyStore: noveltyHealth.Status, Novelty: noveltyHealth,
+			Scoring: scoringStatus,
 		})
 	}
 }
@@ -172,6 +188,12 @@ func NoveltyApproveHandler(store *novelty.Store) http.HandlerFunc {
 			Class:       strings.TrimSpace(req.Class),
 			Qualifier:   strings.TrimSpace(req.Qualifier),
 		}
+		if key.Qualifier == "*" {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "novelty_approve", Message: "geniş sınıf onayı desteklenmiyor; exact qualifier gerekli",
+			})
+			return
+		}
 		if !store.Approve(key) {
 			writeAction(w, http.StatusBadRequest, actionResponse{
 				Action: "novelty_approve", Message: "fp, class ve qualifier boş olamaz",
@@ -186,6 +208,40 @@ func NoveltyApproveHandler(store *novelty.Store) http.HandlerFunc {
 		}
 		writeAction(w, http.StatusOK, actionResponse{
 			Success: true, Action: "novelty_approve", Message: "davranış normal olarak onaylandı",
+		})
+	}
+}
+
+func NoveltyUnapproveHandler(store *novelty.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req noveltyApproveRequest
+		dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "novelty_unapprove", Message: "geçersiz istek: gövde {\"fp\":\"...\",\"class\":\"...\",\"qualifier\":\"...\"} olmalı",
+			})
+			return
+		}
+		key := novelty.Key{
+			Fingerprint: strings.TrimSpace(req.Fingerprint),
+			Class:       strings.TrimSpace(req.Class),
+			Qualifier:   strings.TrimSpace(req.Qualifier),
+		}
+		if !store.Unapprove(key) {
+			writeAction(w, http.StatusBadRequest, actionResponse{
+				Action: "novelty_unapprove", Message: "geri alınabilir exact onay bulunamadı",
+			})
+			return
+		}
+		if err := store.Flush(r.Context()); err != nil {
+			writeAction(w, http.StatusInternalServerError, actionResponse{
+				Action: "novelty_unapprove", Message: "onay kaldırma kalıcılaştırılamadı: " + err.Error(),
+			})
+			return
+		}
+		writeAction(w, http.StatusOK, actionResponse{
+			Success: true, Action: "novelty_unapprove", Message: "davranış onayı kaldırıldı",
 		})
 	}
 }
@@ -273,164 +329,6 @@ func AlertsHandler(eng *rules.Engine) http.HandlerFunc {
 		alerts := eng.Alerts()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(alerts)
-	}
-}
-
-// BaselineHandler, dinamik baseline'ın anlık görüntüsünü sunar: öğrenme
-// durumu (kalan süre), öğrenilen process→syscall profilleri ve onaylar.
-func BaselineHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(eng.BaselineSnapshot())
-	}
-}
-
-type baselineApproveRequest struct {
-	Process  string   `json:"process"`
-	Syscalls []string `json:"syscalls"`
-}
-
-// BaselineApproveHandler, kullanıcının "bu benim normalim" dediği
-// syscall'ları sürecin baseline profiline işler (POST, token korumalı —
-// tespit davranışını değiştirdiği için kill/suspend ile aynı seviyede
-// korunur).
-func BaselineApproveHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req baselineApproveRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_approve", Message: "geçersiz istek: gövde {\"process\":\"ad\",\"syscalls\":[...]} olmalı",
-			})
-			return
-		}
-		if err := eng.Approve(req.Process, req.Syscalls); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_approve", Message: err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "baseline_approve",
-			Message: fmt.Sprintf("'%s' profiline %d syscall eklendi", req.Process, len(req.Syscalls)),
-		})
-	}
-}
-
-// BaselineUnapproveHandler, daha önce onaylanmış syscall'ları geri çeker
-// (POST {"process":"ad","syscalls":[...]}). Onay verme ile aynı korumada —
-// tespit davranışını değiştirir.
-func BaselineUnapproveHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req baselineApproveRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_unapprove", Message: "geçersiz istek: gövde {\"process\":\"ad\",\"syscalls\":[...]} olmalı",
-			})
-			return
-		}
-		if err := eng.Unapprove(req.Process, req.Syscalls); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_unapprove", Message: err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "baseline_unapprove",
-			Message: fmt.Sprintf("'%s' profilinden %d onay kaldırıldı", req.Process, len(req.Syscalls)),
-		})
-	}
-}
-
-// BaselineResetHandler, öğrenilmiş profilleri silip öğrenmeyi yeniden
-// başlatır (POST, token korumalı — geri alınamaz, tespit davranışını
-// değiştirir). Kullanıcı onayları korunur.
-func BaselineResetHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := eng.ResetBaseline(); err != nil {
-			writeAction(w, http.StatusInternalServerError, actionResponse{
-				Action: "baseline_reset", Message: err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "baseline_reset",
-			Message: "profiller silindi, öğrenme yeniden başladı",
-		})
-	}
-}
-
-// BaselineExportHandler, mevcut profil durumunu indirilebilir baseline.json
-// olarak sunar (yedekleme / başka makineye taşıma).
-func BaselineExportHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := eng.ExportJSON()
-		if err != nil {
-			http.Error(w, `{"error":"baseline dışa aktarılamadı"}`, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Disposition", `attachment; filename="baseline.json"`)
-		w.Write(data)
-	}
-}
-
-// BaselineImportHandler, dışa aktarılmış bir baseline.json'ı yükler
-// (POST, token korumalı). ?mode=replace → mevcut profiller değiştirilir;
-// ?mode=add → yalnız olmayan profiller eklenir, var olanlara dokunulmaz.
-func BaselineImportHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		mode := r.URL.Query().Get("mode")
-		if mode == "" {
-			mode = "replace"
-		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20)) // 8 MB üst sınır
-		if err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_import", Message: "gövde okunamadı: " + err.Error(),
-			})
-			return
-		}
-		n, err := eng.Import(body, mode)
-		if err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_import", Message: err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "baseline_import",
-			Message: fmt.Sprintf("%d süreç profili yüklendi (%s modu)", n, mode),
-		})
-	}
-}
-
-type baselineEnableRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-// BaselineEnableHandler, davranış profili motorunu açar/kapar (POST,
-// token korumalı). Kapalıyken öğrenme ve sapma tespiti durur; Sigma ve
-// statik kurallar etkilenmez.
-func BaselineEnableHandler(eng *rules.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req baselineEnableRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "baseline_enable", Message: "geçersiz istek: gövde {\"enabled\":true|false} olmalı",
-			})
-			return
-		}
-		if err := eng.SetBaselineEnabled(req.Enabled); err != nil {
-			writeAction(w, http.StatusInternalServerError, actionResponse{
-				Action: "baseline_enable", Message: err.Error(),
-			})
-			return
-		}
-		msg := "davranış profili motoru kapatıldı"
-		if req.Enabled {
-			msg = "davranış profili motoru açıldı"
-		}
-		writeAction(w, http.StatusOK, actionResponse{Success: true, Action: "baseline_enable", Message: msg})
 	}
 }
 

@@ -7,7 +7,6 @@ import { useI18n, type TKey } from "@/lib/i18n"
 export type NavId =
   | "dashboard"
   | "alerts"
-  | "baseline"
   | "novelty"
   | "tree"
   | "network"
@@ -19,7 +18,6 @@ export type NavId =
 const mainNav: NavId[] = [
   "dashboard",
   "alerts",
-  "baseline",
   "novelty",
   "tree",
   "network",

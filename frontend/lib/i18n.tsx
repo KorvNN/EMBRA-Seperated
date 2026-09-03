@@ -20,8 +20,7 @@ const dict = {
   /* --- Navigasyon / sayfa başlıkları --- */
   "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
   "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
-  "nav.baseline": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
-  "nav.novelty": { tr: "Kimlik & Yenilik", en: "Identity & Novelty" },
+  "nav.novelty": { tr: "Scoring Denetimi", en: "Scoring Audit" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
   "nav.intel": { tr: "Tehdit İstihbaratı", en: "Threat Intel" },
@@ -76,6 +75,26 @@ const dict = {
     tr: "Aksiyon (sonlandır/askıya al) token'ı — sunucu açılışında EMBRA_TOKEN olarak loglanır",
     en: "Action (kill/suspend) token — logged as EMBRA_TOKEN at server startup",
   },
+  "topbar.scoringShadow": { tr: "SCORING SHADOW", en: "SCORING SHADOW" },
+  "topbar.scoringWarming": { tr: "ACTIVE HAZIRLANIYOR · {seconds}s", en: "ACTIVE WARMING · {seconds}s" },
+  "topbar.scoringActive": { tr: "SCORING ACTIVE", en: "SCORING ACTIVE" },
+  "topbar.scoringFallback": { tr: "SCORING FALLBACK", en: "SCORING FALLBACK" },
+  "topbar.scoringShadowTitle": {
+    tr: "Yeni skor hesaplanıyor; gerçek event önemi korunuyor.",
+    en: "The new score is calculated; actual event severity is preserved.",
+  },
+  "topbar.scoringWarmingTitle": {
+    tr: "Aktif mod istendi; temiz telemetri sağlık penceresi bekleniyor.",
+    en: "Active mode requested; waiting for a clean telemetry health window.",
+  },
+  "topbar.scoringActiveTitle": {
+    tr: "Novelty skoru gerçek event önemine uygulanıyor.",
+    en: "Novelty scoring is applied to actual event severity.",
+  },
+  "topbar.scoringFallbackTitle": {
+    tr: "Sağlık kapısı nedeniyle oturumluk shadow geri dönüşü: {reason}",
+    en: "Session-latched shadow fallback due to health gate: {reason}",
+  },
 
   /* --- Anomaliler paneli --- */
   "alerts.title": { tr: "Anomali Tespiti", en: "Anomaly Detection" },
@@ -91,92 +110,29 @@ const dict = {
   "alerts.empty": { tr: "Anomali tespit edilmedi.", en: "No anomalies detected." },
   "alerts.emptySearch": { tr: "Aramayla eşleşen anomali yok.", en: "No anomalies match the search." },
   "alerts.sortHint": { tr: "Sırala (azalan → artan → varsayılan)", en: "Sort (desc → asc → default)" },
-  "alerts.approve": { tr: "Profile ekle", en: "Add to profile" },
-  "alerts.approveTitle": {
-    tr: "Bu syscall'ları sürecin davranış profiline ekle — aynı sapma bir daha alarm üretmez (token gerekir)",
-    en: "Add these syscalls to the process's behavior profile — the same deviation will no longer alert (requires token)",
-  },
-  "alerts.approved": { tr: "✓ Profile eklendi", en: "✓ Added to profile" },
-
   /* --- Alarm kaynak etiketleri (hazır büyük harf — İ tuzağı) --- */
   "src.sigma": { tr: "SIGMA", en: "SIGMA" },
   "src.lolbin": { tr: "LOLBIN", en: "LOLBIN" },
   "src.profile": { tr: "KURAL", en: "RULE" },
-  "src.baseline": { tr: "PROFİL", en: "PROFILE" },
   "src.correlation": { tr: "KORELASYON", en: "CORRELATION" },
 
-  /* --- Davranış profilleri paneli --- */
-  "base.title": { tr: "Davranış Profilleri", en: "Behavior Profiles" },
-  "base.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
-  "base.ready": { tr: "HAZIR", en: "READY" },
-  "base.disabled": { tr: "KAPALI", en: "DISABLED" },
-  "base.disabledDesc": {
-    tr: "Davranış profili motoru kapalı — öğrenme ve sapma tespiti durdu. Ayarlar'dan tekrar açabilirsiniz; Sigma ve statik kurallar çalışmaya devam eder.",
-    en: "The behavior profile engine is off — learning and deviation detection are stopped. Re-enable it in Settings; Sigma and static rules keep running.",
-  },
-  "base.learningDesc": {
-    tr: "EMBRA ilk {min} dakika boyunca her sürecin kullandığı syscall'ları toplar ve 'normal' davranış profilini çıkarır. Süre dolunca profiller dondurulur, diske yazılır (baseline.json) ve sapma tespiti başlar. Bu aşamada profil alarmı üretilmez.",
-    en: "For the first {min} minutes EMBRA collects each process's syscalls to build its 'normal' behavior profile. When the window closes, profiles are frozen, written to disk (baseline.json) and deviation detection starts. No profile alerts are produced during this phase.",
-  },
-  "base.readyDesc": {
-    tr: "Profiller donduruldu. Öğrenilmiş bir süreç profili dışında YENİ bir syscall yaparsa orta önemli 'profil dışı syscall' alarmı üretilir; öğrenme sırasında hiç görülmeyen süreçler alarm üretmez. Meşru bir alarm için Anomaliler'deki 'Profile ekle' ile syscall'ı profile işleyin — kalıcıdır, restart'ta korunur.",
-    en: "Profiles are frozen. If a learned process performs a NEW syscall outside its profile, a medium 'profile deviation' alert is raised; processes never seen during learning don't alert. For a legitimate alert, use 'Add to profile' in Anomalies to record the syscall — it persists across restarts.",
-  },
-  "base.remaining": { tr: "{min} dk kaldı", en: "{min} min left" },
-  "base.procs": { tr: "süreç profili", en: "process profiles" },
-  "base.search": { tr: "Süreç ara…", en: "Search processes…" },
-  "base.syscallCount": { tr: "syscall", en: "syscalls" },
-  "base.approvedTag": { tr: "onaylı", en: "approved" },
-  "base.unapprove": { tr: "Onayı kaldır (yeniden sapma sayılır)", en: "Remove approval (flagged again)" },
-  "base.empty": {
-    tr: "Henüz profil yok — öğrenme yeni başlamış olabilir.",
-    en: "No profiles yet — learning may have just started.",
-  },
-  "base.noMatch": { tr: "Aramayla eşleşen profil yok.", en: "No matching profiles." },
-  "base.err": {
-    tr: "Profil durumu alınamadı — backend erişilebilir mi?",
-    en: "Could not fetch profile status — is the backend reachable?",
-  },
-  "base.rowTitle": { tr: "Syscall listesini aç/kapat", en: "Toggle syscall list" },
-  "base.persisted": {
-    tr: "diske kayıtlı — restart öğrenmeyi sıfırlamaz",
-    en: "persisted to disk — restarts don't reset learning",
-  },
-  "base.export": { tr: "Dışa aktar", en: "Export" },
-  "base.exportTitle": {
-    tr: "Mevcut profilleri baseline.json olarak indir (yedek / başka makineye taşıma)",
-    en: "Download current profiles as baseline.json (backup / move to another machine)",
-  },
-  "base.import": { tr: "İçe aktar", en: "Import" },
-  "base.relearn": { tr: "Yeniden öğren", en: "Relearn" },
-  "base.relearnTitle": {
-    tr: "Tüm profilleri sil ve öğrenmeyi baştan başlat (onaylar korunur)",
-    en: "Delete all profiles and restart learning (approvals are kept)",
-  },
-  "base.relearnConfirm": {
-    tr: "Tüm öğrenilmiş profiller silinecek ve öğrenme penceresi baştan işleyecek. Onaylı syscall'lar korunur. Devam edilsin mi?",
-    en: "All learned profiles will be deleted and the learning window restarts. Approved syscalls are kept. Continue?",
-  },
-  "base.importTitle": {
-    tr: "Dışa aktarılmış bir baseline.json yükle (token gerekir)",
-    en: "Load an exported baseline.json (requires token)",
-  },
-  "base.importReplace": { tr: "Değiştir", en: "Replace" },
-  "base.importReplaceDesc": {
-    tr: "mevcut profiller silinir, dosyadakiler yüklenir",
-    en: "current profiles are wiped and replaced by the file",
-  },
-  "base.importAdd": { tr: "Yalnız yeni", en: "Only new" },
-  "base.importAddDesc": {
-    tr: "yalnız olmayan profiller eklenir, var olanlara dokunulmaz",
-    en: "only missing profiles are added; existing ones are untouched",
-  },
-
   /* --- Executable kimliği + davranış yeniliği --- */
-  "novelty.title": { tr: "Kimlik & Davranış Yeniliği", en: "Identity & Behavior Novelty" },
+  "novelty.title": { tr: "Scoring Denetimi · Kimlik & Yenilik", en: "Scoring Audit · Identity & Novelty" },
   "novelty.shadowDesc": {
-    tr: "Gölge mod: EMBRA executable kimliğine göre davranışın yeni, öğreniliyor veya normal olduğunu hesaplar ve olası yeni önemi gösterir; gerçek alarm önemini henüz değiştirmez.",
-    en: "Shadow mode: EMBRA evaluates whether behavior is novel, learning or normal per executable identity and shows the prospective severity; it does not change actual alert severity yet.",
+    tr: "Gölge mod: bu ekran scoring kararının denetim izidir; executable kimliğine göre yeni/öğreniliyor/normal sonucunu ve olası önemi gösterir, gerçek alarm önemini değiştirmez. Normal kabulü yalnız exact davranış için kalıcı güven kararıdır.",
+    en: "Shadow mode: this screen is the scoring audit trail; it shows novel/learning/normal state and prospective severity per executable identity without changing live severity. Marking normal is a persistent trust decision for one exact behavior only.",
+  },
+  "novelty.warmingDesc": {
+    tr: "Aktif mod istendi; EMBRA severity uygulamadan önce temiz sağlık penceresini bekliyor ({seconds}s kaldı). Bu sırada shadow devam eder.",
+    en: "Active mode was requested; EMBRA is waiting for a clean health window before applying severity ({seconds}s remaining). Shadow continues meanwhile.",
+  },
+  "novelty.activeDesc": {
+    tr: "Aktif mod: novelty scoring artık gerçek event önemine uygulanıyor. Legacy ve shadow değerleri event metadata'sında denetim için korunur.",
+    en: "Active mode: novelty scoring is now applied to actual event severity. Legacy and shadow values remain in event metadata for audit.",
+  },
+  "novelty.fallbackDesc": {
+    tr: "Güvenli fallback: sağlık kapısı ({reason}) nedeniyle bu oturum shadow moda kilitlendi. Yeniden active olmak için sorun giderilip EMBRA restart edilmelidir.",
+    en: "Safe fallback: this session is latched to shadow because of the health gate ({reason}). Fix the issue and restart EMBRA to become active again.",
   },
   "novelty.state.normal": { tr: "NORMAL", en: "NORMAL" },
   "novelty.state.novel": { tr: "YENİ", en: "NOVEL" },
@@ -205,19 +161,17 @@ const dict = {
   "novelty.observations": { tr: "Gözlem", en: "Observations" },
   "novelty.generations": { tr: "Nesil", en: "Generations" },
   "novelty.lastSeen": { tr: "Son görülme", en: "Last seen" },
-  "novelty.actions": { tr: "Onay", en: "Approval" },
-  "novelty.approveExact": { tr: "Bu davranış", en: "This behavior" },
+  "novelty.actions": { tr: "Güven kararı", en: "Trust decision" },
+  "novelty.approveExact": { tr: "Normal kabul et", en: "Mark normal" },
   "novelty.approveExactTitle": {
-    tr: "Yalnız bu fp + event sınıfı + niteleyici üçlüsünü normal kabul et (token gerekir)",
-    en: "Approve only this fp + event class + qualifier tuple as normal (requires token)",
+    tr: "Yalnız bu fp + event sınıfı + niteleyici üçlüsünü normal kabul eden kalıcı güven kararı ver (token gerekir; geri alınabilir)",
+    en: "Persistently trust only this exact fp + event class + qualifier tuple as normal (requires token; revocable)",
   },
-  "novelty.approveClass": { tr: "Tüm sınıf", en: "Whole class" },
-  "novelty.approveClassTitle": {
-    tr: "Bu executable kimliği için event sınıfının tüm niteleyicilerini normal kabul et — geniş onaydır (token gerekir)",
-    en: "Approve every qualifier in this event class for this executable identity — broad approval (requires token)",
+  "novelty.unapprove": { tr: "Onayı kaldır", en: "Revoke approval" },
+  "novelty.unapproveTitle": {
+    tr: "Bu exact davranış için verilen normal kabulünü geri al (token gerekir)",
+    en: "Revoke the normal decision for this exact behavior (requires token)",
   },
-  "novelty.approved": { tr: "onaylı", en: "approved" },
-  "novelty.classApproved": { tr: "sınıf onaylı", en: "class approved" },
   "novelty.reset": { tr: "Kayıtları sıfırla", en: "Reset records" },
   "novelty.resetTitle": {
     tr: "Tüm executable kimliği, öğrenme ve onay kayıtlarını sil (token gerekir)",
@@ -556,11 +510,6 @@ const dict = {
     tr: "Panellerin backend'den veri çekme sıklığı.",
     en: "How often panels poll the backend for data.",
   },
-  "set.baseline": { tr: "Profil anomalilerini göster", en: "Show profile anomalies" },
-  "set.baselineDesc": {
-    tr: "Davranış profili motoru, profil dışına çıkan her süreci işaretler; normal sistem süreçlerinde gürültülü olabilir. Kapatınca Anomaliler'de yalnız Sigma + LOLBin alarmları kalır (motor arka planda çalışmaya devam eder — yalnız görünüm filtresi).",
-    en: "The behavior profile engine flags any process that strays from its profile; it can be noisy for normal system processes. When off, only Sigma + LOLBin alerts remain in Anomalies (the engine keeps running — this is a display filter only).",
-  },
   "set.defaultNav": { tr: "Açılış görünümü", en: "Startup view" },
   "set.defaultNavDesc": {
     tr: "Arayüz açıldığında gösterilecek ilk sekme.",
@@ -579,11 +528,6 @@ const dict = {
 
   /* --- Ayarlar: backend (token gerektirir) --- */
   "set.backendSection": { tr: "Sunucu ayarları (token gerekir)", en: "Server settings (token required)" },
-  "set.baselineEngine": { tr: "Davranış profili motoru", en: "Behavior profile engine" },
-  "set.baselineEngineDesc": {
-    tr: "Kapatınca öğrenme ve sapma tespiti tamamen durur (Sigma ve statik kurallar çalışmaya devam eder). Tespit davranışını değiştirdiği için üst çubuktaki aksiyon token'ı gerekir; durum sunucuda saklanır, restart'ta korunur.",
-    en: "Turning this off fully stops learning and deviation detection (Sigma and static rules keep running). It changes detection behavior, so the action token from the top bar is required; the state is stored server-side and survives restarts.",
-  },
   "set.autoSuspend": { tr: "Oto-tepki (auto-suspend)", en: "Auto-response (auto-suspend)" },
   "set.autoSuspendDesc": {
     tr: "Açıkken yüksek-güven sinyallerde hedef süreç otomatik dondurulur — öldürülmez, panelden Sürdür ile geri alınır. Token gerekir.",
@@ -617,7 +561,6 @@ export type TKey = keyof typeof dict
 export type NavPref =
   | "dashboard"
   | "alerts"
-  | "baseline"
   | "novelty"
   | "tree"
   | "network"
@@ -627,7 +570,6 @@ export type NavPref =
 export type Prefs = {
   lang: Lang
   pollMs: number
-  showBaseline: boolean
   minSev: Severity // Anomaliler panelinde gösterilecek en düşük önem
   defaultNav: NavPref
   feedLimit: number // kernel event akışındaki satır sayısı
@@ -637,7 +579,6 @@ export type Prefs = {
 export const defaultPrefs: Prefs = {
   lang: "tr",
   pollMs: 5000,
-  showBaseline: true,
   // "low" Sigma kuralları (Curl Usage gibi) av amaçlıdır ve sık tetiklenir;
   // panel varsayılanı orta+ — düşükler timeline'da durur, Ayarlar'dan açılır.
   minSev: "medium",

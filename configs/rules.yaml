@@ -2,14 +2,6 @@
 # EMBRA statik kural listesi: process profilleri + LOLBin kombinasyonları.
 # Bu dosya öğrenmeden bağımsızdır ve her zaman çalışır.
 
-learning:
-  min_uptime_minutes: 30
-  reject_if_lolbin_active: true
-  # DEPRECATED/no-op: baseline alarmları kapalı; geriye uyum için parse edilir.
-  min_deviation_syscalls: 2
-  # DEPRECATED/no-op: baseline alarmları kapalı; geriye uyum için parse edilir.
-  ignore_processes: []
-
 # Tekrarlayan telemetri bastırıcısı: pencere içinde aynı olayın (aynı
 # ebeveynin aynı binary'yi spawn etmesi, aynı hedefe tekrar connect…)
 # yalnız ilki timeline'a düşer; tekrar sayısı bir sonraki geçen olayda

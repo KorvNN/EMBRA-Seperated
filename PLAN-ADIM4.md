@@ -111,8 +111,8 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
   bounded queue ile; queue dolarsa/flush hatasında health'e yansır ve durum
   `error` üretir. Event başına goroutine/timer açılmaz.
 - **API:** `GET /api/novelty` (fp + davranış listesi, durumlar);
-  `POST /api/novelty/approve` **(fp, class, qualifier) üçlüsü** (token-korumalı);
-  wildcard onay (`qualifier:"*"`) ayrı, panelde açıkça görünür bir işlem;
+  `POST /api/novelty/approve|unapprove` **exact (fp, class, qualifier) üçlüsü**
+  (token-korumalı); geniş wildcard sınıf onayı API/UI yüzeyinde yasaktır;
   `POST /api/novelty/reset` (token-korumalı; corrupt'tan çıkışın tek yolu).
 
 ## 3. Scoring motoru (internal/score — saf paket) + NORMATİF TABLO
@@ -197,11 +197,11 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
 - **Shadow (varsayılan):** severity DEĞİŞMEZ; `shadow_severity`+`novelty`
   alanları yazılır. `scripts/novelty-report.sh`: sınıf bazında kaç event kaç
   kademe değişecekti + `fp_mismatch` oranı + store sağlığı.
-- **Aktivasyon kapısı (Rock E — bu planla BAŞLAMAZ):** `EMBRA_SCORING=active`
-  + zorunlu probe'lar attach + **rolling drop penceresi** temiz (mevcut health
-  anlık-toplam sayaç; pencereli izleme Rock E'nin açık bağımlılığı) +
-  `fp_mismatch` eşik altı. Degraded'a düşerse oturum boyu shadow'a döner,
-  panelde görünür.
+- **Aktivasyon kapısı (Rock E, opt-in):** `EMBRA_SCORING=active` + zorunlu
+  probe'lar attach + kalıcı/sağlıklı novelty store + **60s temiz rolling health
+  penceresi** + `fp_mismatch` eşik altı. Bus/read/decode/ring kaybı veya kapı
+  bozulması halinde oturum boyu shadow fallback latch olur; restart olmadan
+  yeniden active olmaz. Varsayılan hâlâ shadow'dur.
 - UI: event detayında novelty rozeti (yeni/öğreniliyor/normal); `/api/novelty`
   paneli (onay butonu, mevcut token akışı).
 
@@ -249,7 +249,7 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
    karantina) + `/api/novelty*` uçları + health entegrasyonu. Proof: bozuk
    dosya karantinası, restart-sonrası durum, onay akışı, LRU.
    **Durum (2026-08-03):** tamamlandı; bounded/coalescing disk worker,
-   fail-safe queue/flush error, exact+wildcard onay ve reset dahil proof
+   fail-safe queue/flush error, exact onay/geri alma ve reset dahil proof
    senaryoları race testli. Main varsayılan yolu root'ta
    `/var/lib/embra/novelty.json`, kullanıcıda `~/.local/state/embra/novelty.json`;
    event/scoring bağlantısı bağımlılık gereği D1'de etkinleşecek.
@@ -271,18 +271,24 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
    Proof: rapor örnek çıktısı; `npx tsc && npm run lint && npm run build`.
    **Durum (2026-08-03):** tamamlandı; rapor canonical→shadow kademe etkisini
    sınıf ve geçiş bazında, fp mismatch yüzdesi ve store health ile veriyor.
-   Kimlik & Yenilik paneli exact/wildcard onay + kontrollü reset sunuyor;
+   Scoring Denetimi paneli exact onay/geri alma + kontrollü reset sunuyor;
    feed ve süreç event detaylarında novelty rozeti görünür. Lint/production
    build ve canlı API'ye karşı 1s script smoke testi geçti; tam shadow veri
    görünümü yeni binary restart'ından sonra doğrulanacak.
 8. **Rock E — aktivasyon:** Adım 3 FP/TP ölçümü + rolling-health penceresi
    ön şart; ayrı karar noktası.
+   **Durum (2026-08-03):** tamamlandı; `shadow|active`, warming, active ve
+   session-latched fallback durum makinesi; legacy severity audit alanı;
+   zorunlu probe/store/telemetri/fp kapıları; health API ve UI görünürlüğü
+   eklendi. Tam kalite/race/build geçti; canlı 60s warming→active ve güvenli
+   namespace eventinde legacy high→canonical critical uygulaması kanıtlandı.
+   Çok-host ölçüm varsayılanı active yapma kararının önkoşulu olarak kalır.
 
 ## 7. Non-goals
 - Ağ/dosya nesne yeniliği ("ilk kez şu IP'ye") — PLAN.md kapsam-dışı ile aynı.
 - Kernel-tarafı dev/ino yakalama, build-id/digest — Adım 5+/LSM (aktivasyon
   güveni için istenirse Rock E öncesi yeniden değerlendirilir).
-- Baseline UI kaldırma (emekli ama görünür).
+- Eski syscall-baseline UI/backend kaldırma (2026-08-03 tamamlandı).
 - mass_delete puanlaması (preserve listesinde; ayrı iş).
 
 ## 8. Kalibrasyon parametreleri (Adım 3 ölçümü ayarlar)

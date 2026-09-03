@@ -70,26 +70,28 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 | `EMBRA_ADDR` | `:8080` | HTTP dinleme adresi |
 | `EMBRA_DB` | `<home>/embra.db` | SQLite timeline yolu |
 | `EMBRA_NOVELTY_STORE` | root: `/var/lib/embra/novelty.json`; kullanıcı: `~/.local/state/embra/novelty.json` | novelty öğrenme/onay store yolu; dosya `0600` ve atomik yazılır |
+| `EMBRA_SCORING` | `shadow` | `shadow` gerçek severity'yi korur; `active` sağlık kapısından sonra novelty skorunu gerçek severity'ye uygular |
+| `EMBRA_SCORING_HEALTH_WINDOW` | `60s` | active öncesi temiz telemetri warming penceresi (Go duration) |
+| `EMBRA_SCORING_MAX_FP_MISMATCH_RATE` | `0` | active/fallback kapısındaki izin verilen fp mismatch oranı (`0..1`; varsayılan herhangi bir mismatch'te fallback) |
 | `EMBRA_HOME` | otomatik | kök dizin (configs/, frontend/out burada aranır) |
-| `EMBRA_TOKEN` | oturumluk üretilir | müdahale, alarm temizleme ve baseline yönetim uçları için |
+| `EMBRA_TOKEN` | oturumluk üretilir | müdahale, alarm temizleme ve novelty yönetim uçları için |
 | `EMBRA_AUTO_SUSPEND` | kapalı | `1` ise yüksek-güven sinyalde (korelasyon zincirleri + `mass_delete`) süreci otomatik `SIGSTOP` ile dondurur. Geri dönülebilir — panelden **Sürdür (SIGCONT)**. Varsayılan **kapalı** ("izler ve önerir" felsefesinin opt-in istisnası) |
 | `EMBRA_EVENT_LOG` | — | `1` ise `-events` ile aynı (canlı akış) |
 | `EMBRA_TETRAGON_LOG` | — | opsiyonel Tetragon getevents JSON akış yolu |
 | `EMBRA_ABUSECH_KEY` | — | abuse.ch Auth-Key (feed indirmesi kimlik isterse) |
 | `EMBRA_THREATLIST` | — | ek zararlı IP listesi dosyası (satır başına IP) |
 
-Dinamik baseline gürültü ayarları `configs/rules.yaml` içindeki `learning`
-bölümündedir: `min_deviation_syscalls` alarm için gereken en az yeni syscall
-sayısını, `ignore_processes` ise yalnız baseline sapmasından muaf süreç adlarını
-belirler. Bu muafiyetler statik profil, Sigma ve korelasyon tespitlerini kapatmaz.
+Eski process-adı→syscall-kümesi baseline modeli emekli edilmiştir. Davranış
+yeniliği `EMBRA_NOVELTY_STORE` içindeki executable fingerprint tabanlı store'da
+tutulur; statik process profilleri ve LOLBin kuralları `configs/rules.yaml` içindedir.
 
 ## HTTP API
 
 Okuma uçları:
 
 ```
-GET /api/health · /api/tree · /api/connections · /api/alerts · /api/baseline ·
-    /api/baseline/export · /api/events · /api/novelty · /api/hardening · /api/system ·
+GET /api/health · /api/tree · /api/connections · /api/alerts ·
+    /api/events · /api/novelty · /api/hardening · /api/system ·
     /api/threat · /api/threat/lookup?ip=… · /api/respond
 ```
 
@@ -106,21 +108,37 @@ farkı da saldırı kanıtı sayılmaz; hedef PID fd'si eşleşmiyorsa `unverifi
 olur. `novelty_store` alanı `ok`, `disabled`, `error` veya
 `corrupt` değerini; `novelty` nesnesi kuyruk, flush, LRU ve kayıt sayaçlarını
 taşır. `error/corrupt` genel health durumunu `degraded` yapar.
+`scoring` nesnesi `requested`, `effective`, `state` (`shadow`, `warming`,
+`active`, `fallback`), kalan warming süresi ve fallback nedenini taşır.
+Fallback genel health'i `degraded` yapar ve oturum boyunca kilitlidir.
 
 `GET /api/novelty`, fingerprint ve davranış kayıtlarını durumlarıyla listeler.
 Bozuk store başlangıçta `.corrupt-<timestamp>` adına karantinaya alınır ve
 öğrenme durur; yalnız token-korumalı novelty reset yeni, boş şema oluşturur.
-Shadow scoring aktiftir: puanlanan event'ler `base_severity`, `novelty`,
-`novelty_delta` ve `shadow_severity` taşır; canonical `severity` aktivasyon
-kapısına kadar değişmez. Arayüzde **Kimlik & Yenilik** paneli store sağlığını,
-öğrenilen davranışları ve exact/class-geneli onayları gösterir.
+Puanlanan event'ler `legacy_severity`, `base_severity`, `novelty`,
+`novelty_delta`, `shadow_severity`, `score_mode` ve `score_state` taşır.
+Shadow'da canonical `severity` korunur; active'de `shadow_severity` canonical
+değer olur. Arayüz üst çubuğu ve **Scoring Denetimi** paneli effective modu,
+warming'i veya fallback nedenini gösterir.
+
+Aktif modu bilinçli olarak başlatmak için (`sudo` ortamı temizlediğinden `env`
+aynı komutta verilmelidir):
+
+```bash
+sudo env EMBRA_SCORING=active ./bin/embra
+```
+
+Başlangıçta effective mod `shadow/warming` görünür. Varsayılan 60 saniyede
+probe'lar, kalıcı novelty store, bus/read/decode/ring sayaçları ve fp mismatch
+kapısı temiz kalırsa `active` olur. Sonradan bütünlük kaybı görülürse aynı
+oturumda `fallback` ile shadow'a döner; sorun giderilip restart edilmeden tekrar
+active olmaz.
 
 Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
 ```
-POST /api/kill · /api/suspend · /api/resume · /api/baseline/approve ·
-     /api/baseline/unapprove · /api/baseline/import · /api/baseline/enable ·
-     /api/baseline/reset · /api/novelty/approve · /api/novelty/reset ·
+POST /api/kill · /api/suspend · /api/resume ·
+     /api/novelty/approve · /api/novelty/unapprove · /api/novelty/reset ·
      /api/alerts/clear · /api/respond/enable
 ```
 
@@ -141,14 +159,23 @@ Shadow etkisini bir gözlem penceresinde raporlamak için:
 ./scripts/novelty-report.sh 300
 ```
 
-Çıktı event sınıfı başına canonical→shadow önem geçişlerini/kademe farklarını,
-fingerprint mismatch oranını ve novelty store sağlığını birlikte verir.
+Çıktı event sınıfı başına legacy→shadow önem geçişlerini/kademe farklarını,
+effective scoring modunu, fingerprint mismatch oranını ve novelty store
+sağlığını birlikte verir. Uzun gözlemde her 30 saniyede kalan süre yazılır.
+
+Gerçek syscall dönüşünü ham collector event'iyle karşılaştıran güvenli doğrulama:
+
+```bash
+./scripts/validate-coverage.sh -output artifacts/validation/local.json
+```
+
+Kapsam ve kanıt seviyeleri: [`VALIDATION.md`](VALIDATION.md).
 
 ## Mimari (özet)
 
 ```
 eBPF (bpf/) ─ring buffer─► collector'lar ──► event bus ──┬─► SQLite timeline
-  execmon / netmon / dnsmon                              ├─► rules engine (baseline)
+  execmon / netmon / dnsmon                              ├─► rules engine (statik/LOLBin)
                                                          ├─► detect (Sigma) + correlate
                                                          └─► HTTP API ──► Next.js UI
 ```

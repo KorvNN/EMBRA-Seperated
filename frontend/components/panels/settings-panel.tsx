@@ -1,18 +1,15 @@
 "use client"
 
 // Ayarlar: arayüz tercihleri (dil, yenileme aralığı, anomali filtreleri,
-// açılış görünümü…) client-side (localStorage) tutulur. "Sunucu ayarları"
-// bölümü tek istisnadır: davranış profili motoru aç/kapat backend'e gider
-// ve tespit davranışını değiştirdiği için aksiyon token'ı ister.
+// açılış görünümü…) client-side (localStorage) tutulur. Oto-tepki sunucu
+// ayarıdır ve tespit davranışını değiştirdiği için aksiyon token'ı ister.
 
 import { useCallback, useEffect, useState } from "react"
 import { Settings, RotateCcw, ServerCog } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n, type Lang, type NavPref, type TKey } from "@/lib/i18n"
 import {
-  getBaseline,
   getRespond,
-  setBaselineEnabled,
   setRespondEnabled,
   validToken,
   type Severity,
@@ -110,7 +107,6 @@ const feedLimits = [120, 250, 500]
 const navOptions: NavPref[] = [
   "dashboard",
   "alerts",
-  "baseline",
   "novelty",
   "tree",
   "network",
@@ -126,38 +122,16 @@ const sevOptions: { id: Severity; key: TKey }[] = [
 
 export function SettingsPanel({ token }: { token: string }) {
   const { t, prefs, setPref, resetPrefs } = useI18n()
-  // Sunucu tarafı durum: davranış profili motoru açık mı.
-  const [engineOn, setEngineOn] = useState<boolean | null>(null)
-  const [engineMsg, setEngineMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // Sunucu tarafı durum: oto-tepki (auto-suspend) açık mı.
   const [autoSuspendOn, setAutoSuspendOn] = useState<boolean | null>(null)
   const [respondMsg, setRespondMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [initSys, setInitSys] = useState(initSystems[0].id)
 
   useEffect(() => {
-    getBaseline()
-      .then((s) => setEngineOn(s.enabled))
-      .catch(() => setEngineOn(null))
     getRespond()
       .then((s) => setAutoSuspendOn(s.enabled))
       .catch(() => setAutoSuspendOn(null))
   }, [])
-
-  const toggleEngine = useCallback(
-    async (on: boolean) => {
-      const tk = token.trim()
-      if (!tk) return setEngineMsg({ ok: false, text: t("page.noToken") })
-      if (!validToken(tk)) return setEngineMsg({ ok: false, text: t("page.badToken") })
-      try {
-        const r = await setBaselineEnabled(on, tk)
-        setEngineMsg({ ok: r.success, text: r.message || t("page.noHttp") })
-        if (r.success) setEngineOn(on)
-      } catch (e) {
-        setEngineMsg({ ok: false, text: `${t("page.reqFail")} ${e}` })
-      }
-    },
-    [token, t],
-  )
 
   const toggleAutoSuspend = useCallback(
     async (on: boolean) => {
@@ -235,10 +209,6 @@ export function SettingsPanel({ token }: { token: string }) {
           ))}
         </Row>
 
-        <Row label={t("set.baseline")} desc={t("set.baselineDesc")}>
-          {onOff(prefs.showBaseline, (v) => setPref("showBaseline", v))}
-        </Row>
-
         <Row label={t("set.minSev")} desc={t("set.minSevDesc")}>
           {sevOptions.map((o) => (
             <Chip key={o.id} active={prefs.minSev === o.id} onClick={() => setPref("minSev", o.id)}>
@@ -256,19 +226,6 @@ export function SettingsPanel({ token }: { token: string }) {
           <ServerCog className="size-4 text-primary" aria-hidden />
           <h3 className="text-sm font-semibold text-foreground">{t("set.backendSection")}</h3>
         </div>
-
-        <Row label={t("set.baselineEngine")} desc={t("set.baselineEngineDesc")}>
-          {engineOn === null ? (
-            <span className="text-xs text-muted-foreground">{t("common.loading")}</span>
-          ) : (
-            onOff(engineOn, toggleEngine)
-          )}
-        </Row>
-        {engineMsg && (
-          <p className={cn("pb-2 text-[11px]", engineMsg.ok ? "text-[#15803d]" : "text-destructive")}>
-            {engineMsg.text}
-          </p>
-        )}
 
         <Row label={t("set.autoSuspend")} desc={t("set.autoSuspendDesc")}>
           {autoSuspendOn === null ? (

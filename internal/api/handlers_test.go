@@ -18,7 +18,7 @@ import (
 	"embra/internal/event"
 	"embra/internal/novelty"
 	"embra/internal/respond"
-	"embra/internal/rules"
+	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/threat"
 )
@@ -67,7 +67,7 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
 func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b := bus.New()
 	probes := []ebpf.ProbeStatus{{Group: "sched", Name: "exec", Required: true, Attached: true}}
-	rec := serve(HealthHandler(b, probes, nil, nil), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(b, probes, nil, nil, nil), http.MethodGet, "/api/health", "")
 	var initial map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	if rec.Code != http.StatusOK || initial["status"] != "ok" || initial["dropped_deliveries"] != float64(0) {
 		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
 	}
-	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops", "fingerprint", "novelty_store", "novelty"} {
+	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops", "fingerprint", "novelty_store", "novelty", "scoring"} {
 		if _, ok := initial[field]; !ok {
 			t.Fatalf("yeni alan eksik: %s (%s)", field, rec.Body.String())
 		}
@@ -85,7 +85,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b.Subscribe(1)
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
-	rec = serve(HealthHandler(b, probes, nil, nil), http.MethodGet, "/api/health", "")
+	rec = serve(HealthHandler(b, probes, nil, nil, nil), http.MethodGet, "/api/health", "")
 	var dropped map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &dropped); err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestHealthHandlerReportsFingerprintStats(t *testing.T) {
 		unknown:      5,
 		evictions:    6,
 	}
-	rec := serve(HealthHandler(bus.New(), nil, nil, nil, stats), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), nil, nil, nil, nil, stats), http.MethodGet, "/api/health", "")
 	var got struct {
 		Fingerprint fingerprintSummary `json:"fingerprint"`
 	}
@@ -158,7 +158,7 @@ func TestHealthHandlerReportsFingerprintStats(t *testing.T) {
 func TestHealthHandlerReportsNoveltyFailure(t *testing.T) {
 	noveltyStore := novelty.New(novelty.Config{})
 	noveltyStore.SetError(errors.New("disk"))
-	rec := serve(HealthHandler(bus.New(), nil, nil, noveltyStore), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), nil, nil, noveltyStore, nil), http.MethodGet, "/api/health", "")
 	var got struct {
 		Status       string         `json:"status"`
 		NoveltyStore string         `json:"novelty_store"`
@@ -169,6 +169,45 @@ func TestHealthHandlerReportsNoveltyFailure(t *testing.T) {
 	}
 	if got.Status != "degraded" || got.NoveltyStore != "error" || got.Novelty.Error == "" {
 		t.Fatalf("novelty hatası health'e yansımadı: %+v", got)
+	}
+}
+
+func TestHealthHandlerReportsScoringMode(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	mode := scoring.NewModeController(scoring.ModeConfig{
+		Requested: scoring.ModeActive, HealthWindow: time.Second, Now: func() time.Time { return now },
+	})
+	healthy := scoring.HealthSnapshot{
+		RequiredProbesHealthy: true, NoveltyStatus: "ok", NoveltyPersisted: true,
+	}
+	mode.Observe(healthy)
+	now = now.Add(time.Second)
+	mode.Observe(healthy)
+	rec := serve(HealthHandler(bus.New(), nil, nil, nil, mode), http.MethodGet, "/api/health", "")
+	var got struct {
+		Scoring scoring.ModeStatus `json:"scoring"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Scoring.Requested != scoring.ModeActive || got.Scoring.Effective != scoring.ModeActive || got.Scoring.State != scoring.StateActive {
+		t.Fatalf("scoring mode health'e yansımadı: %+v", got.Scoring)
+	}
+}
+
+func TestHealthHandlerScoringFallbackIsDegraded(t *testing.T) {
+	mode := scoring.NewModeController(scoring.ModeConfig{Requested: scoring.ModeActive})
+	mode.Observe(scoring.HealthSnapshot{})
+	rec := serve(HealthHandler(bus.New(), nil, nil, nil, mode), http.MethodGet, "/api/health", "")
+	var got struct {
+		Status  string             `json:"status"`
+		Scoring scoring.ModeStatus `json:"scoring"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "degraded" || got.Scoring.State != scoring.StateFallback {
+		t.Fatalf("scoring fallback health degraded değil: %+v", got)
 	}
 }
 
@@ -191,11 +230,25 @@ func TestNoveltyHandlersViewApproveAndReset(t *testing.T) {
 
 	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
 		`{"fp":"1:2:3@4","class":"file_open","qualifier":"*"}`)
+	if got := decodeAction(t, rec); rec.Code != http.StatusBadRequest || got.Success {
+		t.Fatalf("wildcard approve kabul edildi: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
+		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
 	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
-		t.Fatalf("wildcard approve başarısız: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("exact approve başarısız: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if state := store.Lookup(key, true); state != novelty.StateNormal {
-		t.Fatalf("API wildcard onayı uygulanmadı: %q", state)
+		t.Fatalf("API exact onayı uygulanmadı: %q", state)
+	}
+	rec = serve(NoveltyUnapproveHandler(store), http.MethodPost, "/api/novelty/unapprove",
+		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
+	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
+		t.Fatalf("exact unapprove başarısız: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if state := store.Lookup(key, true); state != novelty.StateNovel {
+		t.Fatalf("API onay kaldırma uygulanmadı: %q", state)
 	}
 
 	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve", `{}`)
@@ -205,7 +258,7 @@ func TestNoveltyHandlersViewApproveAndReset(t *testing.T) {
 
 	store.SetError(errors.New("flush"))
 	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
-		`{"fp":"1:2:3@4","class":"file_open","qualifier":"*"}`)
+		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("hatalı store approve kabul etti: %d", rec.Code)
 	}
@@ -223,7 +276,7 @@ func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 		{Name: "required", Required: true, Attached: true},
 		{Name: "optional", Attached: false, Err: "yok"},
 	}
-	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, nil, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, nil, nil, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
 	var got struct {
 		Status       string       `json:"status"`
 		Probes       probeSummary `json:"probes"`
@@ -492,54 +545,5 @@ func TestRespondHandlers(t *testing.T) {
 	rec = serve(RespondEnableHandler(rsp), http.MethodPost, "/api/respond/enable", `{`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bozuk JSON status = %d", rec.Code)
-	}
-}
-
-func TestBaselineImportExportAndEnable(t *testing.T) {
-	eng := rules.New(nil)
-	data := `{"ready":true,"baseline":{"curl":["connect","execve"]},"approved":{}}`
-	rec := serve(BaselineImportHandler(eng), http.MethodPost, "/api/baseline/import?mode=replace", data)
-	got := decodeAction(t, rec)
-	if rec.Code != http.StatusOK || !got.Success {
-		t.Fatalf("baseline import başarısız: status=%d body=%+v", rec.Code, got)
-	}
-
-	rec = serve(BaselineHandler(eng), http.MethodGet, "/api/baseline", "")
-	var status rules.BaselineStatus
-	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
-		t.Fatal(err)
-	}
-	if !status.Ready || len(status.Processes) != 1 || status.Processes[0].Name != "curl" {
-		t.Fatalf("import snapshot'a yansımadı: %+v", status)
-	}
-	if status.AlarmsEnabled || !strings.Contains(rec.Body.String(), `"alarms_enabled":false`) {
-		t.Fatalf("baseline alarm durumu sözleşmede false olmalı: %+v body=%s", status, rec.Body.String())
-	}
-	for _, field := range []string{`"enabled"`, `"ready"`, `"learning_elapsed_sec"`, `"learning_total_sec"`, `"persisted"`, `"processes"`} {
-		if !strings.Contains(rec.Body.String(), field) {
-			t.Fatalf("mevcut baseline alanı kayboldu: %s body=%s", field, rec.Body.String())
-		}
-	}
-
-	rec = serve(BaselineExportHandler(eng), http.MethodGet, "/api/baseline/export", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), "baseline.json") ||
-		!strings.Contains(rec.Body.String(), `"curl"`) {
-		t.Fatalf("export hatalı: status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
-	}
-
-	rec = serve(BaselineEnableHandler(eng), http.MethodPost, "/api/baseline/enable", `{"enabled":false}`)
-	got = decodeAction(t, rec)
-	if rec.Code != http.StatusOK || !got.Success || eng.BaselineSnapshot().Enabled {
-		t.Fatalf("baseline kapatılamadı: status=%d body=%+v", rec.Code, got)
-	}
-}
-
-func TestBaselineImportRejectsInvalidMode(t *testing.T) {
-	eng := rules.New(nil)
-	data := `{"ready":true,"baseline":{"curl":["connect"]},"approved":{}}`
-	rec := serve(BaselineImportHandler(eng), http.MethodPost, "/api/baseline/import?mode=merge", data)
-	got := decodeAction(t, rec)
-	if rec.Code != http.StatusBadRequest || got.Success {
-		t.Fatalf("geçersiz mod kabul edildi: status=%d body=%+v", rec.Code, got)
 	}
 }

@@ -7,7 +7,6 @@ package rules
 
 // Config, configs/rules.yaml dosyasının tamamını temsil eder.
 type Config struct {
-	Learning   Learning           `yaml:"learning"`
 	Noise      Noise              `yaml:"noise"`
 	ThreatFeed ThreatFeed         `yaml:"threat_feed"`
 	Profiles   map[string]Profile `yaml:"profiles"`
@@ -26,14 +25,6 @@ type ThreatFeed struct {
 // WindowSeconds: 0/eksik = varsayılan kullanılır, negatif = filtre kapalı.
 type Noise struct {
 	WindowSeconds int `yaml:"window_seconds"`
-}
-
-// Learning, dinamik baseline öğrenme parametreleri.
-type Learning struct {
-	MinUptimeMinutes     int      `yaml:"min_uptime_minutes"`
-	RejectIfLolbinActive bool     `yaml:"reject_if_lolbin_active"`
-	MinDeviationSyscalls int      `yaml:"min_deviation_syscalls"`
-	IgnoreProcesses      []string `yaml:"ignore_processes"`
 }
 
 // Profile, bilinen bir process için beklenen/yasak syscall kümeleri.
@@ -63,15 +54,14 @@ type Alert struct {
 	User     string   `json:"user"`
 	Reason   string   `json:"reason"`
 	Severity string   `json:"severity"`
-	Source   string   `json:"source"`   // "profile", "lolbin", "baseline"
+	Source   string   `json:"source"`   // "profile" veya "lolbin"
 	Syscalls []string `json:"syscalls"` // alarmı tetikleyen syscall'lar
 }
 
 // Alert kaynakları.
 const (
-	SourceProfile  = "profile"
-	SourceLolbin   = "lolbin"
-	SourceBaseline = "baseline"
+	SourceProfile = "profile"
+	SourceLolbin  = "lolbin"
 )
 
 // ProcessProfile, motorun değerlendirdiği tek bir sürecin çalışma anı

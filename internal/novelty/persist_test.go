@@ -33,9 +33,8 @@ func TestPersistenceSurvivesRestartWithStrictPermissions(t *testing.T) {
 	store.Observe(Observation{Key: key, Generation: "11:2", Outcome: OutcomeSuccess})
 	clock.Add(35 * time.Second)
 	store.CommitDue()
-	wildcard := Key{Fingerprint: key.Fingerprint, Class: key.Class, Qualifier: "*"}
-	if !store.Approve(wildcard) {
-		t.Fatal("wildcard onayı başarısız")
+	if !store.Approve(key) {
+		t.Fatal("exact onay başarısız")
 	}
 	flushTestStore(t, store)
 
@@ -53,15 +52,15 @@ func TestPersistenceSurvivesRestartWithStrictPermissions(t *testing.T) {
 	reopened := New(Config{PersistPath: path, Now: clock.Now})
 	defer reopened.Close()
 	meta, behaviors := reopened.Snapshot()
-	if len(meta) != 1 || len(behaviors) != 2 {
+	if len(meta) != 1 || len(behaviors) != 1 {
 		t.Fatalf("restart durumu eksik: meta=%d behaviors=%d", len(meta), len(behaviors))
 	}
 	exact := behaviorFor(t, reopened, key)
-	if !exact.Learned || exact.Generations != 2 || exact.Count != 2 {
+	if !exact.Learned || !exact.Approved || exact.Generations != 2 || exact.Count != 2 {
 		t.Fatalf("öğrenilmiş davranış korunmadı: %+v", exact)
 	}
 	if state := reopened.Lookup(key, true); state != StateNormal {
-		t.Fatalf("wildcard onay restart sonrası kayıp: %q", state)
+		t.Fatalf("exact onay restart sonrası kayıp: %q", state)
 	}
 	if health := reopened.Health(); health.Status != healthOK || !health.Persisted {
 		t.Fatalf("restart health yanlış: %+v", health)
@@ -147,19 +146,16 @@ func TestFingerprintLRUEvictsBehaviorAndPersistsBound(t *testing.T) {
 	}
 }
 
-func TestWildcardApprovalCoversClassWithoutLearning(t *testing.T) {
+func TestWildcardApprovalRejected(t *testing.T) {
 	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
 	store := newTestStore(clock)
 	wildcard := Key{Fingerprint: "4:4:4@4", Class: "file_open", Qualifier: "*"}
-	if !store.Approve(wildcard) {
-		t.Fatal("wildcard onayı reddedildi")
+	if store.Approve(wildcard) {
+		t.Fatal("wildcard onayı kabul edildi")
 	}
 	exact := Key{Fingerprint: wildcard.Fingerprint, Class: wildcard.Class, Qualifier: "/etc/shadow"}
-	if state := store.Lookup(exact, true); state != StateNormal {
-		t.Fatalf("wildcard sticky sonucu normal yapmadı: %q", state)
-	}
-	if candidate := store.Observe(Observation{Key: exact, Generation: "40:1", Outcome: OutcomeSuccess}); candidate != "" || store.Pending() != 0 {
-		t.Fatalf("wildcard onaylı davranış öğrenme adayı oldu: %q", candidate)
+	if state := store.Lookup(exact, true); state != StateNovel {
+		t.Fatalf("reddedilen wildcard sticky sonucu değiştirdi: %q", state)
 	}
 }
 

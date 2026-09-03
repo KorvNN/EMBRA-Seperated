@@ -226,6 +226,12 @@ func TestStickyFirstDayAttackNeverAutoLearns(t *testing.T) {
 	if !store.Approve(key) || store.Lookup(key, true) != StateNormal {
 		t.Fatal("kullanıcı onayı sticky davranışı normal yapmadı")
 	}
+	if !store.Unapprove(key) || store.Lookup(key, true) != StateNovel {
+		t.Fatal("exact onay kaldırılınca sticky davranış tekrar novel olmadı")
+	}
+	if store.Unapprove(key) {
+		t.Fatal("olmayan onay ikinci kez kaldırıldı")
+	}
 }
 
 func TestApprovalDoesNotCountAsObservation(t *testing.T) {

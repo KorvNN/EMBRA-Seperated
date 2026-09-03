@@ -51,9 +51,9 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
       yaşam-boyu kuralı kaldırıldı; `curl/wget connect → aynı parent altında
       /tmp|/var/tmp|/dev/shm exec` sıra + parent + pencere korelasyonuna taşındı.
       Normal sibling, farklı parent, loopback ve expiry FP testli (2026-07-11)
-- [x] Baseline backend tuning: `min_deviation_syscalls` eşiği ve
-      `ignore_processes` muafiyeti; yalnız dinamik baseline'ı etkiler, statik/
-      Sigma/korelasyon çalışmaya devam eder. Shipped eşik 2 (2026-07-11)
+- [x] Eski syscall-baseline emekli edildi: gürültülü alarm emisyonundan sonra
+      öğrenme/store/API/UI yüzeyi de kaldırıldı; statik profil/LOLBin/Sigma/
+      korelasyon çalışmaya devam eder (2026-08-03)
 - [ ] **Güvenilir sensör → birleşik davranış motoru** (tam tasarım: [`PLAN.md`](PLAN.md)).
       Bağımsız denetim (Codex, 2026-07-12): en büyük risk tek eksik tespit değil,
       **sessiz eksik telemetri** — `/api/health=healthy` iken probe attach olamamış
@@ -69,12 +69,19 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         Canlı doğrulandı: denied setuid(0) artık critical değil high. Kalan kısım
         Rock A0 ile kapandı (aşağıda, `22f4952`): mount/umount + tüm kalan
         sınıflar exit-korelasyonlu; correlate success-gating eklendi
-  - [x] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı kapalı
-        (ölçüldü: 521→101 medium / 0 gerçek tehdit) (`10d8fa7`). Öğrenme/profil/
-        poisoning korunur; detectDeviations Adım 4 novelty-kaynağı için yerinde;
-        config no-op; `/api/baseline` alarms_enabled:false
-  - [ ] **Adım 3 — Yetkili canlı doğrulama:** 2-3 kernel/distro/container + yük/soak;
-        FP sayısal (olay/host-saat, alarm/host-gün), TP collector'dan başlayan senaryoyla
+  - [x] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı
+        ölçümde 521→101 medium / 0 gerçek tehdit verdiği için önce emisyonu,
+        ardından artık tüketilmeyen öğrenme, `baseline.json`, API ve Davranış
+        Profilleri UI yüzeyi kaldırıldı. Tek davranış öğrenme kaynağı
+        `internal/novelty`; statik profil/LOLBin korunuyor (2026-08-03)
+  - [~] **Adım 3 — Yetkili canlı doğrulama:** V1 ground-truth harness eklendi
+        (`cmd/embra-validate`, `scripts/validate-coverage.sh`): dokuz güvenli
+        senaryoda gerçek syscall return/errno → ham event PID/type/qualifier/
+        outcome/fp karşılaştırması. Saf matcher testli ve probe ground-truth
+        üretimi yerelde doğrulandı; çalışan EMBRA ile canlı rapor bekliyor.
+        Sonraki: kmod/bpf güvenli fixture, detector TP/FP matrisi, 2-3 kernel/
+        distro/container + yük/soak ve alarm/host-gün ölçümü. Ayrıntı:
+        [`docs/VALIDATION.md`](docs/VALIDATION.md) (2026-08-03)
   - [~] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** detaylı uygulama
         sözleşmesi [`PLAN-ADIM4.md`](PLAN-ADIM4.md) — Same Page Meeting'den geçti
         (4 round, 36 bulgu çözüldü, 2026-07-14; log: SAME-PAGE-LOG.md Meeting 2).
@@ -119,8 +126,8 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           `mkdirall`, tmp+fsync+rename+dizin-fsync atomik yazım; tek bounded/coalescing
           flush worker ve disk/kuyruk hatasında fail-safe `error`; bozuk dosyada
           `.corrupt-<ts>` karantinası ve yalnız reset ile çıkış; 4096-fp LRU.
-          `GET /api/novelty`, token-korumalı exact/wildcard approve + reset ve
-          `/api/health.novelty_store` bağlandı. Restart, izin, LRU, wildcard,
+          `GET /api/novelty`, token-korumalı exact approve/unapprove + reset ve
+          `/api/health.novelty_store` bağlandı. Restart, izin, LRU, onay,
           corrupt/reset, flush/queue hata testleri + 20 tekrarlı race koşumu ve
           tam `make check` geçti; canlı restart bekliyor (2026-08-03)
     - [x] **Rock C — saf score motoru:** `internal/score` tek normatif
@@ -141,14 +148,29 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           `make check` ve binary build geçti; canlı restart bekliyor (2026-08-03)
     - [x] **Rock D2 — rapor + UI:** `scripts/novelty-report.sh` canonical→shadow
           severity etkisini event sınıfı/kademe/geçiş bazında, fp mismatch oranı
-          ve novelty store sağlığıyla raporluyor. UI'da Kimlik & Yenilik paneli,
-          exact ve açıkça ayrılmış wildcard sınıf onayı, kontrollü reset ve
+          ve novelty store sağlığıyla raporluyor. UI'da Scoring Denetimi paneli,
+          exact davranış onayı/geri alma, kontrollü reset ve
           event akış/detay novelty rozetleri eklendi. Frontend lint + production
-          build ve 1s canlı rapor smoke testi geçti; çalışan süreç eski binary
-          olduğu için shadow event/store uçtan uca görünümü restart bekliyor
-          (2026-08-03)
-    - [ ] **Rock E — aktivasyon:** Adım 3 çok-host FP/TP ölçümü + rolling-health
-          penceresi sonrası ayrı karar; D2 bunu otomatik başlatmaz
+          build geçti. Canlı 5dk shadow: 592 fp'de 0 mismatch, store hatasız;
+          159 puanlı event'in 155'i aynı, 4 meşru bwrap `namespace/newuser`
+          high→critical bulundu. Script artık uzun gözlemde 30s aralıkla kalan
+          süreyi gösteriyor (2026-08-03)
+    - [x] **Rock E — aktivasyon:** `EMBRA_SCORING=shadow|active` (varsayılan
+          shadow); active istek 60s temiz health warming sonrası canonical
+          severity'yi uygular. Zorunlu probe, kalıcı/sağlıklı novelty store,
+          bus/read/decode/ring kaybı ve fp mismatch oranı kapıları eklendi;
+          bozulmada oturumluk-latched shadow fallback. `legacy_severity`,
+          `score_mode/state`, `/api/health.scoring`, terminal geçiş logu ve
+        topbar/novelty panel durumu görünür. Tam `make check`, repo race,
+          frontend production ve binary build geçti. Canlı 60s warming→active
+          doğrulandı (`748 total / 741 verified / 0 mismatch`, store ok);
+          güvenli `unshare --user` proof'u legacy high → canonical/shadow
+          critical uygulamasını gösterdi. Sekiz fallback nedeni + latch birim
+          ve race testli; varsayılanı active yapma kararı Adım 3 çok-host
+        kalibrasyona bağlı kalıyor (2026-08-03)
+    - [x] **Novelty yönetim daraltması:** eski syscall-baseline UI/backend'i
+          kaldırıldı; geniş `fp+class+*` onayı API/UI'dan kapatıldı. Yalnız exact
+          davranış onayı ve token-korumalı geri alma bırakıldı (2026-08-03)
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
@@ -197,16 +219,14 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [x] baseline (101 medium) — Adım 2 emekliliğiyle kapandı (`10d8fa7`)
   - [ ] health startup/steady drop ayrımı: kümülatif drop sonsuza dek degraded bırakıyor;
         "son ölçümden delta" veya startup vs steady ayrımı raporla
-- [~] Canlı FP taraması: normal masaüstü/sunucu iş yükünde baseline ve Sigma
-      alarm oranını kaydet; gerekli muafiyetleri ölçümle belirle.
-      `scripts/fp-observe.sh` süreli kaynak/kural/baseline raporunu hazırlar;
+- [x] Tarihsel canlı FP taraması: normal masaüstü iş yükünde eski baseline ve
+      Sigma alarm oranı ölçüldü. `scripts/fp-observe.sh` süreli kaynak/kural raporu;
       ilk 5 dk koşum 121 alarm (85 Sigma, 36 baseline) üretti ancak canlı
       simülasyon koşumları aynı pencereye girdi. Sigma'nın çoğu info/low
       discovery/araç görünürlüğü; baseline'da zsh/plasmashell/codex/gitstatusd
       eksik profil gürültüsü görüldü. Rapor severity ve bilinen simülasyon
       alarmlarını artık ayrı sayıyor. Bulgular baseline alarm modelinin yukarıdaki
-      yapısal düzeltmesini gerektiriyor; temiz yeniden-öğrenme koşumu bekliyor
-      (2026-07-12)
+      yapısal emekliliğini gerekçelendirdi (2026-07-12; cleanup 2026-08-03)
 
 ### S5 · Lokal-ajan zaafını kapatma
 Tespit ≠ önleme; gözlemci + kanıt aynı kutuda = tek nokta.
@@ -228,8 +248,8 @@ sağlamlaştırma fazında kapatıldı.
 - [x] `internal/netmon` — connect→event, tekrar sayımı, snapshot izolasyonu,
       severity + threat note/ATT&CK eşleme ve race testi; %70 kapsam (2026-07-11)
 - [x] `internal/api` — threat lookup/durum, event filtreleri, store hata yolu,
-      alarm temizleme, token middleware, responder ve baseline import/export/
-      enable handler testleri (2026-07-11)
+      alarm temizleme, token middleware, responder ve novelty yönetim testleri
+      (eski baseline handler'ları 2026-08-03'te kaldırıldı)
 - [x] `internal/hardening` — SUID/SGID, SSH direktifleri, `ss` port çıktısı,
       özet ve cache parser testleri; komut/parse ayrımı + race testi; %63 kapsam
       (2026-07-11). `sshd -T` etkin-config işi Faz 4'te kalır.
@@ -289,13 +309,13 @@ sağlamlaştırma fazında kapatıldı.
 - **Sigma tespit motoru** — main.go'ya bağlı; **SigmaHQ Linux ruleset gömülü
   (133 kural)**; motor joker/null/bilinmeyen-modifier reddiyle güçlendirildi;
   field-mapping 2000-event replay ile doğrulandı; ParentImage eşlemesi tamam
-- **Anomaliler UI + i18n + Ayarlar** — Sigma+baseline birleşik panel,
+- **Anomaliler UI + i18n + Ayarlar** — Sigma+statik/LOLBin birleşik panel,
   sıralanabilir kolonlar, alarm detay modal'ı, feed duraklat/filtre, TR/EN,
   Ayarlar (dil/yenileme/önem eşiği); önem eşiği varsayılanı orta+; geçmiş
   anomalileri token korumalı olarak temizleme
-- **Davranış profilleri (baseline) yönetimi** — snapshot + onay + disk
-  kalıcılığı + dışa/içe aktarma + motor aç/kapat + "Yeniden öğren" (reset);
-  token korumalı uçlar; canlı doğrulandı
+- **Eski Davranış profilleri (baseline)** — gürültülü syscall-set modeli emekli;
+  runtime öğrenmesi, `baseline.json`, yönetim API'leri ve sayfası kaldırıldı
+  (2026-08-03). Yerini executable kimlikli novelty store aldı.
 - **Gürültü bastırıcı** (`internal/noise`) — pencere içi tekrar tek satıra iner,
   sayı `suppressed` alanında; alarmlar bastırılmaz; çift-listeleme düzeltildi
 - **Ağ & Tehdit UI** — süreç bazlı gruplama + ilk/son görülme saati;

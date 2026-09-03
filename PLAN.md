@@ -54,17 +54,18 @@ Odak: `bpf/*.c` (+ `go generate`), `execmon/secevents.go`.
 - **Proof:** `go test ./internal/collector/execmon/...`; başarılı/başarısız return-code
   tablo testi; korelasyon girdisinde başarı şartı regresyonu; `go generate` + clang.
 
-## Adım 2 — Baseline'ı alarm kaynağından emekli et
-Odak: `internal/rules/engine.go`, `baseline.go`.
-- `detectDeviationsLocked` alarm üretmez (varsayılan kapalı; istenirse shadow/low
-  telemetri). Öğrenme/finalize/poisoning-guard/disk/`/api/baseline` korunur.
+## Adım 2 — Ham-syscall baseline'ını emekli et
+Odak: `internal/rules/engine.go`, API ve dashboard.
+- `process adı → görülen syscall kümesi` öğrenmesi ve sapma alarmı tamamen
+  kaldırıldı. Eski `baseline.json`, yönetim API'leri ve Davranış Profilleri
+  sayfası artık runtime yüzeyi değildir.
 - Ölçüm gerekçesi: `521 medium / 0 gerçek tehdit`. Migrasyon: eski dosya salt-okunur
   yedek + sıfırdan öğren (kırılgan dönüşüm yok); legacy dosyaya dokunulmaz.
-- `min_deviation_syscalls`/`ignore_processes` deprecated/no-op (health/API'de görünür).
-- **Done:** baseline timeline alarmı 0; profiller/handler korunur; statik/lolbin/
-  Sigma/korelasyon/respond değişmez.
-- **Proof:** publisher pozitif-kontrol (statik ulaşır, baseline ulaşmaz); poisoning
-  regresyonu; `/api/baseline` sözleşmesi; `go test ./... && go vet`.
+- `learning`, `min_deviation_syscalls` ve `ignore_processes` config yüzeyi kaldırıldı.
+- **Done:** baseline CPU/disk/API/UI yüzeyi 0; statik profil/LOLBin/Sigma/
+  korelasyon/respond değişmez.
+- **Proof:** statik profil + LOLBin publisher pozitif-kontrolü; sıradan süreçte
+  profil alarmı negatif-kontrolü; `go test ./... && go vet`.
 
 ## Adım 3 — Yetkili canlı doğrulama (gerçek ölçüm)
 Odak: `scripts/`, `docs/`.
@@ -82,8 +83,7 @@ Adım 0 sağlık kapısı.
   exec-time digest/build-id **opsiyonel, Adım 5+/LSM işi** (aktivasyon güveni
   gerektirirse yeniden değerlendirilir); `PID+start_time` yalnız yaşam-döngüsü.
   İçerik değişiminde yeni profil. Detay: PLAN-ADIM4.md.
-- **Puanlama:** yukarıdaki karar tablosu; novelty kaynağı `internal/novelty`
-  (yeni paket; rules'taki emekli baseline profilleri ayrı kalır), enjekte
+- **Puanlama:** yukarıdaki karar tablosu; tek novelty kaynağı `internal/novelty`, enjekte
   arayüzden (execmon→novelty doğrudan bağımlılık yok; store hatası→fail-safe
   base_risk).
 - **Poisoning:** hesaplanan base-sonucu high/critical olan davranış otomatik
@@ -120,8 +120,8 @@ manifestine kaydedilir.
 
 ## Kesişen ilkeler
 - **Fail-closed:** eksik telemetri sağlıklı görünmez; zorunlu probe yoksa scoring aktif olmaz.
-- **Dürüst fallback:** degraded'da syscall-set baseline, kaybolan injection probe'unun
-  EŞDEĞERİ DEĞİL — bu durum panelde açıkça "kapsam düştü" diye gösterilir, "görünürlük
+- **Dürüst fallback:** ham syscall sayacı, kaybolan injection probe'unun EŞDEĞERİ
+  DEĞİL — bu durum panelde açıkça "kapsam düştü" diye gösterilir, "görünürlük
   korundu" DENMEZ.
 - **Ayrı teslimatlar:** telemetri bütünlüğü / başarı semantiği / baseline emekliliği /
   canlı doğrulama / identity-novelty shadow / scoring / yeni kapsam — her biri bağımsız

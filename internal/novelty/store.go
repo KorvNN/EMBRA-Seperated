@@ -283,7 +283,7 @@ func (s *Store) Approve(key Key) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key = normalizeKey(key)
-	if s.closed || s.storeError != nil || !validKey(key) {
+	if s.closed || s.storeError != nil || !validKey(key) || key.Qualifier == "*" {
 		return false
 	}
 	s.touchFingerprintLocked(key.Fingerprint, s.now())
@@ -295,6 +295,24 @@ func (s *Store) Approve(key Key) bool {
 			delete(s.pending, id)
 		}
 	}
+	s.markDirtyLocked()
+	return true
+}
+
+// Unapprove, exact davranış için verilmiş kullanıcı güven kararını geri alır.
+// Öğrenilmiş low/medium davranış kaydı korunur; sticky davranış tekrar novel olur.
+func (s *Store) Unapprove(key Key) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key = normalizeKey(key)
+	if s.closed || s.storeError != nil || !validKey(key) {
+		return false
+	}
+	b := s.behaviors[key]
+	if b == nil || !b.Approved {
+		return false
+	}
+	b.Approved = false
 	s.markDirtyLocked()
 	return true
 }
@@ -469,12 +487,8 @@ func (s *Store) commitDueLocked(now time.Time) int {
 }
 
 func (s *Store) approvedLocked(key Key) bool {
-	if behavior := s.behaviors[key]; behavior != nil && behavior.Approved {
-		return true
-	}
-	wildcard := Key{Fingerprint: key.Fingerprint, Class: key.Class, Qualifier: "*"}
-	behavior := s.behaviors[wildcard]
-	return wildcard != key && behavior != nil && behavior.Approved
+	behavior := s.behaviors[key]
+	return behavior != nil && behavior.Approved && key.Qualifier != "*"
 }
 
 func validFingerprint(fp string) bool {

@@ -48,6 +48,10 @@ func TestFieldsTaxonomy(t *testing.T) {
 			"score_file_severity": "high",
 			"novelty":             "novel",
 			"base_severity":       "medium",
+			"legacy_severity":     "low",
+			"shadow_severity":     "high",
+			"score_mode":          "active",
+			"score_state":         "active",
 			"candidate_key":       "secret-internal-key",
 			"veto_keys":           "one,two",
 		},
@@ -71,7 +75,7 @@ func TestFieldsTaxonomy(t *testing.T) {
 	if f["embra.type"] != event.TypeProcessExec {
 		t.Errorf("ham tip korunmadı: %+v", f)
 	}
-	for _, key := range []string{"embra.fp", "embra.fp_verification", "embra.score_qualifier", "embra.score_file_severity", "embra.novelty", "embra.base_severity", "embra.candidate_key", "embra.veto_keys"} {
+	for _, key := range []string{"embra.fp", "embra.fp_verification", "embra.score_qualifier", "embra.score_file_severity", "embra.novelty", "embra.base_severity", "embra.legacy_severity", "embra.shadow_severity", "embra.score_mode", "embra.score_state", "embra.candidate_key", "embra.veto_keys"} {
 		if _, ok := f[key]; ok {
 			t.Errorf("scoring metadata Sigma yüzeyine sızdı: %s=%q", key, f[key])
 		}

@@ -141,7 +141,8 @@ Bileşenler:
 - **Kendi korelasyonumuz** (Sigma'nın tek-event modelinin ötesi): exec soyağacı
   + zaman penceresi + ağ event zinciri; memfd→exec fileless ve downloader
   bağlantısı→geçici payload exec sıralı zincirleri
-- Baseline anahtarı comm → binary path + parent zinciri; periyodik yeniden öğrenme
+- Eski `comm → syscall kümesi` baseline modeli emekli edildi; kimlikli davranış
+  yeniliği ayrı `internal/novelty` store'unda tutulur
 
 ### Sağlamlaştırma Fazı — "iyi demo" → "güvenilir araç"  🎯 *(mevcut odak — 2026-07-10)*
 Yeni yüzey açmadan önce mevcut yetenekleri sağlamlaştırma fazı. Gerekçe: 8 günde
@@ -168,9 +169,13 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
      drop + decode sayaçları; `/api/health` kernel kaybını yansıtır (canlı doğrulandı).
   2. ✅ **Eylem başarısı** — puanlanan güvenlik sınıflarında entry→exit/return-code
      + outcome (success/denied/failed); korelasyon yalnız başarılı girdiyi alır.
-  3. ✅ **Baseline emekliliği** — ham-syscall alarmı kapalı (521→0); profil yenilik-kaynağı.
-  4. ⬜ **Yetkili canlı doğrulama** — 2-3 kernel/distro/container + yük/soak; FP sayısal,
-     TP collector'dan başlayan senaryoyla.
+  3. ✅ **Baseline emekliliği** — ham-syscall alarmı ve artık tüketilmeyen
+     öğrenme/store/API/UI yüzeyi kaldırıldı (521→0); tek öğrenme kaynağı
+     executable fingerprint'li novelty store.
+  4. 🔨 **Yetkili canlı doğrulama** — dokuz güvenli sınıfta syscall
+     return/errno'yu bağımsız ground truth alıp ham EMBRA event'iyle karşılaştıran
+     V1 harness hazır ([`VALIDATION.md`](VALIDATION.md)); çalışan ajan raporu,
+     detector TP/FP matrisi ve 2-3 kernel/distro/container + yük/soak bekliyor.
   5. 🔨 **Kimlik + novelty scoring** — A1 parmak-izi kimlik primitive'i
      (`device+inode+ctime_ns+mount-ns`, PID generation LRU ve TOCTOU sayaçları)
      kodlandı/race testli ve tek hostta 254 exec'te 0 mismatch/unknown ile canlı
@@ -184,9 +189,13 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
      shadow kablolaması da tamamlandı: mevcut severity korunurken base/novelty/
      delta/shadow breakdown yazılıyor; Sigma+korelasyon alarmı gecikmeli öğrenme
      adaylarını senkron veto ediyor. D2 rapor + UI da tamamlandı: sınıf/kademe
-     bazlı shadow etki raporu, novelty rozetleri ve exact/wildcard onaylı Kimlik
-     & Yenilik paneli hazır. Sırada Adım 3 çok-host ölçüm kapısına bağlı, ayrı
-     Rock E aktivasyon kararı var.
+     bazlı shadow etki raporu, novelty rozetleri ve exact onay/geri-almalı Kimlik
+     & Yenilik paneli hazır. Rock E opt-in aktivasyon yolu da kodlandı:
+     `EMBRA_SCORING=active`, temiz warming penceresi, probe/store/telemetri/fp
+     kapıları ve oturumluk shadow fallback. Canlı warming→active ile gerçek
+     legacy high→canonical critical uygulaması doğrulandı; fallback nedenleri
+     ve latch race testli. Varsayılanı active yapma kararı Adım 3 çok-host
+     ölçümüne bağlı kalıyor; sırada daha geniş kalibrasyon var.
   6. ⬜ **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
      scoring'in önkoşulu değil. Statik/Sigma/korelasyon/oto-tepki etkilenmez.
   *(Canlı FP kataloğunda rootkit_evasion, rawsock, mkfifo/p10k, mount, self-flag,

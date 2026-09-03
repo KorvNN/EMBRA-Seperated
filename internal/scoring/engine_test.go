@@ -38,11 +38,48 @@ func TestPrepareStartsFPAgeAndAnnotatesShadowWithoutMutatingSeverity(t *testing.
 		t.Fatalf("shadow canonical severity'yi değiştirdi: %q", ev.Severity)
 	}
 	if ev.Fields["base_severity"] != "low" || ev.Fields["novelty"] != "novel" ||
-		ev.Fields["novelty_delta"] != "1" || ev.Fields["shadow_severity"] != "medium" {
+		ev.Fields["novelty_delta"] != "1" || ev.Fields["shadow_severity"] != "medium" ||
+		ev.Fields["legacy_severity"] != "low" || ev.Fields["score_mode"] != "shadow" {
 		t.Fatalf("shadow breakdown yanlış: %+v", ev.Fields)
 	}
 	if ev.Fields["candidate_key"] == "" || store.Pending() != 1 {
 		t.Fatalf("success event öğrenme adayı olmadı: %+v pending=%d", ev.Fields, store.Pending())
+	}
+}
+
+func TestPrepareActiveAppliesShadowAndFallbackPreservesLegacy(t *testing.T) {
+	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
+	store := novelty.New(novelty.Config{Now: clock.Now})
+	mode := NewModeController(ModeConfig{
+		Requested: ModeActive, HealthWindow: time.Second, Now: clock.Now,
+	})
+	snapshot := healthySnapshot()
+	mode.Observe(snapshot)
+	clock.Add(time.Second)
+	mode.Observe(snapshot)
+	if !mode.Active() {
+		t.Fatalf("active test gate açılamadı: %+v", mode.Status())
+	}
+	engine := New(store, mode)
+	fp := "11:12:13@14"
+	store.RecordFingerprint(fp)
+	clock.Add(25 * time.Hour)
+	gen := execmon.Generation{PID: 41, StartTime: 410, Fingerprint: fp}
+
+	active := rawSockEvent(fp, novelty.OutcomeSuccess)
+	engine.Prepare(active, gen)
+	if active.Severity != "medium" || active.Fields["legacy_severity"] != "low" ||
+		active.Fields["shadow_severity"] != "medium" || active.Fields["score_mode"] != "active" {
+		t.Fatalf("active shadow severity'yi uygulamadı: %+v", active)
+	}
+
+	snapshot.RingbufDrops = 1
+	mode.Observe(snapshot)
+	fallback := rawSockEvent(fp, novelty.OutcomeSuccess)
+	engine.Prepare(fallback, execmon.Generation{PID: 42, StartTime: 420, Fingerprint: fp})
+	if fallback.Severity != "low" || fallback.Fields["shadow_severity"] != "medium" ||
+		fallback.Fields["score_mode"] != "shadow" || fallback.Fields["score_state"] != "fallback" {
+		t.Fatalf("fallback canonical severity'yi korumadı: %+v", fallback)
 	}
 }
 

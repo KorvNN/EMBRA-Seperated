@@ -14,9 +14,16 @@ import (
 
 type Engine struct {
 	store *novelty.Store
+	mode  *ModeController
 }
 
-func New(store *novelty.Store) *Engine { return &Engine{store: store} }
+func New(store *novelty.Store, mode ...*ModeController) *Engine {
+	engine := &Engine{store: store}
+	if len(mode) > 0 {
+		engine.mode = mode[0]
+	}
+	return engine
+}
 
 // Prepare implements execmon.Scorer. Process exec starts fingerprint age;
 // whitelisted security events receive shadow fields and success-only learning.
@@ -42,10 +49,17 @@ func (e *Engine) Prepare(ev *event.Event, generation execmon.Generation) {
 	}
 	state := e.store.Lookup(key, policy.Sticky)
 	shadow, breakdown := score.Apply(policy, string(state))
+	mode := e.mode.Status()
+	ev.Fields["legacy_severity"] = ev.Severity
 	ev.Fields["base_severity"] = string(breakdown.BaseSeverity)
 	ev.Fields["novelty"] = breakdown.Novelty
 	ev.Fields["novelty_delta"] = strconv.Itoa(breakdown.NoveltyDelta)
 	ev.Fields["shadow_severity"] = string(shadow)
+	ev.Fields["score_mode"] = string(mode.Effective)
+	ev.Fields["score_state"] = string(mode.State)
+	if mode.Effective == ModeActive {
+		ev.Severity = string(shadow)
+	}
 
 	candidate := e.store.Observe(novelty.Observation{
 		Key:        key,

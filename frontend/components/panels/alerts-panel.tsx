@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { ScrollText, ShieldCheck, PauseCircle, Skull, ChevronUp, ChevronDown, BadgeCheck, Trash2 } from "lucide-react"
+import { ScrollText, ShieldCheck, PauseCircle, Skull, ChevronUp, ChevronDown, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { normalizeSeverity, sevBadgeStyle, type Alert, type ProcessNode } from "@/lib/api"
 import { alertMessage, fmtTime } from "@/lib/events"
@@ -49,7 +49,6 @@ export function AlertsPanel({
   nodes,
   onSelect,
   onAction,
-  onApprove,
   onClear,
   search,
 }: {
@@ -57,7 +56,6 @@ export function AlertsPanel({
   nodes: Map<number, ProcessNode>
   onSelect: (pid: number) => void
   onAction: (action: "kill" | "suspend" | "resume", pid: number) => void
-  onApprove?: (a: Alert) => Promise<{ ok: boolean; text: string }>
   onClear?: () => Promise<{ ok: boolean; text: string }>
   search: string
 }) {
@@ -66,10 +64,6 @@ export function AlertsPanel({
   const [activeKey, setActiveKey] = useState<string | null>(null)
   // Satıra tıklama alarmın kendi detayını açar (süreç ölse de incelenir).
   const [detail, setDetail] = useState<Alert | null>(null)
-  // Onaylanan satırlar (rowKey) + son onay sonucu — timeline alarmları
-  // geçmiş kayıt olduğundan satır listeden düşmez, buton "eklendi"ye döner.
-  const [approvedKeys, setApprovedKeys] = useState<Set<string>>(new Set())
-  const [approveMsg, setApproveMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [clearMsg, setClearMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // null = varsayılan sıralama (aktif süreçler önce, sonra önem + zaman).
   const [sort, setSort] = useState<Sort | null>(null)
@@ -148,11 +142,6 @@ export function AlertsPanel({
           </button>
         )}
       </div>
-      {approveMsg && (
-        <p className={cn("mb-2 text-[11px]", approveMsg.ok ? "text-[#15803d]" : "text-destructive")}>
-          {approveMsg.text}
-        </p>
-      )}
       {clearMsg && (
         <p className={cn("mb-2 text-[11px]", clearMsg.ok ? "text-[#15803d]" : "text-destructive")}>
           {clearMsg.text}
@@ -242,39 +231,11 @@ export function AlertsPanel({
                             a.source === "sigma" ? "var(--event-priv)" : "var(--muted-foreground)",
                         }}
                       >
-                        {/* Kaynak etiketi sözlükten (baseline → PROFİL vb.);
-                            bilinmeyen kaynak olduğu gibi büyütülür. */}
-                        [{["sigma", "lolbin", "profile", "baseline", "correlation"].includes(a.source)
+                        {/* Bilinen kaynaklar sözlükten, diğerleri olduğu gibi gösterilir. */}
+                        [{["sigma", "lolbin", "profile", "correlation"].includes(a.source)
                           ? t(`src.${a.source}` as Parameters<typeof t>[0])
                           : a.source.toUpperCase()}]
                       </span>
-                      {/* Baseline sapmaları için onay: syscall'lar sürecin
-                          normal profiline işlenir, aynı sapma sessizleşir.
-                          Süreç ölü olsa da anlamlı — profil ad bazlıdır. */}
-                      {onApprove && a.source === "baseline" && a.syscalls.length > 0 && (
-                        approvedKeys.has(rowKey(a)) ? (
-                          <span className="ml-1.5 inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-medium text-[#15803d]">
-                            <BadgeCheck className="size-3" aria-hidden />
-                            {t("alerts.approved")}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            title={t("alerts.approveTitle")}
-                            onClick={async (e) => {
-                              e.stopPropagation()
-                              const res = await onApprove(a)
-                              setApproveMsg(res)
-                              if (res.ok)
-                                setApprovedKeys((prev) => new Set(prev).add(rowKey(a)))
-                            }}
-                            className="ml-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#86efac] bg-[#dcfce7] px-1.5 py-0.5 text-[10px] font-medium text-[#15803d] transition-colors hover:bg-[#bbf7d0]"
-                          >
-                            <BadgeCheck className="size-3" aria-hidden />
-                            {t("alerts.approve")}
-                          </button>
-                        )
-                      )}
                     </td>
                     <td className="px-2.5 py-2">
                       {!alive ? (

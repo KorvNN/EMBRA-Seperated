@@ -23,27 +23,10 @@ export type Alert = {
   user: string
   reason: string
   severity: string
-  source: string // "profile" | "lolbin" | "baseline" | "sigma"
+  source: string // "profile" | "lolbin" | "sigma" | "correlation"
   syscalls: string[]
   time?: string // yalnız timeline kaynaklı (sigma) alarmlarda dolu
   fields?: Record<string, string> // kaynağa özgü detay (chain, rule_id…)
-}
-
-// Baseline anlık görüntüsü (internal/rules BaselineStatus).
-export type BaselineProcess = {
-  name: string
-  syscalls: string[] | null
-  approved?: string[] // kullanıcı onayıyla eklenenler
-}
-
-export type BaselineStatus = {
-  enabled: boolean
-  ready: boolean
-  learning_elapsed_sec: number
-  learning_total_sec: number
-  finalized_at?: string
-  persisted: boolean
-  processes: BaselineProcess[] | null
 }
 
 export type NoveltyState = "normal" | "novel" | "learning" | "unknown" | "disabled" | "error"
@@ -84,6 +67,26 @@ export type NoveltyView = {
   health: NoveltyHealth
   fingerprints: NoveltyFingerprint[]
   behaviors: NoveltyBehavior[]
+}
+
+export type ScoringMode = "shadow" | "active"
+export type ScoringState = "shadow" | "warming" | "active" | "fallback"
+
+export type ScoringModeStatus = {
+  requested: ScoringMode
+  effective: ScoringMode
+  state: ScoringState
+  reason?: string
+  since: string
+  health_window_seconds: number
+  warmup_remaining_seconds?: number
+  max_fp_mismatch_rate: number
+  fallback_latched: boolean
+}
+
+export type HealthReport = {
+  status: "ok" | "degraded"
+  scoring: ScoringModeStatus
 }
 
 export type ThreatStatus = "clean" | "suspicious" | "malicious"
@@ -310,7 +313,7 @@ export const getHardening = (refresh = false) =>
 
 export const getSystem = () => get<SystemReport>("/api/system")
 
-export const getBaseline = () => get<BaselineStatus>("/api/baseline")
+export const getHealth = () => get<HealthReport>("/api/health")
 
 export const getNovelty = () => get<NoveltyView>("/api/novelty")
 
@@ -342,8 +345,6 @@ export const getThreat = () => get<ThreatReport>("/api/threat")
 export const lookupThreat = (ip: string) =>
   get<ThreatLookup>(`/api/threat/lookup?ip=${encodeURIComponent(ip)}`)
 
-// Davranış profili yönetim uçları tespit davranışını değiştirdiği için
-// kill/suspend ile aynı token'ı ister.
 async function postManaged(path: string, body: string, token: string): Promise<ActionResult> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
@@ -359,30 +360,6 @@ async function postManaged(path: string, body: string, token: string): Promise<A
     return { success: false, pid: 0, action: path, message: `HTTP ${res.status}` }
   }
 }
-
-// Kullanıcı onayı: syscall'ları sürecin normal profiline işler.
-export const approveBaseline = (process: string, syscalls: string[], token: string) =>
-  postManaged("/api/baseline/approve", JSON.stringify({ process, syscalls }), token)
-
-// unapproveBaseline, daha önce onaylanmış syscall'ları geri çeker (yeniden
-// sapma olarak raporlanır). approveBaseline ile aynı token'ı ister.
-export const unapproveBaseline = (process: string, syscalls: string[], token: string) =>
-  postManaged("/api/baseline/unapprove", JSON.stringify({ process, syscalls }), token)
-
-// Dışa aktarılmış baseline.json içeriğini yükler.
-// mode "replace": mevcut profiller değiştirilir; "add": yalnız olmayanlar eklenir.
-export const importBaseline = (fileText: string, mode: "replace" | "add", token: string) =>
-  postManaged(`/api/baseline/import?mode=${mode}`, fileText, token)
-
-// Davranış profili motorunu açar/kapar (öğrenme + sapma tespiti).
-export const setBaselineEnabled = (enabled: boolean, token: string) =>
-  postManaged("/api/baseline/enable", JSON.stringify({ enabled }), token)
-
-// Öğrenilmiş profilleri siler, öğrenmeyi yeniden başlatır (onaylar korunur).
-export const resetBaseline = (token: string) => postManaged("/api/baseline/reset", "{}", token)
-
-// Dışa aktarma indirme adresi (GET, token gerekmez — salt okunur).
-export const baselineExportUrl = () => `${API_BASE}/api/baseline/export`
 
 // clearAlerts, geçmiş anomalileri (alarm + yüksek/kritik event) timeline'dan siler.
 export const clearAlerts = (token: string) => postManaged("/api/alerts/clear", "{}", token)
@@ -406,6 +383,18 @@ export const approveNovelty = (
     token,
   )
 
+export const unapproveNovelty = (
+  fp: string,
+  behaviorClass: string,
+  qualifier: string,
+  token: string,
+) =>
+  postManaged(
+    "/api/novelty/unapprove",
+    JSON.stringify({ fp, class: behaviorClass, qualifier }),
+    token,
+  )
+
 export const resetNovelty = (token: string) => postManaged("/api/novelty/reset", "{}", token)
 
 export const getEvents = async (
@@ -422,7 +411,7 @@ export const getEvents = async (
 }
 
 // Alarm panelini besleyen event'ler iki gruptan gelir:
-//   1. Kural/korelasyon alarmları (type=alert) — Sigma/baseline/lolbin/correlation.
+//   1. Kural/korelasyon alarmları (type=alert) — Sigma/lolbin/profile/correlation.
 //   2. Ham yüksek/kritik güvenlik olayları — ptrace, setuid→root, kernel modülü,
 //      eBPF yükleme, ham soket, hassas dosya okuma, zararlı bağlantı… Bunlar tek
 //      başına bir tespittir (severity taşır) ama tek event olduğundan type=alert
@@ -453,9 +442,8 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
       user: ev.user ?? "?",
       reason: ev.message ?? "kural eşleşti",
       severity: ev.severity ?? "medium",
-      source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "baseline"),
-      // Baseline/lolbin alarmları tetikleyen syscall'ları fields'ta taşır —
-      // "Baseline'a ekle" onayı bu listeyi gönderir.
+      source: ev.fields?.rule_id ? "sigma" : (ev.fields?.rule_source ?? "unknown"),
+      // Statik profil/LOLBin alarmları tetikleyen syscall'ları fields'ta taşır.
       syscalls: ev.fields?.syscalls ? ev.fields.syscalls.split(",").filter(Boolean) : [],
       time: ev.time,
       fields: ev.fields,
