@@ -31,44 +31,6 @@ export type Alert = {
 
 export type NoveltyState = "normal" | "novel" | "learning" | "unknown" | "disabled" | "error"
 
-export type NoveltyHealth = {
-  status: "ok" | "disabled" | "error" | "corrupt"
-  persisted: boolean
-  pending: number
-  queue_depth: number
-  flush_errors: number
-  queue_full: number
-  evictions: number
-  fingerprints: number
-  behaviors: number
-  error?: string
-}
-
-export type NoveltyFingerprint = {
-  fp: string
-  first_seen: string
-  last_seen: string
-}
-
-export type NoveltyBehavior = {
-  key: { fp: string; class: string; qualifier: string }
-  first_seen: string
-  last_seen: string
-  count: number
-  learned: boolean
-  approved: boolean
-  generations: number
-  last_gen?: string
-  last_qualifying_bucket?: number
-  state: NoveltyState
-}
-
-export type NoveltyView = {
-  health: NoveltyHealth
-  fingerprints: NoveltyFingerprint[]
-  behaviors: NoveltyBehavior[]
-}
-
 export type ScoringMode = "shadow" | "active"
 export type ScoringState = "shadow" | "warming" | "active" | "fallback"
 
@@ -315,8 +277,6 @@ export const getSystem = () => get<SystemReport>("/api/system")
 
 export const getHealth = () => get<HealthReport>("/api/health")
 
-export const getNovelty = () => get<NoveltyView>("/api/novelty")
-
 // Threat-intel feed durumu + lokal IP/domain sorgusu.
 export type ThreatFeedSource = {
   name: string
@@ -370,32 +330,6 @@ export const getRespond = async () =>
 
 export const setRespondEnabled = (enabled: boolean, token: string) =>
   postManaged("/api/respond/enable", JSON.stringify({ enabled }), token)
-
-export const approveNovelty = (
-  fp: string,
-  behaviorClass: string,
-  qualifier: string,
-  token: string,
-) =>
-  postManaged(
-    "/api/novelty/approve",
-    JSON.stringify({ fp, class: behaviorClass, qualifier }),
-    token,
-  )
-
-export const unapproveNovelty = (
-  fp: string,
-  behaviorClass: string,
-  qualifier: string,
-  token: string,
-) =>
-  postManaged(
-    "/api/novelty/unapprove",
-    JSON.stringify({ fp, class: behaviorClass, qualifier }),
-    token,
-  )
-
-export const resetNovelty = (token: string) => postManaged("/api/novelty/reset", "{}", token)
 
 export const getEvents = async (
   params: { pid?: number; type?: string; source?: string; severity?: string; limit?: number } = {},

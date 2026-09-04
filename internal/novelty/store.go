@@ -48,15 +48,17 @@ type FPMeta struct {
 }
 
 type Behavior struct {
-	Key                  Key       `json:"key"`
-	FirstSeen            time.Time `json:"first_seen"`
-	LastSeen             time.Time `json:"last_seen"`
-	Count                uint64    `json:"count"`
-	Learned              bool      `json:"learned"`
-	Approved             bool      `json:"approved"`
-	Generations          int       `json:"generations"`
-	LastGeneration       string    `json:"last_gen,omitempty"`
-	LastQualifyingBucket int64     `json:"last_qualifying_bucket,omitempty"`
+	Key       Key       `json:"key"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	Count     uint64    `json:"count"`
+	Learned   bool      `json:"learned"`
+	// Approved yalnız eski v1 disk dosyalarını okuyup temizleyebilmek için
+	// tutulur. Kullanıcı güven kararı artık scoring girdisi değildir.
+	Approved             bool   `json:"approved,omitempty"`
+	Generations          int    `json:"generations"`
+	LastGeneration       string `json:"last_gen,omitempty"`
+	LastQualifyingBucket int64  `json:"last_qualifying_bucket,omitempty"`
 }
 
 type Config struct {
@@ -198,11 +200,8 @@ func (s *Store) Lookup(key Key, sticky bool) State {
 	meta := s.touchFingerprintLocked(key.Fingerprint, now)
 	s.markDirtyLocked()
 	behavior := s.behaviors[key]
-	if sticky && !s.approvedLocked(key) {
+	if sticky {
 		return StateNovel
-	}
-	if s.approvedLocked(key) {
-		return StateNormal
 	}
 	if now.Sub(meta.FirstSeen) < s.learnWindow {
 		return StateLearning
@@ -233,7 +232,7 @@ func (s *Store) Observe(obs Observation) string {
 		return ""
 	}
 	candidate := makeCandidateKey(obs.Generation, obs.Key)
-	if obs.Sticky || s.approvedLocked(obs.Key) || b.Learned {
+	if obs.Sticky || b.Learned {
 		return ""
 	}
 	if _, blocked := s.vetoed[candidate]; blocked {
@@ -275,46 +274,6 @@ func (s *Store) Veto(keys ...string) {
 			s.markDirtyLocked()
 		}
 	}
-}
-
-// Approve, sticky dahil belirli fp/class/qualifier davranışını normal yapar.
-// Kullanıcı onayı veto ve learning penceresinden üstündür.
-func (s *Store) Approve(key Key) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key = normalizeKey(key)
-	if s.closed || s.storeError != nil || !validKey(key) || key.Qualifier == "*" {
-		return false
-	}
-	s.touchFingerprintLocked(key.Fingerprint, s.now())
-	b := s.ensureBehaviorLocked(key)
-	b.Approved = true
-	for id, candidate := range s.pending {
-		if candidate.Key == key || (key.Qualifier == "*" &&
-			candidate.Key.Fingerprint == key.Fingerprint && candidate.Key.Class == key.Class) {
-			delete(s.pending, id)
-		}
-	}
-	s.markDirtyLocked()
-	return true
-}
-
-// Unapprove, exact davranış için verilmiş kullanıcı güven kararını geri alır.
-// Öğrenilmiş low/medium davranış kaydı korunur; sticky davranış tekrar novel olur.
-func (s *Store) Unapprove(key Key) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key = normalizeKey(key)
-	if s.closed || s.storeError != nil || !validKey(key) {
-		return false
-	}
-	b := s.behaviors[key]
-	if b == nil || !b.Approved {
-		return false
-	}
-	b.Approved = false
-	s.markDirtyLocked()
-	return true
 }
 
 // CommitDue, timer/goroutine açmadan zamanı gelmiş adayları işler. Observe,
@@ -468,7 +427,7 @@ func (s *Store) commitDueLocked(now time.Time) int {
 			continue
 		}
 		b := s.behaviors[candidate.Key]
-		if b == nil || s.approvedLocked(candidate.Key) || b.Learned {
+		if b == nil || b.Learned {
 			continue
 		}
 		if b.Generations > 0 &&
@@ -484,11 +443,6 @@ func (s *Store) commitDueLocked(now time.Time) int {
 		committed++
 	}
 	return committed
-}
-
-func (s *Store) approvedLocked(key Key) bool {
-	behavior := s.behaviors[key]
-	return behavior != nil && behavior.Approved && key.Qualifier != "*"
 }
 
 func validFingerprint(fp string) bool {

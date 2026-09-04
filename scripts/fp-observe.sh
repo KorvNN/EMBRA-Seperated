@@ -73,13 +73,6 @@ printf '%s' "$EVENTS" | jq --arg since "$SINCE" --argjson duration "$DURATION" '
         })
       | sort_by(-.count)
       | .[:20]
-    ),
-    baseline: (
-      map(select(source == "baseline"))
-      | group_by(.comm // .binary // "unknown")
-      | map({process: (.[0].comm // .[0].binary // "unknown"), count: length,
-             reasons: (map(.message) | unique)})
-      | sort_by(-.count)
     )
   }
 '

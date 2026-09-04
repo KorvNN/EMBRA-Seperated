@@ -115,19 +115,18 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           (2026-08-03)
     - [x] **Rock B1 — bellek-içi novelty durum makinesi:** bağımsız `fpMeta` ve
           `(fp,class,qualifier)` behavior kayıtları; normatif
-          disabled→error→unknown→sticky→approved→learning→learned→novel önceliği;
+          disabled→error→unknown→sticky→learning→learned→novel önceliği;
           yalnız başarılı outcome için farklı generation + farklı saat kovasında
-          N=2 öğrenme; 35s pending-candidate ve senkron veto; sticky davranışlarda
-          yalnız kullanıcı onayı. `process_exec` fp yaşını ayrı başlatır, onay
-          gözlem sayılmaz. İlk-gün sticky saldırısı, tek-gözlem, korelasyon veto,
+          N=2 öğrenme; 35s pending-candidate ve senkron veto; sticky davranışlar
+          kalıcı novel kalır. `process_exec` fp yaşını ayrı başlatır. İlk-gün
+          sticky saldırısı, tek-gözlem, korelasyon veto,
           deadline yarışı, pause/error ve eşzamanlılık testleri geçti; race ve tam
           `make check` temiz (2026-08-03)
-    - [x] **Rock B2 — kalıcılık + API:** version'lı `novelty.json`; `0600`,
+    - [x] **Rock B2 — kalıcılık + health:** version'lı `novelty.json`; `0600`,
           `mkdirall`, tmp+fsync+rename+dizin-fsync atomik yazım; tek bounded/coalescing
           flush worker ve disk/kuyruk hatasında fail-safe `error`; bozuk dosyada
-          `.corrupt-<ts>` karantinası ve yalnız reset ile çıkış; 4096-fp LRU.
-          `GET /api/novelty`, token-korumalı exact approve/unapprove + reset ve
-          `/api/health.novelty_store` bağlandı. Restart, izin, LRU, onay,
+          `.corrupt-<ts>` karantinası; 4096-fp LRU ve
+          `/api/health.novelty_store` bağlandı. Restart, izin, LRU,
           corrupt/reset, flush/queue hata testleri + 20 tekrarlı race koşumu ve
           tam `make check` geçti; canlı restart bekliyor (2026-08-03)
     - [x] **Rock C — saf score motoru:** `internal/score` tek normatif
@@ -148,9 +147,9 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           `make check` ve binary build geçti; canlı restart bekliyor (2026-08-03)
     - [x] **Rock D2 — rapor + UI:** `scripts/novelty-report.sh` canonical→shadow
           severity etkisini event sınıfı/kademe/geçiş bazında, fp mismatch oranı
-          ve novelty store sağlığıyla raporluyor. UI'da Scoring Denetimi paneli,
-          exact davranış onayı/geri alma, kontrollü reset ve
-          event akış/detay novelty rozetleri eklendi. Frontend lint + production
+          ve novelty store sağlığıyla raporluyor. Ayrı yönetim paneli daha sonra
+          ürün kapsamından çıkarıldı; event akış/detay novelty rozetleri kaldı.
+          Frontend lint + production
           build geçti. Canlı 5dk shadow: 592 fp'de 0 mismatch, store hatasız;
           159 puanlı event'in 155'i aynı, 4 meşru bwrap `namespace/newuser`
           high→critical bulundu. Script artık uzun gözlemde 30s aralıkla kalan
@@ -161,16 +160,16 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
           bus/read/decode/ring kaybı ve fp mismatch oranı kapıları eklendi;
           bozulmada oturumluk-latched shadow fallback. `legacy_severity`,
           `score_mode/state`, `/api/health.scoring`, terminal geçiş logu ve
-        topbar/novelty panel durumu görünür. Tam `make check`, repo race,
+        topbar ve event rozetlerinde durum görünür. Tam `make check`, repo race,
           frontend production ve binary build geçti. Canlı 60s warming→active
           doğrulandı (`748 total / 741 verified / 0 mismatch`, store ok);
           güvenli `unshare --user` proof'u legacy high → canonical/shadow
           critical uygulamasını gösterdi. Sekiz fallback nedeni + latch birim
           ve race testli; varsayılanı active yapma kararı Adım 3 çok-host
         kalibrasyona bağlı kalıyor (2026-08-03)
-    - [x] **Novelty yönetim daraltması:** eski syscall-baseline UI/backend'i
-          kaldırıldı; geniş `fp+class+*` onayı API/UI'dan kapatıldı. Yalnız exact
-          davranış onayı ve token-korumalı geri alma bırakıldı (2026-08-03)
+    - [x] **Novelty yönetim yüzeyi kaldırıldı:** fingerprint ve dahili shadow
+          scoring korunurken davranış listesi, onay/geri-alma/reset API'leri ve
+          ayrı dashboard sayfası kaldırıldı (2026-08-04)
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
         /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
 - [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
@@ -316,8 +315,12 @@ sağlamlaştırma fazında kapatıldı.
 - **Eski Davranış profilleri (baseline)** — gürültülü syscall-set modeli emekli;
   runtime öğrenmesi, `baseline.json`, yönetim API'leri ve sayfası kaldırıldı
   (2026-08-03). Yerini executable kimlikli novelty store aldı.
-- **Gürültü bastırıcı** (`internal/noise`) — pencere içi tekrar tek satıra iner,
-  sayı `suppressed` alanında; alarmlar bastırılmaz; çift-listeleme düzeltildi
+- **Ham event bütünlüğü** — detector öncesindeki 60 saniyelik tekrar bastırıcı
+  emekli edildi (2026-08-04). Collector'lar doğrudan canonical bus'a yazar;
+  aynı parent/binary'nin farklı komutları dahil collector'ın ürettiği her ham
+  olay Sigma ve korelasyona ulaşır. Tekilleştirme yalnız kayıt kaybetmeyen UI
+  gruplamasında yapılabilir; invariant bus regression testiyle korunur. DNS,
+  memfd ve korelasyondaki amaca özel dedup/throttle noktaları ayrıca denetlenecek.
 - **Ağ & Tehdit UI** — süreç bazlı gruplama + ilk/son görülme saati;
   canlı doğrulandı (98/98 bağlantı zaman damgalı)
 - **Korelasyon katmanı** (`internal/correlate`) — 6 zincir: fileless (memfd→exec,

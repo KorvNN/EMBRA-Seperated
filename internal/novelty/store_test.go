@@ -78,13 +78,6 @@ func TestLookupNormativePriorityTable(t *testing.T) {
 		{name: "unknown fingerprint", key: Key{Fingerprint: "unknown", Class: "bpf", Qualifier: "prog_load"}, want: StateUnknown},
 		{name: "sticky first sight is novel", key: key, sticky: true, want: StateNovel},
 		{
-			name: "approved beats sticky and learning",
-			setup: func(s *Store, _ *testClock) {
-				s.Approve(key)
-			},
-			key: key, sticky: true, want: StateNormal,
-		},
-		{
 			name: "learning beats learned",
 			setup: func(s *Store, c *testClock) {
 				s.Lookup(key, false)
@@ -223,34 +216,6 @@ func TestStickyFirstDayAttackNeverAutoLearns(t *testing.T) {
 	if state := store.Lookup(key, true); state != StateNovel {
 		t.Fatalf("sticky otomatik normalleşti: %q", state)
 	}
-	if !store.Approve(key) || store.Lookup(key, true) != StateNormal {
-		t.Fatal("kullanıcı onayı sticky davranışı normal yapmadı")
-	}
-	if !store.Unapprove(key) || store.Lookup(key, true) != StateNovel {
-		t.Fatal("exact onay kaldırılınca sticky davranış tekrar novel olmadı")
-	}
-	if store.Unapprove(key) {
-		t.Fatal("olmayan onay ikinci kez kaldırıldı")
-	}
-}
-
-func TestApprovalDoesNotCountAsObservation(t *testing.T) {
-	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
-	store := newTestStore(clock)
-	key := baseKey()
-	if !store.Approve(key) {
-		t.Fatal("onay reddedildi")
-	}
-	b := behaviorFor(t, store, key)
-	if b.Count != 0 || !b.FirstSeen.IsZero() || !b.Approved {
-		t.Fatalf("onay gözlem gibi kaydedildi: %+v", b)
-	}
-	clock.Add(time.Minute)
-	store.Observe(Observation{Key: key, Generation: "1:1", Outcome: OutcomeSuccess})
-	b = behaviorFor(t, store, key)
-	if b.Count != 1 || !b.FirstSeen.Equal(clock.Value()) {
-		t.Fatalf("ilk gerçek gözlem yanlış kaydedildi: %+v", b)
-	}
 }
 
 func TestOnlySuccessfulOutcomeCanBecomeCandidate(t *testing.T) {
@@ -387,10 +352,10 @@ func TestSnapshotIsIsolated(t *testing.T) {
 	copyMeta := meta[key.Fingerprint]
 	copyMeta.FirstSeen = time.Time{}
 	meta[key.Fingerprint] = copyMeta
-	behaviors[0].Approved = true
+	behaviors[0].Count = 999
 
 	meta2, behaviors2 := store.Snapshot()
-	if meta2[key.Fingerprint].FirstSeen.IsZero() || behaviors2[0].Approved {
+	if meta2[key.Fingerprint].FirstSeen.IsZero() || behaviors2[0].Count == 999 {
 		t.Fatal("snapshot iç durumu değiştirdi")
 	}
 }

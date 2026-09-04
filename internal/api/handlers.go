@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -148,114 +147,6 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 			ReadErrors: readErrs, DecodeErrors: decodeErrs, RingbufDrops: kernelDrops,
 			Fingerprint: fingerprint, NoveltyStore: noveltyHealth.Status, Novelty: noveltyHealth,
 			Scoring: scoringStatus,
-		})
-	}
-}
-
-func NoveltyHandler(store *novelty.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(store.View())
-	}
-}
-
-type noveltyApproveRequest struct {
-	Fingerprint string `json:"fp"`
-	Class       string `json:"class"`
-	Qualifier   string `json:"qualifier"`
-}
-
-func NoveltyApproveHandler(store *novelty.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req noveltyApproveRequest
-		dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "novelty_approve", Message: "geçersiz istek: gövde {\"fp\":\"...\",\"class\":\"...\",\"qualifier\":\"...\"} olmalı",
-			})
-			return
-		}
-		health := store.Health()
-		if health.Status == "error" || health.Status == "corrupt" {
-			writeAction(w, http.StatusConflict, actionResponse{
-				Action: "novelty_approve", Message: "novelty store hata durumunda; önce reset gerekli",
-			})
-			return
-		}
-		key := novelty.Key{
-			Fingerprint: strings.TrimSpace(req.Fingerprint),
-			Class:       strings.TrimSpace(req.Class),
-			Qualifier:   strings.TrimSpace(req.Qualifier),
-		}
-		if key.Qualifier == "*" {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "novelty_approve", Message: "geniş sınıf onayı desteklenmiyor; exact qualifier gerekli",
-			})
-			return
-		}
-		if !store.Approve(key) {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "novelty_approve", Message: "fp, class ve qualifier boş olamaz",
-			})
-			return
-		}
-		if err := store.Flush(r.Context()); err != nil {
-			writeAction(w, http.StatusInternalServerError, actionResponse{
-				Action: "novelty_approve", Message: "onay kalıcılaştırılamadı: " + err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "novelty_approve", Message: "davranış normal olarak onaylandı",
-		})
-	}
-}
-
-func NoveltyUnapproveHandler(store *novelty.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req noveltyApproveRequest
-		dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "novelty_unapprove", Message: "geçersiz istek: gövde {\"fp\":\"...\",\"class\":\"...\",\"qualifier\":\"...\"} olmalı",
-			})
-			return
-		}
-		key := novelty.Key{
-			Fingerprint: strings.TrimSpace(req.Fingerprint),
-			Class:       strings.TrimSpace(req.Class),
-			Qualifier:   strings.TrimSpace(req.Qualifier),
-		}
-		if !store.Unapprove(key) {
-			writeAction(w, http.StatusBadRequest, actionResponse{
-				Action: "novelty_unapprove", Message: "geri alınabilir exact onay bulunamadı",
-			})
-			return
-		}
-		if err := store.Flush(r.Context()); err != nil {
-			writeAction(w, http.StatusInternalServerError, actionResponse{
-				Action: "novelty_unapprove", Message: "onay kaldırma kalıcılaştırılamadı: " + err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "novelty_unapprove", Message: "davranış onayı kaldırıldı",
-		})
-	}
-}
-
-func NoveltyResetHandler(store *novelty.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := store.Reset(r.Context()); err != nil {
-			writeAction(w, http.StatusInternalServerError, actionResponse{
-				Action: "novelty_reset", Message: "novelty store sıfırlanamadı: " + err.Error(),
-			})
-			return
-		}
-		writeAction(w, http.StatusOK, actionResponse{
-			Success: true, Action: "novelty_reset", Message: "novelty kayıtları silindi",
 		})
 	}
 }

@@ -26,7 +26,7 @@ const (
 
 var ErrCorrupt = errors.New("novelty store bozuk")
 
-// Health, /api/health ve /api/novelty için kalıcılık durumunu özetler.
+// Health, /api/health için kalıcılık durumunu özetler.
 type Health struct {
 	Status       string `json:"status"`
 	Persisted    bool   `json:"persisted"`
@@ -102,8 +102,13 @@ func (s *Store) load() error {
 		copyMeta := meta
 		s.fpMeta[fp] = &copyMeta
 	}
+	legacyApproval := false
 	for _, behavior := range file.Behaviors {
 		copyBehavior := behavior
+		if copyBehavior.Approved {
+			copyBehavior.Approved = false
+			legacyApproval = true
+		}
 		s.behaviors[behavior.Key] = &copyBehavior
 	}
 	s.rebuildLRULocked()
@@ -111,6 +116,9 @@ func (s *Store) load() error {
 		for s.fpLRU.Len() > s.maxFP {
 			s.evictOldestLocked()
 		}
+		s.revision++
+	}
+	if legacyApproval {
 		s.revision++
 	}
 	return nil

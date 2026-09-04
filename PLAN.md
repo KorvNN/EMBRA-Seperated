@@ -87,7 +87,7 @@ Adım 0 sağlık kapısı.
   arayüzden (execmon→novelty doğrudan bağımlılık yok; store hatası→fail-safe
   base_risk).
 - **Poisoning:** hesaplanan base-sonucu high/critical olan davranış otomatik
-  öğrenilmez (onay şart — sticky, sınıf adına değil sonuca bağlı); yalnız
+  öğrenilmez ve kullanıcı onayıyla düşürülemez (sticky, sınıf adına değil sonuca bağlı); yalnız
   başarılı eylem (Adım 1 return-code); alarm tetikleyen event gecikmeli-commit
   + veto ile öğrenme dışı.
 - **Whitelist (normatif):** score = file_open/ptrace/setid/kmod/memfd/bpf/setgid/

@@ -7,7 +7,6 @@ package rules
 
 // Config, configs/rules.yaml dosyasının tamamını temsil eder.
 type Config struct {
-	Noise      Noise              `yaml:"noise"`
 	ThreatFeed ThreatFeed         `yaml:"threat_feed"`
 	Profiles   map[string]Profile `yaml:"profiles"`
 	Lolbins    []Lolbin           `yaml:"lolbins"`
@@ -21,15 +20,8 @@ type ThreatFeed struct {
 	URL           string `yaml:"url"`
 }
 
-// Noise, tekrarlayan telemetri bastırıcısının (internal/noise) ayarı.
-// WindowSeconds: 0/eksik = varsayılan kullanılır, negatif = filtre kapalı.
-type Noise struct {
-	WindowSeconds int `yaml:"window_seconds"`
-}
-
-// Profile, bilinen bir process için beklenen/yasak syscall kümeleri.
+// Profile, bilinen bir process için açıkça yasaklanan syscall kümesidir.
 type Profile struct {
-	Expected  []string `yaml:"expected"`
 	Forbidden []string `yaml:"forbidden"`
 	Severity  string   `yaml:"severity"`
 }

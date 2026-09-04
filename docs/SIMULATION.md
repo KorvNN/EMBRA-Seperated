@@ -53,23 +53,16 @@ gerçek-komut farkı nedeniyle pipe-to-shell kuralı `bash -c`/`sh -c` yanında
 
 ## Normal-yük yanlış pozitif ölçümü
 
-Ölçümden önce baseline'ın ölçülecek makinenin güncel ve temsili iş yüküyle
-öğrenilmiş olması gerekir. Eski/eksik profil çok sayıda yapay sapma üretirse
-paneldeki Baseline bölümünden **Yeniden öğren** seçilir ve en az 30 dakika normal
-kullanım yapılır. Bu süre boyunca günlükte kullanılan shell, masaüstü, geliştirme
-ve servis süreçleri gerçekten çalıştırılmalıdır.
-
-Baseline hazır olduktan sonra, saldırı simülasyonu çalıştırmadan normal masaüstü
-veya sunucu iş yükünü beş dakika gözleyip alarm dağılımını JSON raporu olarak
-almak için `jq` ile:
+Saldırı simülasyonu çalıştırmadan normal masaüstü veya sunucu iş yükünü beş
+dakika gözleyip alarm dağılımını JSON raporu olarak almak için:
 
 ```bash
 ./scripts/fp-observe.sh 300 > fp-report.json
 ```
 
 Betik başlangıç zamanından sonraki en fazla 5000 alarmı toplar; kaynak dağılımı,
-severity dağılımı, en sık kural/korelasyonlar ve baseline süreç/nedenlerini
-özetler. Dört yerleşik simülasyon kuralını ayrıca sayar; böylece aynı pencereye
+severity dağılımı ve en sık kural/korelasyonları özetler. Dört yerleşik
+simülasyon kuralını ayrıca sayar; böylece aynı pencereye
 bir test koşumu girdiyse normal-yük toplamından ayırt edilebilir. Farklı API adresi
 `EMBRA_API` ile verilebilir. Rapor kişisel süreç adları ve alarm mesajları
 içerebileceğinden paylaşmadan önce gözden geçirilmelidir.
@@ -77,6 +70,4 @@ içerebileceğinden paylaşmadan önce gözden geçirilmelidir.
 `info` ve `low` Sigma eşleşmeleri çoğunlukla discovery/araç kullanım
 görünürlüğüdür; tuning kararı yalnız toplam sayıya bakılarak verilmez.
 `actionable_observed_alerts`, bilinen simülasyon kayıtları çıkarıldıktan sonra
-medium/high/critical kalanları gösterir. Baseline muafiyeti ancak temiz öğrenme
-sonrasında aynı süreçte tekrarlanan ve gerçekten normal olduğu doğrulanan sapmalar
-için düşünülmelidir.
+medium/high/critical kalanları gösterir.

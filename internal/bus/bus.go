@@ -34,7 +34,9 @@ func (b *Bus) Subscribe(buffer int) <-chan *event.Event {
 	return ch
 }
 
-// Publish, event'i tüm abonelere bloklamadan dağıtır.
+// Publish, event'i tüm abonelere bloklamadan ve içerik bazlı tekilleştirme
+// yapmadan dağıtır. Güvenlik motorları her ham olayı görmelidir; tekrarların
+// görsel olarak gruplanması tüketici/sunum katmanının sorumluluğudur.
 func (b *Bus) Publish(ev *event.Event) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()

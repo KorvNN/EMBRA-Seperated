@@ -20,7 +20,6 @@ const dict = {
   /* --- Navigasyon / sayfa başlıkları --- */
   "nav.dashboard": { tr: "Genel Bakış", en: "Overview" },
   "nav.alerts": { tr: "Anomaliler", en: "Anomalies" },
-  "nav.novelty": { tr: "Scoring Denetimi", en: "Scoring Audit" },
   "nav.tree": { tr: "Süreç Ağacı", en: "Process Tree" },
   "nav.network": { tr: "Ağ & Tehdit", en: "Network & Threat" },
   "nav.intel": { tr: "Tehdit İstihbaratı", en: "Threat Intel" },
@@ -116,24 +115,7 @@ const dict = {
   "src.profile": { tr: "KURAL", en: "RULE" },
   "src.correlation": { tr: "KORELASYON", en: "CORRELATION" },
 
-  /* --- Executable kimliği + davranış yeniliği --- */
-  "novelty.title": { tr: "Scoring Denetimi · Kimlik & Yenilik", en: "Scoring Audit · Identity & Novelty" },
-  "novelty.shadowDesc": {
-    tr: "Gölge mod: bu ekran scoring kararının denetim izidir; executable kimliğine göre yeni/öğreniliyor/normal sonucunu ve olası önemi gösterir, gerçek alarm önemini değiştirmez. Normal kabulü yalnız exact davranış için kalıcı güven kararıdır.",
-    en: "Shadow mode: this screen is the scoring audit trail; it shows novel/learning/normal state and prospective severity per executable identity without changing live severity. Marking normal is a persistent trust decision for one exact behavior only.",
-  },
-  "novelty.warmingDesc": {
-    tr: "Aktif mod istendi; EMBRA severity uygulamadan önce temiz sağlık penceresini bekliyor ({seconds}s kaldı). Bu sırada shadow devam eder.",
-    en: "Active mode was requested; EMBRA is waiting for a clean health window before applying severity ({seconds}s remaining). Shadow continues meanwhile.",
-  },
-  "novelty.activeDesc": {
-    tr: "Aktif mod: novelty scoring artık gerçek event önemine uygulanıyor. Legacy ve shadow değerleri event metadata'sında denetim için korunur.",
-    en: "Active mode: novelty scoring is now applied to actual event severity. Legacy and shadow values remain in event metadata for audit.",
-  },
-  "novelty.fallbackDesc": {
-    tr: "Güvenli fallback: sağlık kapısı ({reason}) nedeniyle bu oturum shadow moda kilitlendi. Yeniden active olmak için sorun giderilip EMBRA restart edilmelidir.",
-    en: "Safe fallback: this session is latched to shadow because of the health gate ({reason}). Fix the issue and restart EMBRA to become active again.",
-  },
+  /* --- Event üzerindeki executable davranış yeniliği rozeti --- */
   "novelty.state.normal": { tr: "NORMAL", en: "NORMAL" },
   "novelty.state.novel": { tr: "YENİ", en: "NOVEL" },
   "novelty.state.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
@@ -144,56 +126,6 @@ const dict = {
     tr: "Gölge önem: {severity} (canlı önem değişmedi)",
     en: "Shadow severity: {severity} (live severity unchanged)",
   },
-  "novelty.fingerprints": { tr: "executable kimliği", en: "executable identities" },
-  "novelty.behaviors": { tr: "davranış", en: "behaviors" },
-  "novelty.pending": { tr: "bekleyen aday", en: "pending candidates" },
-  "novelty.novelCount": { tr: "yeni davranış", en: "novel behaviors" },
-  "novelty.learningCount": { tr: "öğreniliyor", en: "learning" },
-  "novelty.evictions": { tr: "LRU çıkarımı", en: "LRU evictions" },
-  "novelty.search": {
-    tr: "Kimlik, event sınıfı, niteleyici veya durum ara…",
-    en: "Search identity, event class, qualifier or state…",
-  },
-  "novelty.state": { tr: "Durum", en: "State" },
-  "novelty.fingerprint": { tr: "Kimlik (fp)", en: "Identity (fp)" },
-  "novelty.class": { tr: "Event sınıfı", en: "Event class" },
-  "novelty.qualifier": { tr: "Niteleyici", en: "Qualifier" },
-  "novelty.observations": { tr: "Gözlem", en: "Observations" },
-  "novelty.generations": { tr: "Nesil", en: "Generations" },
-  "novelty.lastSeen": { tr: "Son görülme", en: "Last seen" },
-  "novelty.actions": { tr: "Güven kararı", en: "Trust decision" },
-  "novelty.approveExact": { tr: "Normal kabul et", en: "Mark normal" },
-  "novelty.approveExactTitle": {
-    tr: "Yalnız bu fp + event sınıfı + niteleyici üçlüsünü normal kabul eden kalıcı güven kararı ver (token gerekir; geri alınabilir)",
-    en: "Persistently trust only this exact fp + event class + qualifier tuple as normal (requires token; revocable)",
-  },
-  "novelty.unapprove": { tr: "Onayı kaldır", en: "Revoke approval" },
-  "novelty.unapproveTitle": {
-    tr: "Bu exact davranış için verilen normal kabulünü geri al (token gerekir)",
-    en: "Revoke the normal decision for this exact behavior (requires token)",
-  },
-  "novelty.reset": { tr: "Kayıtları sıfırla", en: "Reset records" },
-  "novelty.resetTitle": {
-    tr: "Tüm executable kimliği, öğrenme ve onay kayıtlarını sil (token gerekir)",
-    en: "Delete all executable identity, learning and approval records (requires token)",
-  },
-  "novelty.resetConfirm": {
-    tr: "Tüm kimlik ilk-görülme zamanları, öğrenilmiş davranışlar ve kullanıcı onayları kalıcı olarak silinecek. Öğrenme baştan başlayacak. Devam edilsin mi?",
-    en: "All identity first-seen timestamps, learned behaviors and user approvals will be permanently deleted. Learning will restart. Continue?",
-  },
-  "novelty.fetchError": {
-    tr: "Novelty durumu alınamadı — backend erişilebilir mi?",
-    en: "Could not fetch novelty state — is the backend reachable?",
-  },
-  "novelty.storeError": {
-    tr: "Novelty store hata durumunda; onaylar kapalı. Kontrollü sıfırlama gerekir.",
-    en: "Novelty store is in an error state; approvals are disabled. A controlled reset is required.",
-  },
-  "novelty.empty": {
-    tr: "Henüz puanlanabilir davranış görülmedi. Executable kimlikleri oluşsa bile tablo yalnız güvenlik davranışı gözlemlendiğinde dolar.",
-    en: "No scoreable behavior has been observed yet. Identities may exist, but this table fills only after a security behavior is observed.",
-  },
-  "novelty.noMatch": { tr: "Aramayla eşleşen davranış yok.", en: "No behavior matches the search." },
 
   /* --- Kernel event akışı --- */
   "feed.title": { tr: "Kernel Event Akışı", en: "Kernel Event Feed" },
@@ -279,7 +211,6 @@ const dict = {
   "evt.alert.auto_response.failed": { tr: "Otomatik tepki başarısız: PID {pid} askıya alınamadı — {reason}", en: "Automatic response failed: PID {pid} could not be suspended — {reason}" },
   "evt.outcome.denied": { tr: " — reddedildi (errno {errno})", en: " — denied (errno {errno})" },
   "evt.outcome.failed": { tr: " — başarısız (errno {errno})", en: " — failed (errno {errno})" },
-  "evt.suppressed": { tr: "  (+{count} tekrar bastırıldı)", en: "  (+{count} repeats suppressed)" },
 
   /* --- Aksiyon barı --- */
   "bar.selected": { tr: "Seçili süreç:", en: "Selected process:" },
@@ -561,7 +492,6 @@ export type TKey = keyof typeof dict
 export type NavPref =
   | "dashboard"
   | "alerts"
-  | "novelty"
   | "tree"
   | "network"
   | "intel"

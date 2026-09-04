@@ -10,7 +10,6 @@ func testConfig() *Config {
 	return &Config{
 		Profiles: map[string]Profile{
 			"nginx": {
-				Expected:  []string{"read", "write", "accept"},
 				Forbidden: []string{"execve", "ptrace"},
 				Severity:  "high",
 			},

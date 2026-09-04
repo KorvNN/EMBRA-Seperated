@@ -107,7 +107,6 @@ const feedLimits = [120, 250, 500]
 const navOptions: NavPref[] = [
   "dashboard",
   "alerts",
-  "novelty",
   "tree",
   "network",
   "intel",

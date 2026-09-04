@@ -53,7 +53,7 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
   - `fpMeta[fp] = {first_seen, last_seen}` — fp yaşı davranış kayıtlarından
     BAĞIMSIZ tutulur (ilk gözlemde yazılır; exec veya ilk güvenlik event'i).
   - `behavior[(fp, class, qualifier)] = {first_seen, last_seen, count,
-    learned bool, approved bool, generations int, last_gen string,
+    learned bool, generations int, last_gen string,
     last_qualifying_bucket int64}` — N=2 kuralının "farklı saat kovası"
     şartı bu alandan doğrulanır (last_seen her gözlemde güncellenir,
     qualifying-bucket yalnız sayılan gözlemde).
@@ -61,22 +61,21 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
   1. store kapalı → `disabled`
   2. store hatası / lookup başarısız → `error`
   3. fp yok (`unknown` fp) → `unknown`
-  4. davranış sticky (bölüm 2.1) ve kayıt `approved` değil → `novel` (kalıcı)
-  5. kayıt `approved` (kullanıcı onayı) → `normal`
-  6. fp yaşı < T_learn → `learning` (learned olsa bile; pencere içinde
+  4. davranış sticky (bölüm 2.1) → `novel` (kalıcı)
+  5. fp yaşı < T_learn → `learning` (learned olsa bile; pencere içinde
      delta hep 0 — "learning severity değiştirmez" kuralı önceliklidir)
-  7. kayıt `learned` → `normal`
-  8. aksi halde → `novel`
+  6. kayıt `learned` → `normal`
+  7. aksi halde → `novel`
 - **2.1 Öğrenme kuralları (poisoning guard):**
   - Yalnız `outcome == success` olan event öğrenilir. **Outcome alanı OLMAYAN
     sınıf otomatik ÖĞRENİLEMEZ** — bugün outcome yalnız ptrace/setid/setgid/
     kmod/bpf'te var; mount/namespace/rawsock/memfd/file_open/unlink entry-only.
     Bu yüzden **Rock A0 (önkoşul): kalan puanlanan sınıflara exit-korelasyonu**
     (Adım 1'in bitmemiş kısmı) bu planın parçasıdır.
-  - **Sticky (onay şartı) sınıf değil SONUÇ bazlı:** context tablosundan
+  - **Sticky sınıf değil SONUÇ bazlı:** context tablosundan
     hesaplanan base-sonuç `high` veya `critical` olan HER (class,qualifier,
-    context) yalnız kullanıcı onayıyla `normal` olur (kmod/bpf/ptrace doğal
-    olarak kapsanır; nonroot→root setid, CLONE_NEWUSER, unlink de kapsanır).
+    context) kalıcı `novel` kalır (kmod/bpf/ptrace doğal olarak kapsanır;
+    nonroot→root setid, CLONE_NEWUSER, unlink de kapsanır).
   - Medium-ve-altı sonuçlar için otomatik öğrenme: **N=2 gözlem, farklı
     process generation'larında ve farklı zaman kovalarında** (kova: 1 saat).
     İlk gözlem `candidate` yazar, ikincisi `learned=true` yapar.
@@ -92,10 +91,9 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
     alarm sorunu böylece çözülür); Sigma alarmı kaynak event'in
     CandidateKey'ini kopyalar. **Veto teslimi bus aboneliği DEĞİL** (bus dolu
     kanalda düşürebilir): alert publisher wrapper'ından senkron ve kayıpsız
-    çağrılır. Commit anına dek veto gelmezse `learned` yazılır. (Kullanıcı
-    `approve`'u vetodan muaf.)
-  - `learning` penceresi (**yalnız non-sticky davranışlar için** — unapproved
-    sticky her yaşta `novel`, approved her yaşta `normal` kalır): görülenler
+    çağrılır. Commit anına dek veto gelmezse `learned` yazılır.
+  - `learning` penceresi (**yalnız non-sticky davranışlar için** — sticky her
+    yaşta `novel` kalır): görülenler
     `candidate` olarak YAZILIR (kayıt var, learned değil) — pencere FP
     bastırmaz, yalnız novelty delta 0 yapar; event severity'si değişmeden
     görünür kalır, `novelty=learning` etiketiyle.
@@ -103,17 +101,16 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
   şema `version` alanı; 0600 izin; parent dizin mkdirall; `tmp + fsync +
   rename`; bozuk dosya SESSİZCE boş sayılmaz → `novelty.json.corrupt-<ts>`e
   taşınır, health'te `novelty_store: corrupt` görünür, store `error` durumunda
-  başlar (öğrenme durur) ve kullanıcı reset'leyene dek öyle kalır. Boyut: LRU
+  başlar ve öğrenme durur. Boyut: LRU
   4096 fp. Konum: root `/var/lib/embra/novelty.json`, değilse
   `~/.local/state/embra/`.
 - **Eşzamanlılık:** lookup bellek-içi, tek RWMutex altında senkron (timeout
   YOK; 5ms bir deadline değil, gecikme SLO metriği). Disk flush arka planda
   bounded queue ile; queue dolarsa/flush hatasında health'e yansır ve durum
   `error` üretir. Event başına goroutine/timer açılmaz.
-- **API:** `GET /api/novelty` (fp + davranış listesi, durumlar);
-  `POST /api/novelty/approve|unapprove` **exact (fp, class, qualifier) üçlüsü**
-  (token-korumalı); geniş wildcard sınıf onayı API/UI yüzeyinde yasaktır;
-  `POST /api/novelty/reset` (token-korumalı; corrupt'tan çıkışın tek yolu).
+- **API/UI sınırı:** store yalnız `/api/health` özeti ve event scoring
+  alanlarıyla görünür; davranış listesi, onay/reset API'si ve ayrı yönetim
+  sayfası yoktur.
 
 ## 3. Scoring motoru (internal/score — saf paket) + NORMATİF TABLO
 - **İki aşamalı kontrat (sticky↔score döngüsel bağımlılığını kırar):**
@@ -202,8 +199,8 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
   penceresi** + `fp_mismatch` eşik altı. Bus/read/decode/ring kaybı veya kapı
   bozulması halinde oturum boyu shadow fallback latch olur; restart olmadan
   yeniden active olmaz. Varsayılan hâlâ shadow'dur.
-- UI: event detayında novelty rozeti (yeni/öğreniliyor/normal); `/api/novelty`
-  paneli (onay butonu, mevcut token akışı).
+- UI: yalnız event detayında novelty rozeti (yeni/öğreniliyor/normal) ve
+  topbar scoring modu görünür.
 
 ## 6. Rock'lar (sıra = bağımlılık; her biri bağımsız shippable)
 0. **Rock A0 — outcome kapsamı + korelasyon success-gating (önkoşul):**
@@ -245,11 +242,11 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
    **Durum (2026-08-03):** kodlandı; process_exec'ten bağımsız fp yaşı,
    success-only N=2, gecikmeli candidate/veto ve fail-safe disabled/error
    davranışı birim + race testleriyle doğrulandı. Kalıcılık/API B2'de.
-4. **Rock B2 — kalıcılık + API:** sıkı store (version/0600/fsync/corrupt-
-   karantina) + `/api/novelty*` uçları + health entegrasyonu. Proof: bozuk
-   dosya karantinası, restart-sonrası durum, onay akışı, LRU.
-   **Durum (2026-08-03):** tamamlandı; bounded/coalescing disk worker,
-   fail-safe queue/flush error, exact onay/geri alma ve reset dahil proof
+4. **Rock B2 — kalıcılık + health:** sıkı store (version/0600/fsync/corrupt-
+   karantina) + health entegrasyonu. Proof: bozuk dosya karantinası,
+   restart-sonrası durum ve LRU.
+   **Durum (2026-08-03):** tamamlandı; bounded/coalescing disk worker ve
+   fail-safe queue/flush error proof
    senaryoları race testli. Main varsayılan yolu root'ta
    `/var/lib/embra/novelty.json`, kullanıcıda `~/.local/state/embra/novelty.json`;
    event/scoring bağlantısı bağımlılık gereği D1'de etkinleşecek.
@@ -267,12 +264,12 @@ Rev.2: round-1 bulguları (20) işlendi. Rev.3: round-2 (21-29). Rev.4: round-3 
    process_exec fp-age başlangıcı, success-only candidate, Sigma+korelasyon
    veto-key propagation ve bus-öncesi senkron veto bağlandı. Tam repo race,
    kalite ve build kapıları geçti; canlı restart/ölçüm bekliyor.
-7. **Rock D2 — rapor + UI:** novelty-report.sh + rozet + novelty paneli.
+7. **Rock D2 — rapor + UI:** novelty-report.sh + event rozeti.
    Proof: rapor örnek çıktısı; `npx tsc && npm run lint && npm run build`.
    **Durum (2026-08-03):** tamamlandı; rapor canonical→shadow kademe etkisini
    sınıf ve geçiş bazında, fp mismatch yüzdesi ve store health ile veriyor.
-   Scoring Denetimi paneli exact onay/geri alma + kontrollü reset sunuyor;
-   feed ve süreç event detaylarında novelty rozeti görünür. Lint/production
+   Ayrı yönetim paneli kaldırıldı; feed ve süreç event detaylarında novelty
+   rozeti görünür. Lint/production
    build ve canlı API'ye karşı 1s script smoke testi geçti; tam shadow veri
    görünümü yeni binary restart'ından sonra doğrulanacak.
 8. **Rock E — aktivasyon:** Adım 3 FP/TP ölçümü + rolling-health penceresi

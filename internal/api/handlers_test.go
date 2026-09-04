@@ -211,66 +211,6 @@ func TestHealthHandlerScoringFallbackIsDegraded(t *testing.T) {
 	}
 }
 
-func TestNoveltyHandlersViewApproveAndReset(t *testing.T) {
-	store := novelty.New(novelty.Config{})
-	key := novelty.Key{Fingerprint: "1:2:3@4", Class: "file_open", Qualifier: "/etc/shadow"}
-	store.Observe(novelty.Observation{Key: key, Generation: "10:1", Outcome: "failed"})
-
-	rec := serve(NoveltyHandler(store), http.MethodGet, "/api/novelty", "")
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
-		t.Fatalf("novelty GET status/header yanlış: %d %q", rec.Code, rec.Header().Get("Content-Type"))
-	}
-	var view novelty.View
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
-		t.Fatal(err)
-	}
-	if len(view.Fingerprints) != 1 || len(view.Behaviors) != 1 || view.Behaviors[0].State != novelty.StateLearning {
-		t.Fatalf("novelty view yanlış: %+v", view)
-	}
-
-	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
-		`{"fp":"1:2:3@4","class":"file_open","qualifier":"*"}`)
-	if got := decodeAction(t, rec); rec.Code != http.StatusBadRequest || got.Success {
-		t.Fatalf("wildcard approve kabul edildi: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
-		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
-	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
-		t.Fatalf("exact approve başarısız: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if state := store.Lookup(key, true); state != novelty.StateNormal {
-		t.Fatalf("API exact onayı uygulanmadı: %q", state)
-	}
-	rec = serve(NoveltyUnapproveHandler(store), http.MethodPost, "/api/novelty/unapprove",
-		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
-	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
-		t.Fatalf("exact unapprove başarısız: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if state := store.Lookup(key, true); state != novelty.StateNovel {
-		t.Fatalf("API onay kaldırma uygulanmadı: %q", state)
-	}
-
-	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve", `{}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("boş approve status=%d", rec.Code)
-	}
-
-	store.SetError(errors.New("flush"))
-	rec = serve(NoveltyApproveHandler(store), http.MethodPost, "/api/novelty/approve",
-		`{"fp":"1:2:3@4","class":"file_open","qualifier":"/etc/shadow"}`)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("hatalı store approve kabul etti: %d", rec.Code)
-	}
-	rec = serve(NoveltyResetHandler(store), http.MethodPost, "/api/novelty/reset", "")
-	if got := decodeAction(t, rec); rec.Code != http.StatusOK || !got.Success {
-		t.Fatalf("novelty reset başarısız: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if view := store.View(); len(view.Fingerprints) != 0 || len(view.Behaviors) != 0 || view.Health.Status != "ok" {
-		t.Fatalf("reset store'u temizlemedi: %+v", view)
-	}
-}
-
 func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 	probes := []ebpf.ProbeStatus{
 		{Name: "required", Required: true, Attached: true},

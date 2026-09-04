@@ -15,7 +15,6 @@ import { ProcessDetailModal } from "@/components/panels/process-detail-modal"
 import { EventsFeed } from "@/components/panels/events-feed"
 import { SystemMonitor } from "@/components/panels/system-monitor"
 import { SettingsPanel } from "@/components/panels/settings-panel"
-import { NoveltyPanel } from "@/components/panels/novelty-panel"
 import { ThreatIntelPanel } from "@/components/panels/threat-intel-panel"
 import { ConfirmDialog } from "@/components/panels/confirm-dialog"
 import { PrefsProvider, useI18n } from "@/lib/i18n"
@@ -45,7 +44,6 @@ const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
 const navIds: NavId[] = [
   "dashboard",
   "alerts",
-  "novelty",
   "tree",
   "network",
   "intel",
@@ -70,7 +68,12 @@ function Console() {
   useEffect(() => {
     if (hydrated && !navApplied) {
       const fromHash = window.location.hash.slice(1) as NavId
-      setNav(navIds.includes(fromHash) ? fromHash : prefs.defaultNav)
+      const initial = navIds.includes(fromHash)
+        ? fromHash
+        : navIds.includes(prefs.defaultNav)
+          ? prefs.defaultNav
+          : "dashboard"
+      setNav(initial)
       setNavApplied(true)
     }
   }, [hydrated, navApplied, prefs.defaultNav])
@@ -290,7 +293,6 @@ function Console() {
                 search={search}
               />
             )}
-            {nav === "novelty" && <NoveltyPanel token={token} scoring={scoring} />}
             {nav === "tree" && (
               <ProcessTree
                 roots={tree}

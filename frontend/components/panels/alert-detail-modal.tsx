@@ -26,7 +26,7 @@ const fieldLabels: Record<string, TKey> = {
 
 // Ayrı gösterilen / tekrar eden alanlar detay listesinde atlanır.
 // technique başlıkta rozet olarak gösterilir.
-const hiddenFields = new Set(["syscalls", "rule_source", "correlation", "suppressed", "technique"])
+const hiddenFields = new Set(["syscalls", "rule_source", "correlation", "technique"])
 
 // mitreURL, "T1055.008" → attack.mitre.org tekniği/alt-tekniği bağlantısı.
 function mitreURL(tech: string): string {

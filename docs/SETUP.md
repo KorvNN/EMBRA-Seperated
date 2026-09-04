@@ -69,12 +69,12 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 |---|---|---|
 | `EMBRA_ADDR` | `:8080` | HTTP dinleme adresi |
 | `EMBRA_DB` | `<home>/embra.db` | SQLite timeline yolu |
-| `EMBRA_NOVELTY_STORE` | root: `/var/lib/embra/novelty.json`; kullanıcı: `~/.local/state/embra/novelty.json` | novelty öğrenme/onay store yolu; dosya `0600` ve atomik yazılır |
+| `EMBRA_NOVELTY_STORE` | root: `/var/lib/embra/novelty.json`; kullanıcı: `~/.local/state/embra/novelty.json` | dahili novelty ölçüm store yolu; dosya `0600` ve atomik yazılır |
 | `EMBRA_SCORING` | `shadow` | `shadow` gerçek severity'yi korur; `active` sağlık kapısından sonra novelty skorunu gerçek severity'ye uygular |
 | `EMBRA_SCORING_HEALTH_WINDOW` | `60s` | active öncesi temiz telemetri warming penceresi (Go duration) |
 | `EMBRA_SCORING_MAX_FP_MISMATCH_RATE` | `0` | active/fallback kapısındaki izin verilen fp mismatch oranı (`0..1`; varsayılan herhangi bir mismatch'te fallback) |
 | `EMBRA_HOME` | otomatik | kök dizin (configs/, frontend/out burada aranır) |
-| `EMBRA_TOKEN` | oturumluk üretilir | müdahale, alarm temizleme ve novelty yönetim uçları için |
+| `EMBRA_TOKEN` | oturumluk üretilir | müdahale ve alarm temizleme uçları için |
 | `EMBRA_AUTO_SUSPEND` | kapalı | `1` ise yüksek-güven sinyalde (korelasyon zincirleri + `mass_delete`) süreci otomatik `SIGSTOP` ile dondurur. Geri dönülebilir — panelden **Sürdür (SIGCONT)**. Varsayılan **kapalı** ("izler ve önerir" felsefesinin opt-in istisnası) |
 | `EMBRA_EVENT_LOG` | — | `1` ise `-events` ile aynı (canlı akış) |
 | `EMBRA_TETRAGON_LOG` | — | opsiyonel Tetragon getevents JSON akış yolu |
@@ -91,7 +91,7 @@ Okuma uçları:
 
 ```
 GET /api/health · /api/tree · /api/connections · /api/alerts ·
-    /api/events · /api/novelty · /api/hardening · /api/system ·
+    /api/events · /api/hardening · /api/system ·
     /api/threat · /api/threat/lookup?ip=… · /api/respond
 ```
 
@@ -112,14 +112,11 @@ taşır. `error/corrupt` genel health durumunu `degraded` yapar.
 `active`, `fallback`), kalan warming süresi ve fallback nedenini taşır.
 Fallback genel health'i `degraded` yapar ve oturum boyunca kilitlidir.
 
-`GET /api/novelty`, fingerprint ve davranış kayıtlarını durumlarıyla listeler.
-Bozuk store başlangıçta `.corrupt-<timestamp>` adına karantinaya alınır ve
-öğrenme durur; yalnız token-korumalı novelty reset yeni, boş şema oluşturur.
 Puanlanan event'ler `legacy_severity`, `base_severity`, `novelty`,
 `novelty_delta`, `shadow_severity`, `score_mode` ve `score_state` taşır.
 Shadow'da canonical `severity` korunur; active'de `shadow_severity` canonical
-değer olur. Arayüz üst çubuğu ve **Scoring Denetimi** paneli effective modu,
-warming'i veya fallback nedenini gösterir.
+değer olur. Arayüz üst çubuğu effective modu, warming'i veya fallback nedenini
+gösterir. Ayrı novelty yönetim sayfası ve kullanıcı güven kararı API'si yoktur.
 
 Aktif modu bilinçli olarak başlatmak için (`sudo` ortamı temizlediğinden `env`
 aynı komutta verilmelidir):
@@ -138,7 +135,6 @@ Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
 ```
 POST /api/kill · /api/suspend · /api/resume ·
-     /api/novelty/approve · /api/novelty/unapprove · /api/novelty/reset ·
      /api/alerts/clear · /api/respond/enable
 ```
 

@@ -77,14 +77,14 @@ func TestSingleEventDoesNotTrigger(t *testing.T) {
 }
 
 func TestNonCorrelationAlertIgnored(t *testing.T) {
-	// Sigma/baseline alarmı (rule_source != correlation) tetiklemez.
+	// Tek-event Sigma alarmı (rule_source != correlation) tetiklemez.
 	r, suspended, _ := newTest(nil)
 	e := event.New(event.SourceEmbra, event.TypeAlert)
 	e.PID = 200
-	e.Fields = map[string]string{"rule_source": "baseline"}
+	e.Fields = map[string]string{"rule_source": "sigma"}
 	r.handle(e)
 	if len(*suspended) != 0 {
-		t.Fatalf("baseline alarmı oto-tepki tetiklememeliydi: %v", *suspended)
+		t.Fatalf("Sigma alarmı oto-tepki tetiklememeliydi: %v", *suspended)
 	}
 }
 

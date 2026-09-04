@@ -167,6 +167,8 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
   severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra akıllı puanlama**:
   1. ✅ **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
      drop + decode sayaçları; `/api/health` kernel kaybını yansıtır (canlı doğrulandı).
+     Detector öncesi ortak içerik-bazlı tekrar bastırma kaldırıldı; collector'ların
+     ürettiği ham olaylar doğrudan canonical bus'a gider, görsel gruplama UI'da kalır.
   2. ✅ **Eylem başarısı** — puanlanan güvenlik sınıflarında entry→exit/return-code
      + outcome (success/denied/failed); korelasyon yalnız başarılı girdiyi alır.
   3. ✅ **Baseline emekliliği** — ham-syscall alarmı ve artık tüketilmeyen
@@ -180,17 +182,17 @@ canlı collector → Sigma → SQLite API hattında doğrulandı.
      (`device+inode+ctime_ns+mount-ns`, PID generation LRU ve TOCTOU sayaçları)
      kodlandı/race testli ve tek hostta 254 exec'te 0 mismatch/unknown ile canlı
      ölçüldü. A2 ortak pre-publish hattı da kodlandı/race testli: iki ring reader
-     suppression→identity→scorer sırasını paylaşır. B1 bellek-içi novelty durum
+     self-suppression→identity→scorer sırasını paylaşır. B1 bellek-içi novelty durum
      makinesi de tamamlandı: process_exec'ten başlayan fp yaşı, success-only
-     farklı-generation+saat-kovası N=2 öğrenme, sticky onayı ve gecikmeli veto
+     farklı-generation+saat-kovası N=2 öğrenme, kalıcı sticky ve gecikmeli veto
      poisoning koruması race testli. B2 de version/0600/atomik yazım,
-     corrupt-karantina, 4096-fp LRU, bounded flush worker, yönetim API'leri ve
+     corrupt-karantina, 4096-fp LRU, bounded flush worker ve
      health entegrasyonuyla tamamlandı. Rock C normatif score tablosu ve Rock D1
      shadow kablolaması da tamamlandı: mevcut severity korunurken base/novelty/
      delta/shadow breakdown yazılıyor; Sigma+korelasyon alarmı gecikmeli öğrenme
      adaylarını senkron veto ediyor. D2 rapor + UI da tamamlandı: sınıf/kademe
-     bazlı shadow etki raporu, novelty rozetleri ve exact onay/geri-almalı Kimlik
-     & Yenilik paneli hazır. Rock E opt-in aktivasyon yolu da kodlandı:
+     bazlı shadow etki raporu ve event novelty rozetleri hazır. Ayrı novelty
+     yönetim sayfası/API'si ürün kapsamından çıkarıldı. Rock E opt-in aktivasyon yolu da kodlandı:
      `EMBRA_SCORING=active`, temiz warming penceresi, probe/store/telemetri/fp
      kapıları ve oturumluk shadow fallback. Canlı warming→active ile gerçek
      legacy high→canonical critical uygulaması doğrulandı; fallback nedenleri

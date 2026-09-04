@@ -141,11 +141,6 @@ export function eventMessage(ev: EmbraEvent, t: Translate): string {
       errno: ev.fields?.errno ?? "?",
     })
   }
-  // Gürültü bastırıcı (internal/noise) pencerede yutulan tekrar sayısını
-  // bir sonraki geçen olaya işler — feed'de görünür kalsın.
-  if (ev.fields?.suppressed) {
-    line += t("evt.suppressed", { count: ev.fields.suppressed })
-  }
   return line
 }
 

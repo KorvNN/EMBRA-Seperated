@@ -83,7 +83,7 @@ func TestPrepareActiveAppliesShadowAndFallbackPreservesLegacy(t *testing.T) {
 	}
 }
 
-func TestPrepareLearningFailedStickyAndApprovedStates(t *testing.T) {
+func TestPrepareLearningFailedStickyAndLearnedStates(t *testing.T) {
 	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
 	store := novelty.New(novelty.Config{Now: clock.Now})
 	engine := New(store)
@@ -111,14 +111,18 @@ func TestPrepareLearningFailedStickyAndApprovedStates(t *testing.T) {
 		t.Fatalf("sticky sonuç onaysız/öğrenmesiz kalmadı: %+v", sticky.Fields)
 	}
 
-	key := novelty.Key{Fingerprint: fp, Class: event.TypeRawSock, Qualifier: "sock_raw"}
-	if !store.Approve(key) {
-		t.Fatal("onay başarısız")
-	}
-	approved := rawSockEvent(fp, novelty.OutcomeSuccess)
-	engine.Prepare(approved, execmon.Generation{PID: 22, StartTime: 202, Fingerprint: fp})
-	if approved.Fields["novelty"] != "normal" || approved.Fields["shadow_severity"] != "info" {
-		t.Fatalf("approved normal delta uygulanmadı: %+v", approved.Fields)
+	clock.Add(35 * time.Second)
+	store.CommitDue()
+	clock.Add(time.Hour)
+	second := rawSockEvent(fp, novelty.OutcomeSuccess)
+	engine.Prepare(second, execmon.Generation{PID: 22, StartTime: 202, Fingerprint: fp})
+	clock.Add(35 * time.Second)
+	store.CommitDue()
+	clock.Add(24 * time.Hour)
+	learned := rawSockEvent(fp, novelty.OutcomeSuccess)
+	engine.Prepare(learned, execmon.Generation{PID: 23, StartTime: 203, Fingerprint: fp})
+	if learned.Fields["novelty"] != "normal" || learned.Fields["shadow_severity"] != "info" {
+		t.Fatalf("learned normal delta uygulanmadı: %+v", learned.Fields)
 	}
 }
 

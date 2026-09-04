@@ -33,9 +33,7 @@ func TestPersistenceSurvivesRestartWithStrictPermissions(t *testing.T) {
 	store.Observe(Observation{Key: key, Generation: "11:2", Outcome: OutcomeSuccess})
 	clock.Add(35 * time.Second)
 	store.CommitDue()
-	if !store.Approve(key) {
-		t.Fatal("exact onay başarısız")
-	}
+	clock.Add(24 * time.Hour)
 	flushTestStore(t, store)
 
 	info, err := os.Stat(path)
@@ -56,11 +54,11 @@ func TestPersistenceSurvivesRestartWithStrictPermissions(t *testing.T) {
 		t.Fatalf("restart durumu eksik: meta=%d behaviors=%d", len(meta), len(behaviors))
 	}
 	exact := behaviorFor(t, reopened, key)
-	if !exact.Learned || !exact.Approved || exact.Generations != 2 || exact.Count != 2 {
+	if !exact.Learned || exact.Approved || exact.Generations != 2 || exact.Count != 2 {
 		t.Fatalf("öğrenilmiş davranış korunmadı: %+v", exact)
 	}
-	if state := reopened.Lookup(key, true); state != StateNormal {
-		t.Fatalf("exact onay restart sonrası kayıp: %q", state)
+	if state := reopened.Lookup(key, false); state != StateNormal {
+		t.Fatalf("öğrenilmiş durum restart sonrası kayıp: %q", state)
 	}
 	if health := reopened.Health(); health.Status != healthOK || !health.Persisted {
 		t.Fatalf("restart health yanlış: %+v", health)
@@ -88,8 +86,8 @@ func TestCorruptFileIsQuarantinedUntilReset(t *testing.T) {
 	if store.Health().Status != healthCorrupt {
 		t.Fatal("corrupt durum Reset olmadan temizlendi")
 	}
-	if store.Approve(baseKey()) {
-		t.Fatal("corrupt store onay kabul etti")
+	if store.RecordFingerprint(baseKey().Fingerprint) {
+		t.Fatal("corrupt store fingerprint kabul etti")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("bozuk asıl dosya yerinde kaldı: %v", err)
@@ -143,19 +141,6 @@ func TestFingerprintLRUEvictsBehaviorAndPersistsBound(t *testing.T) {
 	meta, _ = reopened.Snapshot()
 	if len(meta) != 2 {
 		t.Fatalf("LRU sınırı restart sonrası korunmadı: %d", len(meta))
-	}
-}
-
-func TestWildcardApprovalRejected(t *testing.T) {
-	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
-	store := newTestStore(clock)
-	wildcard := Key{Fingerprint: "4:4:4@4", Class: "file_open", Qualifier: "*"}
-	if store.Approve(wildcard) {
-		t.Fatal("wildcard onayı kabul edildi")
-	}
-	exact := Key{Fingerprint: wildcard.Fingerprint, Class: wildcard.Class, Qualifier: "/etc/shadow"}
-	if state := store.Lookup(exact, true); state != StateNovel {
-		t.Fatalf("reddedilen wildcard sticky sonucu değiştirdi: %q", state)
 	}
 }
 

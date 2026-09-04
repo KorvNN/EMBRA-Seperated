@@ -2,14 +2,6 @@
 # EMBRA statik kural listesi: process profilleri + LOLBin kombinasyonları.
 # Bu dosya öğrenmeden bağımsızdır ve her zaman çalışır.
 
-# Tekrarlayan telemetri bastırıcısı: pencere içinde aynı olayın (aynı
-# ebeveynin aynı binary'yi spawn etmesi, aynı hedefe tekrar connect…)
-# yalnız ilki timeline'a düşer; tekrar sayısı bir sonraki geçen olayda
-# "suppressed" alanıyla taşınır. Alarmlar asla bastırılmaz.
-# 0/eksik = varsayılan (60), negatif = kapalı.
-noise:
-  window_seconds: 60
-
 # Threat-intel feed: binary açılışta + her interval_hours'ta abuse.ch Feodo
 # Tracker'dan (JSON) aktif botnet C2 IP listesini indirir, threatfeed.json
 # olarak cache'ler (restart offline çalışır). Lookup'lar lokaldir; hiçbir
@@ -22,15 +14,12 @@ threat_feed:
 
 profiles:
   nginx:
-    expected: [read, write, openat, accept, connect, epoll_wait, sendto, recvfrom]
     forbidden: [execve, fork, ptrace]
     severity: high
   sshd:
-    expected: [read, write, accept, fork, execve, socket, connect]
     forbidden: [ptrace]
     severity: medium
   curl:
-    expected: [socket, connect, read, write, sendto, recvfrom, openat]
     forbidden: [execve, fork]
     severity: high
 
