@@ -1,16 +1,7 @@
 "use client"
 
 import { KeyRound, TriangleAlert } from "lucide-react"
-import { useI18n, type TKey } from "@/lib/i18n"
-import { cn } from "@/lib/utils"
-import type { ScoringModeStatus, ScoringState } from "@/lib/api"
-
-const scoringTitleKeys: Record<ScoringState, TKey> = {
-  shadow: "topbar.scoringShadowTitle",
-  warming: "topbar.scoringWarmingTitle",
-  active: "topbar.scoringActiveTitle",
-  fallback: "topbar.scoringFallbackTitle",
-}
+import { useI18n } from "@/lib/i18n"
 
 // Topbar, lacivert sidebar ile birlikte beyaz içerik alanını saran koyu
 // "çerçeve"nin parçası — renkleri tema token'ları yerine sidebar'ın koyu
@@ -18,13 +9,11 @@ const scoringTitleKeys: Record<ScoringState, TKey> = {
 export function Topbar({
   title,
   backendOk,
-  scoring,
   token,
   onToken,
 }: {
   title: string
   backendOk: boolean
-  scoring: ScoringModeStatus | null
   token: string
   onToken: (v: string) => void
 }) {
@@ -37,38 +26,6 @@ export function Topbar({
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#ff6b6b]/40 bg-[#ff6b6b]/15 px-2 py-0.5 text-[11px] font-medium text-[#ff8a8a]">
             <TriangleAlert className="size-3" aria-hidden />
             {t("topbar.backendDown")}
-          </span>
-        )}
-        {backendOk && scoring && (
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
-              scoring.state === "active"
-                ? "border-[#ff8a8a]/50 bg-[#ff6b6b]/20 text-[#ffb0b0]"
-                : scoring.state === "fallback"
-                  ? "border-[#ffcf70]/50 bg-[#ffcf70]/15 text-[#ffcf70]"
-                  : scoring.state === "warming"
-                    ? "border-[#8fa3cf]/50 bg-[#8fa3cf]/15 text-[#c6d2ea]"
-                    : "border-[#5b78b7]/50 bg-[#5b78b7]/15 text-[#a9bbe1]",
-            )}
-            title={
-              scoring.state === "fallback"
-                ? t("topbar.scoringFallbackTitle", { reason: scoring.reason ?? "unknown" })
-                : t(scoringTitleKeys[scoring.state])
-            }
-          >
-            {(scoring.state === "fallback" || scoring.state === "active") && (
-              <TriangleAlert className="size-3" aria-hidden />
-            )}
-            {scoring.state === "warming"
-              ? t("topbar.scoringWarming", { seconds: scoring.warmup_remaining_seconds ?? 0 })
-              : t(
-                  scoring.state === "active"
-                    ? "topbar.scoringActive"
-                    : scoring.state === "fallback"
-                      ? "topbar.scoringFallback"
-                      : "topbar.scoringShadow",
-                )}
           </span>
         )}
       </div>

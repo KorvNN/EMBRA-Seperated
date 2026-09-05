@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -28,10 +27,8 @@ import (
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
-	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
-	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/threat"
 
@@ -47,41 +44,6 @@ func envEnabled(key string) bool {
 		return true
 	}
 	return false
-}
-
-func scoringConfigFromEnv() (scoring.ModeConfig, error) {
-	cfg := scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second}
-	mode, err := scoring.ParseMode(os.Getenv("EMBRA_SCORING"))
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Requested = mode
-	if raw := strings.TrimSpace(os.Getenv("EMBRA_SCORING_HEALTH_WINDOW")); raw != "" {
-		window, parseErr := time.ParseDuration(raw)
-		if parseErr != nil || window <= 0 {
-			return scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second},
-				errors.New("EMBRA_SCORING_HEALTH_WINDOW pozitif duration olmalı (ör. 60s)")
-		}
-		cfg.HealthWindow = window
-	}
-	if raw := strings.TrimSpace(os.Getenv("EMBRA_SCORING_MAX_FP_MISMATCH_RATE")); raw != "" {
-		rate, parseErr := strconv.ParseFloat(raw, 64)
-		if parseErr != nil || rate < 0 || rate > 1 {
-			return scoring.ModeConfig{Requested: scoring.ModeShadow, HealthWindow: 60 * time.Second},
-				errors.New("EMBRA_SCORING_MAX_FP_MISMATCH_RATE 0..1 arasında olmalı")
-		}
-		cfg.MaxFPMismatchRate = rate
-	}
-	return cfg, nil
-}
-
-func requiredProbesHealthy(probes []ebpf.ProbeStatus) bool {
-	for _, probe := range probes {
-		if probe.Required && !probe.Attached {
-			return false
-		}
-	}
-	return true
 }
 
 // findBase, proje kökünü bulur: önce çalışma dizini, sonra binary'nin
@@ -241,42 +203,10 @@ func main() {
 		clog.OK("DNSmon", "DNS sorguları izleniyor")
 	}
 
-	// 3.15. Novelty store kalıcılık/API/health'i sunar; aşağıdaki shadow
-	// scorer aynı instance'ı execmon kimlik akışına bağlar.
-	noveltyPath := strings.TrimSpace(os.Getenv("EMBRA_NOVELTY_STORE"))
-	if noveltyPath == "" {
-		if defaultPath, pathErr := novelty.DefaultPath(); pathErr != nil {
-			clog.Warn("Novelty", "kalıcılık yolu belirlenemedi: %v — bellek-içi çalışıyor", pathErr)
-		} else {
-			noveltyPath = defaultPath
-		}
-	}
-	noveltyStore := novelty.New(novelty.Config{PersistPath: noveltyPath})
-	defer func() {
-		if err := noveltyStore.Close(); err != nil {
-			clog.Errorf("Novelty", "store kapanış/flush hatası: %v", err)
-		}
-	}()
-	noveltyHealth := noveltyStore.Health()
-	if noveltyHealth.Status == "error" || noveltyHealth.Status == "corrupt" {
-		clog.Warn("Novelty", "store %s: %s", noveltyHealth.Status, noveltyHealth.Error)
-	} else if noveltyHealth.Persisted {
-		clog.OK("Novelty", "store hazır: %s", noveltyPath)
-	} else {
-		clog.Info("Novelty", "bellek-içi store hazır")
-	}
-
 	// 3.2. Process yaşam döngüsü collector'ı (exec/exit, binary path dahil).
-	// Varsayılan shadow'dur. EMBRA_SCORING=active istendiğinde controller önce
-	// temiz rolling-health penceresini bekler; bütünlük kaybında oturumluk
-	// fallback latch ile canonical severity'yi korumaya döner.
-	scoringCfg, scoringCfgErr := scoringConfigFromEnv()
-	if scoringCfgErr != nil {
-		clog.Warn("Scoring", "%v — güvenli varsayılan shadow kullanılacak", scoringCfgErr)
-	}
-	scoringMode := scoring.NewModeController(scoringCfg)
-	scorer := scoring.New(noveltyStore, scoringMode)
-	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, b.Publish, scorer)
+	// Fingerprint kimliği collector'ın ortak pre-publish hattında zenginleştirilir;
+	// severity doğrudan statik class/qualifier/outcome politikasından gelir.
+	em, err := execmon.New(objs.ProcEvents, objs.SecEvents, b.Publish)
 	if err != nil {
 		clog.Fatal("Execmon", err)
 	}
@@ -286,51 +216,8 @@ func main() {
 		proc, conn := ebpf.ReadRingbufDrops(objs)
 		return proc + conn
 	}
-	scoringSnapshot := func() scoring.HealthSnapshot {
-		netReads, netDecodes := nm.Stats()
-		execReads, execDecodes := em.Stats()
-		fpTotal, _, fpMismatch, _, _, _ := em.FingerprintStats()
-		noveltyStatus := noveltyStore.Health()
-		return scoring.HealthSnapshot{
-			RequiredProbesHealthy: requiredProbesHealthy(probeManifest),
-			NoveltyStatus:         noveltyStatus.Status, NoveltyPersisted: noveltyStatus.Persisted,
-			DroppedDeliveries: b.Dropped(), ReadErrors: netReads + execReads,
-			DecodeErrors: netDecodes + execDecodes, RingbufDrops: ringbufDrops(),
-			FingerprintTotal: fpTotal, FingerprintMismatch: fpMismatch,
-		}
-	}
-	gateCtx, gateCancel := context.WithCancel(context.Background())
-	defer gateCancel()
-	go scoringMode.Run(gateCtx, time.Second, scoringSnapshot)
 	go em.Run()
 	clog.OK("Execmon", "exec/exit izleniyor")
-	if scoringCfg.Requested == scoring.ModeActive {
-		clog.Warn("Scoring", "ACTIVE istendi — %s temiz sağlık penceresi boyunca shadow warming", scoringCfg.HealthWindow)
-	} else {
-		clog.OK("Scoring", "novelty shadow modu devrede — canonical severity korunuyor")
-	}
-	go func() {
-		previous := scoringMode.Status().State
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-gateCtx.Done():
-				return
-			case <-ticker.C:
-				status := scoringMode.Status()
-				if status.State == previous {
-					continue
-				}
-				previous = status.State
-				if status.State == scoring.StateActive {
-					clog.Warn("Scoring", "ACTIVE — canonical severity novelty skoruyla değiştiriliyor")
-				} else if status.State == scoring.StateFallback {
-					clog.Errorf("Scoring", "FALLBACK → shadow (oturumluk): %s", status.Reason)
-				}
-			}
-		}
-	}()
 
 	// 3.5. Tetragon adapter'ı (runtime bağımlılığı; kuruluysa bağlanır).
 	// Export dosyası henüz yoksa adapter arka planda bekler ve dosya
@@ -380,8 +267,7 @@ func main() {
 	}
 	if len(sigmaRules) > 0 {
 		sigmaEngine := detect.NewEngine(sigmaRules, sigmaFilters)
-		alertPublish := scoring.VetoingPublisher(noveltyStore, b.Publish)
-		det := detect.NewDetector(sigmaEngine, alertPublish)
+		det := detect.NewDetector(sigmaEngine, b.Publish)
 		go det.Run(b.Subscribe(1024))
 		if sigmaEngine.Filters() > 0 {
 			clog.OK("Detect", "%d Sigma kuralı, %d filtre", sigmaEngine.Len(), sigmaEngine.Filters())
@@ -395,7 +281,7 @@ func main() {
 	// 4.6. Korelasyon katmanı: tek-event Sigma'nın göremediği çok-adımlı
 	// desenler (memfd→exec dosyasız yürütme, ters kabuk zinciri) — zaman
 	// penceresi + süreç soyağacıyla. Alarmlar aynı akışa (bus) düşer.
-	cor := correlate.New(0, scoring.VetoingPublisher(noveltyStore, b.Publish))
+	cor := correlate.New(0, b.Publish)
 	go cor.Run(b.Subscribe(1024))
 	clog.OK("Correlate", "korelasyon devrede — 6 zincir")
 
@@ -444,7 +330,7 @@ func main() {
 	}))
 
 	// Salt-okunur API rotaları (token gerektirmez)
-	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, noveltyStore, scoringMode, nm, em))
+	r.Get("/api/health", api.HealthHandler(b, probeManifest, ringbufDrops, nm, em))
 	r.Get("/api/tree", api.TreeHandler(objs))
 	r.Get("/api/connections", api.ConnectionsHandler(nm))
 	r.Get("/api/alerts", api.AlertsHandler(engine))

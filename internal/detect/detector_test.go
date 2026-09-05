@@ -13,7 +13,6 @@ func TestAlertCarriesExecAndParentDetails(t *testing.T) {
 		Fields: map[string]string{
 			"parent_binary":  "/usr/bin/zsh",
 			"parent_cmdline": "zsh -l",
-			"candidate_key":  "candidate-1",
 		},
 	}
 	got := (&Detector{}).alert(src, Finding{RuleID: "rule-1", Level: "medium"})
@@ -25,9 +24,6 @@ func TestAlertCarriesExecAndParentDetails(t *testing.T) {
 	}
 	if got.Fields["parent_cmdline"] != "zsh -l" {
 		t.Errorf("parent_cmdline taşınmadı: %q", got.Fields["parent_cmdline"])
-	}
-	if got.Fields["candidate_key"] != "candidate-1" || got.Fields["veto_keys"] != "candidate-1" {
-		t.Errorf("Sigma candidate/veto anahtarını taşımadı: %+v", got.Fields)
 	}
 }
 

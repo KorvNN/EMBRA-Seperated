@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/ringbuf"
@@ -83,16 +82,9 @@ type Monitor struct {
 	secRD      *ringbuf.Reader
 	publish    func(*event.Event)
 	identities *generationCache
-	scorer     Scorer
 	users      sync.Map // uid (string) -> kullanıcı adı önbelleği
 	readErrs   atomic.Uint64
 	decodeErrs atomic.Uint64
-}
-
-// Scorer, execmon'u novelty/scoring paketlerinden ayıran dar pre-publish
-// kontratıdır. Implementasyon main tarafından enjekte edilir; nil geçilebilir.
-type Scorer interface {
-	Prepare(ev *event.Event, gen Generation)
 }
 
 type prepareInput struct {
@@ -102,7 +94,7 @@ type prepareInput struct {
 }
 
 // New, verilen ring buffer map'i için bir Monitor oluşturur.
-func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event), scorer Scorer) (*Monitor, error) {
+func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event)) (*Monitor, error) {
 	rd, err := ringbuf.NewReader(procEvents)
 	if err != nil {
 		return nil, fmt.Errorf("ring buffer okuyucu oluşturulamadı: %w", err)
@@ -117,7 +109,6 @@ func New(procEvents, secEvents *ebpf.Map, publish func(*event.Event), scorer Sco
 		secRD:      secRD,
 		publish:    publish,
 		identities: newGenerationCache(procIdentityResolver{}, defaultGenerationCacheSize),
-		scorer:     scorer,
 	}, nil
 }
 
@@ -197,7 +188,7 @@ func (m *Monitor) FingerprintStats() (total, verified, mismatch, unverifiable, u
 }
 
 // prepare, proc ve security ring reader'larının tek pre-publish hattıdır.
-// Sıra normatiftir: self-suppression → event dönüşümü → generation/fp → scorer.
+// Sıra normatiftir: self-suppression → event dönüşümü → generation/fingerprint.
 func (m *Monitor) prepare(input prepareInput, build func() *event.Event) *event.Event {
 	if selfSuppressed(&procEvent{PID: input.PID, PPID: input.PPID, Kind: input.Kind}) {
 		return nil
@@ -206,15 +197,12 @@ func (m *Monitor) prepare(input prepareInput, build func() *event.Event) *event.
 	if ev == nil {
 		return nil
 	}
-	gen := m.enrichIdentity(ev, input.PID, input.Kind, input.ExecPath)
-	if m.scorer != nil {
-		m.scorer.Prepare(ev, gen)
-	}
+	m.enrichIdentity(ev, input.PID, input.Kind, input.ExecPath)
 	return ev
 }
 
-// enrichIdentity, A1 generation cache'ini iki ring reader'a scoring'den
-// bağımsız biçimde bağlar. A2 bu çağrıyı ortak prepare() yoluna taşıyacaktır.
+// enrichIdentity, fingerprint generation cache'ini iki ring reader'ın ortak
+// prepare yoluna bağlar.
 func (m *Monitor) enrichIdentity(ev *event.Event, pid, kind uint32, execPath string) Generation {
 	if m.identities == nil {
 		return Generation{PID: pid, Fingerprint: unknownFingerprint}
@@ -290,36 +278,6 @@ func selfSuppressed(pe *procEvent) bool {
 	return self
 }
 
-// memfd throttle: tarayıcılar/Wayland force-refresh'te aynı süreçten kısa
-// sürede yüzlerce memfd_create yapar. memfd info-seviyesi olduğundan sel
-// akışı boğar; süreç başına pencerede tek olayla sınırlarız (görünürlük
-// korunur, gürültü kesilir).
-const memfdWindow = 3 * time.Second
-
-var (
-	memfdMu   sync.Mutex
-	memfdSeen = map[uint32]time.Time{}
-)
-
-func memfdThrottled(pid uint32) bool {
-	memfdMu.Lock()
-	defer memfdMu.Unlock()
-	now := time.Now()
-	if last, ok := memfdSeen[pid]; ok && now.Sub(last) < memfdWindow {
-		return true
-	}
-	// Harita şişmesini önle: büyüdüğünde eski kayıtları buda.
-	if len(memfdSeen) > 512 {
-		for p, t := range memfdSeen {
-			if now.Sub(t) >= memfdWindow {
-				delete(memfdSeen, p)
-			}
-		}
-	}
-	memfdSeen[pid] = now
-	return false
-}
-
 // toEvent, ham BPF kaydını ortak event modeline çevirir. İzleme listesi
 // dışında kalan open olayları için nil döner (event üretilmez).
 func toEvent(pe *procEvent, username string) *event.Event {
@@ -360,9 +318,6 @@ func toEvent(pe *procEvent, username string) *event.Event {
 	case kindModule:
 		ev = moduleEvent(securityFromProc(pe), path)
 	case kindMemfd:
-		if memfdThrottled(pe.PID) {
-			return nil
-		}
 		ev = memfdEvent(securityFromProc(pe), path)
 	case kindBPF:
 		ev = bpfEvent(securityFromProc(pe))
@@ -446,10 +401,6 @@ func toSecurityEvent(se *securityEvent, username string) *event.Event {
 	case kindRawSock:
 		ev = rawsockEvent(se)
 	case kindMemfd:
-		// Throttle outcome uygulanıp yayınlanmadan önceki mevcut konumundadır.
-		if memfdThrottled(se.PID) {
-			return nil
-		}
 		ev = memfdEvent(se, path)
 	case kindUnlink:
 		ev = unlinkEvent(se, path)

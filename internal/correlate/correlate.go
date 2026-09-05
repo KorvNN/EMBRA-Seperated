@@ -38,10 +38,7 @@ import (
 
 // Pencereler: zincir adımları arasındaki azami süre. Ters kabuk adımları
 // pratikte saniyeler içinde gerçekleşir; geniş pencere yanlış pozitif üretir.
-const (
-	defaultWindow = 30 * time.Second
-	dedupWindow   = 2 * time.Minute // aynı zincir alarmı bu aralıkta bir kez
-)
+const defaultWindow = 30 * time.Second
 
 // Kabuklar: kendisi dışa bağlantı açması beklenmeyen süreçler.
 var shells = map[string]struct{}{
@@ -95,20 +92,17 @@ type connRec struct {
 }
 
 type memfdRec struct {
-	name      string
-	candidate string
-	t         time.Time
+	name string
+	t    time.Time
 }
 
 type credRec struct {
-	what      string // okunan kimlik-bilgisi dosyası (mesaj için)
-	candidate string
-	t         time.Time
+	what string // okunan kimlik-bilgisi dosyası (mesaj için)
+	t    time.Time
 }
 
 type escalationRec struct {
-	candidate string
-	t         time.Time
+	t time.Time
 }
 
 type downloadRec struct {
@@ -119,16 +113,14 @@ type downloadRec struct {
 }
 
 type stealthRec struct {
-	at        time.Time
-	what      string
-	candidate string
+	at   time.Time
+	what string
 }
 
 type destructionRec struct {
-	massDeleteAt    time.Time
-	unlinkAt        time.Time
-	path            string
-	unlinkCandidate string
+	massDeleteAt time.Time
+	unlinkAt     time.Time
+	path         string
 }
 
 // Correlator, bus'tan gelen event'leri izleyip zincir alarmları yayınlar.
@@ -147,7 +139,6 @@ type Correlator struct {
 	download    map[uint32]downloadRec    // shell/tool PID → son downloader bağlantısı
 	stealth     map[uint32]stealthRec     // pid → son gizli-yetenek yüklemesi (rootkit zinciri)
 	destruction map[uint32]destructionRec // pid → mass_delete / izlenen-yol silme adımları
-	emitted     map[string]time.Time      // alarm tekilleştirme
 	lastPrune   time.Time
 }
 
@@ -170,7 +161,6 @@ func New(window time.Duration, publish func(*event.Event)) *Correlator {
 		download:    map[uint32]downloadRec{},
 		stealth:     map[uint32]stealthRec{},
 		destruction: map[uint32]destructionRec{},
-		emitted:     map[string]time.Time{},
 	}
 }
 
@@ -201,7 +191,7 @@ func (c *Correlator) Handle(ev *event.Event) {
 
 	switch ev.Type {
 	case event.TypeMemfd:
-		c.memfd[ev.PID] = memfdRec{name: ev.Fields["name"], candidate: candidateKey(ev), t: now}
+		c.memfd[ev.PID] = memfdRec{name: ev.Fields["name"], t: now}
 
 	case event.TypeProcessExec:
 		c.lineage[ev.PID] = procRec{binary: ev.Binary, ppid: ev.PPID, t: now}
@@ -214,17 +204,13 @@ func (c *Correlator) Handle(ev *event.Event) {
 		//     /proc/self/fd/N ile başlatır (systemd-executor). Ancak aynı
 		//     sürecin (veya ebeveyninin) pencere içinde memfd_create'i
 		//     varsa zincir tamamlanır.
-		memfdCandidate := ""
 		fileless := strings.Contains(ev.Binary, "memfd:")
 		if !fileless && isProcFdPath(ev.Binary) {
-			memfdCandidate, fileless = c.recentMemfdLocked(ev, now)
+			fileless = c.recentMemfdLocked(ev, now)
 		}
 		if fileless {
-			key := fmt.Sprintf("fileless|%d", ev.PID)
-			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "fileless_exec", "critical", "T1620",
-					"Dosyasız yürütme: memfd üzerinden exec — "+ev.Binary, memfdCandidate)
-			}
+			c.alertLocked(ev, "fileless_exec", "critical", "T1620",
+				"Dosyasız yürütme: memfd üzerinden exec — "+ev.Binary)
 			return
 		}
 
@@ -232,12 +218,9 @@ func (c *Correlator) Handle(ev *event.Event) {
 		// payload yürütme. Yaşam-boyu syscall kümesinin aksine sıra, parent
 		// ilişkisi, zaman penceresi ve şüpheli hedef yol birlikte aranır.
 		if dr, ok := c.recentDownloadLocked(ev, now); ok && isSuspiciousExec(ev) {
-			key := fmt.Sprintf("downloadexec|%d", ev.PPID)
-			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "download_exec", "high", "T1105", fmt.Sprintf(
-					"İndir-çalıştır zinciri: %s → %s bağlantısından sonra geçici dizinden yürütme — %s (%s)",
-					dr.tool, dr.dst, execTarget(ev), c.chainLocked(ev.PID)))
-			}
+			c.alertLocked(ev, "download_exec", "high", "T1105", fmt.Sprintf(
+				"İndir-çalıştır zinciri: %s → %s bağlantısından sonra geçici dizinden yürütme — %s (%s)",
+				dr.tool, dr.dst, execTarget(ev), c.chainLocked(ev.PID)))
 			delete(c.download, dr.pid)
 			delete(c.download, ev.PPID)
 		}
@@ -252,24 +235,18 @@ func (c *Correlator) Handle(ev *event.Event) {
 			// Yetki yükseltme sonrası kabuk: süreç (veya ebeveyni) az önce
 			// root'a yükseldi ve şimdi kabuk açıyor — sömürü sonrası kök
 			// kabuk deseni. Meşru sudo/su bu kaydı hiç oluşturmaz (allowlist).
-			if escalationCandidate, recent := c.recentEscalationLocked(ev, now); recent {
-				key := fmt.Sprintf("privesc|%d", ev.PID)
-				if c.shouldEmitLocked(key, now) {
-					c.alertLocked(ev, "privesc_shell", "high", "T1068", fmt.Sprintf(
-						"Yetki yükseltme sonrası kabuk: root'a yükseldikten sonra %s başlatıldı (%s)",
-						base, c.chainLocked(ev.PID)), escalationCandidate)
-				}
+			if c.recentEscalationLocked(ev, now) {
+				c.alertLocked(ev, "privesc_shell", "high", "T1068", fmt.Sprintf(
+					"Yetki yükseltme sonrası kabuk: root'a yükseldikten sonra %s başlatıldı (%s)",
+					base, c.chainLocked(ev.PID)))
 			}
 			// nc -e deseni: dışa bağlanan ağ aracı kabuk çocuğu başlattı.
 			if pc, ok := c.conn[ev.PPID]; ok && now.Sub(pc.t) <= c.window {
 				if parent, ok := c.lineage[ev.PPID]; ok {
 					if _, tool := netTools[path.Base(parent.binary)]; tool {
-						key := fmt.Sprintf("revshell|%d", ev.PPID)
-						if c.shouldEmitLocked(key, now) {
-							c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
-								"Ters kabuk şüphesi: %s → %s bağlantısı sonrası kabuk başlattı (%s)",
-								path.Base(parent.binary), pc.dst, c.chainLocked(ev.PID)))
-						}
+						c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
+							"Ters kabuk şüphesi: %s → %s bağlantısı sonrası kabuk başlattı (%s)",
+							path.Base(parent.binary), pc.dst, c.chainLocked(ev.PID)))
 					}
 				}
 			}
@@ -296,29 +273,24 @@ func (c *Correlator) Handle(ev *event.Event) {
 		// dışarı bağlanıyor. Bağlantının hedefi dış servise gönderilmez;
 		// yalnız yerel korelasyon.
 		if cr, ok := c.credRead[ev.PID]; ok && now.Sub(cr.t) <= c.window {
-			key := fmt.Sprintf("credexfil|%d", ev.PID)
-			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "cred_exfil", "high", "T1552", fmt.Sprintf(
-					"Kimlik bilgisi sızdırma: %s okundu, ardından dışa bağlantı — %s:%s (%s)",
-					cr.what, dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)), cr.candidate)
-			}
+			c.alertLocked(ev, "cred_exfil", "high", "T1552", fmt.Sprintf(
+				"Kimlik bilgisi sızdırma: %s okundu, ardından dışa bağlantı — %s:%s (%s)",
+				cr.what, dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
+			delete(c.credRead, ev.PID)
 		}
 		// bash /dev/tcp deseni: kabuk sürecinin KENDİSİ dışa bağlandı
 		// (curl/wget gibi araçlar ayrı PID'dir, buraya düşmez).
 		if st, ok := c.shellExec[ev.PID]; ok && now.Sub(st) <= c.window {
-			key := fmt.Sprintf("revshell|%d", ev.PID)
-			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
-					"Ters kabuk şüphesi: kabuk süreci dışa bağlandı — %s:%s (%s)",
-					dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
-			}
+			c.alertLocked(ev, "revshell", "high", "T1059.004", fmt.Sprintf(
+				"Ters kabuk şüphesi: kabuk süreci dışa bağlandı — %s:%s (%s)",
+				dst, ev.Fields["dst_port"], c.chainLocked(ev.PID)))
 		}
 
 	case event.TypeFileOpen:
 		// Kimlik-bilgisi dosyası okuma (shadow dökümü / ssh özel anahtar) —
 		// exfil zincirinin ilk adımı olarak kaydedilir.
 		if _, cred := credReadTechniques[ev.Fields["technique"]]; cred {
-			c.credRead[ev.PID] = credRec{what: ev.Fields["path"], candidate: candidateKey(ev), t: now}
+			c.credRead[ev.PID] = credRec{what: ev.Fields["path"], t: now}
 		}
 
 	case event.TypeSetID:
@@ -327,31 +299,29 @@ func (c *Correlator) Handle(ev *event.Event) {
 		// için kaydı tut — takip eden kabuk exec'i alarm üretir.
 		if ev.Fields["technique"] == "T1548.001" {
 			if _, helper := privHelpers[ev.Comm]; !helper {
-				c.escalated[ev.PID] = escalationRec{candidate: candidateKey(ev), t: now}
+				c.escalated[ev.PID] = escalationRec{t: now}
 			}
 		}
 
 	case event.TypeModule, event.TypeBPF, event.TypeRawSock:
 		// Gizli yetenek yüklemesi — iz temizleme zincirinin ilk adımı.
-		c.stealth[ev.PID] = stealthRec{at: now, what: stealthLabel(ev.Type), candidate: candidateKey(ev)}
+		c.stealth[ev.PID] = stealthRec{at: now, what: stealthLabel(ev.Type)}
 
 	case event.TypeUnlink:
 		// Aynı süreçte izlenen log yolunda silme + yakın zamanda
 		// gizli-yetenek yüklemesi = rootkit + anti-forensics. İkisi de tek
 		// başına nadir; pencere içinde birlikte görülmeleri güçlü sinyaldir.
 		if st, ok := c.stealth[ev.PID]; ok && isLogPath(ev.Fields["path"]) && now.Sub(st.at) <= c.window {
-			key := fmt.Sprintf("evasion|%d", ev.PID)
-			if c.shouldEmitLocked(key, now) {
-				c.alertLocked(ev, "rootkit_evasion", "critical", "T1014", fmt.Sprintf(
-					"Rootkit + iz temizleme: %s sonrası log yolunda silme — %s",
-					st.what, ev.Fields["path"]), st.candidate)
-			}
+			c.alertLocked(ev, "rootkit_evasion", "critical", "T1014", fmt.Sprintf(
+				"Rootkit + iz temizleme: %s sonrası log yolunda silme — %s",
+				st.what, ev.Fields["path"]))
+			delete(c.stealth, ev.PID)
 		}
 		// Toplu silme sayacı ile izlenen-yoldaki somut silme aynı süreçte
 		// birleşirse wiper/anti-forensics zinciri tamamlanır. Unlink önce
 		// gelmişse mass_delete kolu aynı kaydı ters yönde tamamlar.
 		dr := c.destruction[ev.PID]
-		dr.unlinkAt, dr.path, dr.unlinkCandidate = now, ev.Fields["path"], candidateKey(ev)
+		dr.unlinkAt, dr.path = now, ev.Fields["path"]
 		c.destruction[ev.PID] = dr
 		c.emitDestructionLocked(ev, dr, now)
 
@@ -376,18 +346,17 @@ func (c *Correlator) Handle(ev *event.Event) {
 }
 
 // emitDestructionLocked, iki yönlü data-destruction adımları pencere içinde
-// tamamlandıysa alarmı tekilleştirerek yayınlar.
+// tamamlandıysa alarmı yayınlar ve aynı nedensel çiftin yeniden sayılmaması için
+// iki adımı da tüketir. Yeni alarm için yeni mass_delete + unlink gerekir.
 func (c *Correlator) emitDestructionLocked(src *event.Event, dr destructionRec, now time.Time) {
 	if dr.massDeleteAt.IsZero() || dr.unlinkAt.IsZero() ||
 		absDuration(dr.massDeleteAt.Sub(dr.unlinkAt)) > c.window {
 		return
 	}
-	key := fmt.Sprintf("destruction|%d", src.PID)
-	if c.shouldEmitLocked(key, now) {
-		c.alertLocked(src, "data_destruction", "critical", "T1485", fmt.Sprintf(
-			"Toplu dosya imhası + izlenen yolda silme (wiper/anti-forensics): %s (%s)",
-			dr.path, c.chainLocked(src.PID)), dr.unlinkCandidate)
-	}
+	c.alertLocked(src, "data_destruction", "critical", "T1485", fmt.Sprintf(
+		"Toplu dosya imhası + izlenen yolda silme (wiper/anti-forensics): %s (%s)",
+		dr.path, c.chainLocked(src.PID)))
+	delete(c.destruction, src.PID)
 }
 
 func absDuration(d time.Duration) time.Duration {
@@ -399,7 +368,7 @@ func absDuration(d time.Duration) time.Duration {
 
 // alertLocked, zincir alarmını yayınlar (kilit tutulurken çağrılır; publish
 // bus'a gider, bus bloklamaz).
-func (c *Correlator) alertLocked(src *event.Event, name, severity, technique, msg string, contributors ...string) {
+func (c *Correlator) alertLocked(src *event.Event, name, severity, technique, msg string) {
 	ev := event.New(event.SourceEmbra, event.TypeAlert)
 	ev.PID = src.PID
 	ev.PPID = src.PPID
@@ -416,9 +385,6 @@ func (c *Correlator) alertLocked(src *event.Event, name, severity, technique, ms
 	if technique != "" {
 		ev.Fields["technique"] = technique
 	}
-	if keys := correlationVetoKeys(src, contributors...); len(keys) > 0 {
-		ev.Fields["veto_keys"] = strings.Join(keys, ",")
-	}
 	if c.publish != nil {
 		c.publish(ev)
 	}
@@ -426,14 +392,14 @@ func (c *Correlator) alertLocked(src *event.Event, name, severity, technique, ms
 
 // recentEscalationLocked, sürecin veya ebeveyninin pencere içinde root'a
 // yükselip yükselmediğine bakar (privesc zinciri).
-func (c *Correlator) recentEscalationLocked(ev *event.Event, now time.Time) (string, bool) {
+func (c *Correlator) recentEscalationLocked(ev *event.Event, now time.Time) bool {
 	if rec, ok := c.escalated[ev.PID]; ok && now.Sub(rec.t) <= c.window {
-		return rec.candidate, true
+		return true
 	}
 	if rec, ok := c.escalated[ev.PPID]; ok && now.Sub(rec.t) <= c.window {
-		return rec.candidate, true
+		return true
 	}
-	return "", false
+	return false
 }
 
 // stealthLabel, gizli-yetenek event tipini insan-okur etikete çevirir.
@@ -460,15 +426,6 @@ func isLogPath(p string) bool {
 	// Oturum/denetim kayıt dosyaları (dizinden bağımsız).
 	return strings.Contains(p, "wtmp") || strings.Contains(p, "btmp") ||
 		strings.Contains(p, "lastlog") || strings.Contains(p, "audit")
-}
-
-// shouldEmitLocked, aynı zincirin alarmını dedupWindow içinde bir kez geçirir.
-func (c *Correlator) shouldEmitLocked(key string, now time.Time) bool {
-	if last, ok := c.emitted[key]; ok && now.Sub(last) < dedupWindow {
-		return false
-	}
-	c.emitted[key] = now
-	return true
 }
 
 // chainLocked, soyağacından "bash → nc → sh" biçiminde zincir metni üretir
@@ -543,7 +500,6 @@ func (c *Correlator) pruneLocked(now time.Time) {
 		if !r.unlinkAt.IsZero() && now.Sub(r.unlinkAt) > c.window {
 			r.unlinkAt = time.Time{}
 			r.path = ""
-			r.unlinkCandidate = ""
 		}
 		if r.massDeleteAt.IsZero() && r.unlinkAt.IsZero() {
 			delete(c.destruction, pid)
@@ -555,11 +511,6 @@ func (c *Correlator) pruneLocked(now time.Time) {
 	for pid, r := range c.lineage {
 		if now.Sub(r.t) > 10*c.window {
 			delete(c.lineage, pid)
-		}
-	}
-	for key, t := range c.emitted {
-		if now.Sub(t) > dedupWindow {
-			delete(c.emitted, key)
 		}
 	}
 }
@@ -578,42 +529,14 @@ const systemdExecutorMemfd = "sd-executor-state"
 
 // recentMemfdLocked, sürecin veya ebeveyninin pencere içinde memfd_create
 // yapıp yapmadığına bakar.
-func (c *Correlator) recentMemfdLocked(ev *event.Event, now time.Time) (string, bool) {
+func (c *Correlator) recentMemfdLocked(ev *event.Event, now time.Time) bool {
 	if r, ok := c.memfd[ev.PID]; ok && now.Sub(r.t) <= c.window {
-		return r.candidate, true
+		return true
 	}
 	if r, ok := c.memfd[ev.PPID]; ok && now.Sub(r.t) <= c.window && r.name != systemdExecutorMemfd {
-		return r.candidate, true
+		return true
 	}
-	return "", false
-}
-
-func candidateKey(ev *event.Event) string {
-	if ev == nil || ev.Fields == nil {
-		return ""
-	}
-	return strings.TrimSpace(ev.Fields["candidate_key"])
-}
-
-func correlationVetoKeys(src *event.Event, contributors ...string) []string {
-	seen := map[string]struct{}{}
-	keys := make([]string, 0, len(contributors)+1)
-	add := func(key string) {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			return
-		}
-		if _, exists := seen[key]; exists {
-			return
-		}
-		seen[key] = struct{}{}
-		keys = append(keys, key)
-	}
-	for _, key := range contributors {
-		add(key)
-	}
-	add(candidateKey(src))
-	return keys
+	return false
 }
 
 // recentDownloadLocked, exec'in kendisi veya parent shell'i için yakın bir

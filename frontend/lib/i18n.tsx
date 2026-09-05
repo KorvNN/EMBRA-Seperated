@@ -74,26 +74,6 @@ const dict = {
     tr: "Aksiyon (sonlandır/askıya al) token'ı — sunucu açılışında EMBRA_TOKEN olarak loglanır",
     en: "Action (kill/suspend) token — logged as EMBRA_TOKEN at server startup",
   },
-  "topbar.scoringShadow": { tr: "SCORING SHADOW", en: "SCORING SHADOW" },
-  "topbar.scoringWarming": { tr: "ACTIVE HAZIRLANIYOR · {seconds}s", en: "ACTIVE WARMING · {seconds}s" },
-  "topbar.scoringActive": { tr: "SCORING ACTIVE", en: "SCORING ACTIVE" },
-  "topbar.scoringFallback": { tr: "SCORING FALLBACK", en: "SCORING FALLBACK" },
-  "topbar.scoringShadowTitle": {
-    tr: "Yeni skor hesaplanıyor; gerçek event önemi korunuyor.",
-    en: "The new score is calculated; actual event severity is preserved.",
-  },
-  "topbar.scoringWarmingTitle": {
-    tr: "Aktif mod istendi; temiz telemetri sağlık penceresi bekleniyor.",
-    en: "Active mode requested; waiting for a clean telemetry health window.",
-  },
-  "topbar.scoringActiveTitle": {
-    tr: "Novelty skoru gerçek event önemine uygulanıyor.",
-    en: "Novelty scoring is applied to actual event severity.",
-  },
-  "topbar.scoringFallbackTitle": {
-    tr: "Sağlık kapısı nedeniyle oturumluk shadow geri dönüşü: {reason}",
-    en: "Session-latched shadow fallback due to health gate: {reason}",
-  },
 
   /* --- Anomaliler paneli --- */
   "alerts.title": { tr: "Anomali Tespiti", en: "Anomaly Detection" },
@@ -114,18 +94,6 @@ const dict = {
   "src.lolbin": { tr: "LOLBIN", en: "LOLBIN" },
   "src.profile": { tr: "KURAL", en: "RULE" },
   "src.correlation": { tr: "KORELASYON", en: "CORRELATION" },
-
-  /* --- Event üzerindeki executable davranış yeniliği rozeti --- */
-  "novelty.state.normal": { tr: "NORMAL", en: "NORMAL" },
-  "novelty.state.novel": { tr: "YENİ", en: "NOVEL" },
-  "novelty.state.learning": { tr: "ÖĞRENİYOR", en: "LEARNING" },
-  "novelty.state.unknown": { tr: "BİLİNMİYOR", en: "UNKNOWN" },
-  "novelty.state.disabled": { tr: "KAPALI", en: "DISABLED" },
-  "novelty.state.error": { tr: "HATA", en: "ERROR" },
-  "novelty.badgeShadow": {
-    tr: "Gölge önem: {severity} (canlı önem değişmedi)",
-    en: "Shadow severity: {severity} (live severity unchanged)",
-  },
 
   /* --- Kernel event akışı --- */
   "feed.title": { tr: "Kernel Event Akışı", en: "Kernel Event Feed" },

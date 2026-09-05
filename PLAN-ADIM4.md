@@ -1,4 +1,11 @@
-# PLAN-ADIM4 — Kimlik + Novelty Scoring (detaylı uygulama tasarımı, rev.4)
+# PLAN-ADIM4 — Kimlik + Novelty Scoring (EMEKLİ tarihsel tasarım, rev.4)
+
+> **Emekli karar — 2026-08-08:** Bu tasarım uygulanmış ve mekanik olarak
+> doğrulanmış olsa da ürün faydası yeterince açık olmadığı için novelty store,
+> shadow/active scoring, candidate/veto, API/config/UI ve rapor yüzeyi tamamen
+> kaldırıldı. Yalnız executable fingerprint kimliği ile deterministik
+> class×qualifier×outcome severity tablosu korunur. Bu dosya karar tarihçesidir;
+> güncel uygulama planı değildir.
 
 PLAN.md Adım 4'ün uygulama seviyesi tasarımı. Amaç: **"sistemin olağan akışı
 haricindeki yeni çağrıyı alert et"** — süreç adına değil, ikili kimliğine göre.

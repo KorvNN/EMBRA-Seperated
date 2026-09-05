@@ -60,14 +60,19 @@ dakika gözleyip alarm dağılımını JSON raporu olarak almak için:
 ./scripts/fp-observe.sh 300 > fp-report.json
 ```
 
-Betik başlangıç zamanından sonraki en fazla 5000 alarmı toplar; kaynak dağılımı,
-severity dağılımı ve en sık kural/korelasyonları özetler. Dört yerleşik
-simülasyon kuralını ayrıca sayar; böylece aynı pencereye
-bir test koşumu girdiyse normal-yük toplamından ayırt edilebilir. Farklı API adresi
-`EMBRA_API` ile verilebilir. Rapor kişisel süreç adları ve alarm mesajları
-içerebileceğinden paylaşmadan önce gözden geçirilmelidir.
+Betik pencere başı/sonu health snapshot'ı ile en fazla 5000 event ve 5000 alarmı
+toplar. Event/saniye, telemetry sayaç farkları, probe manifesti, fingerprint
+sayaç farkları, severity/kaynak/kural dağılımı ve actionable alarm/host-gün
+oranını JSON raporlar. Dört yerleşik simülasyon kuralını ayrıca sayar; böylece
+aynı pencereye bir test koşumu girdiyse normal-yük toplamından ayırt edilebilir.
+Telemetri kaybı/sayaç reset'i veya 5000 kayıt sınırına çarpma ölçümü geçersiz
+sayar ve sıfırdan farklı çıkar. Farklı API adresi `EMBRA_API` ile verilebilir.
+Rapor süreç adları ve alarm mesajları içerebileceğinden paylaşmadan önce gözden
+geçirilmelidir.
 
 `info` ve `low` Sigma eşleşmeleri çoğunlukla discovery/araç kullanım
 görünürlüğüdür; tuning kararı yalnız toplam sayıya bakılarak verilmez.
 `actionable_observed_alerts`, bilinen simülasyon kayıtları çıkarıldıktan sonra
-medium/high/critical kalanları gösterir.
+medium/high/critical kalanları gösterir. `actionable_alerts_per_host_day` kısa
+pencereyi 24 saate doğrusal ölçekler; yayın eşiği değil, ortamlar arası karşılaştırma
+metriğidir ve uzun soak ile yorumlanmalıdır.

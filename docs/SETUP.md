@@ -69,10 +69,6 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 |---|---|---|
 | `EMBRA_ADDR` | `:8080` | HTTP dinleme adresi |
 | `EMBRA_DB` | `<home>/embra.db` | SQLite timeline yolu |
-| `EMBRA_NOVELTY_STORE` | root: `/var/lib/embra/novelty.json`; kullanıcı: `~/.local/state/embra/novelty.json` | dahili novelty ölçüm store yolu; dosya `0600` ve atomik yazılır |
-| `EMBRA_SCORING` | `shadow` | `shadow` gerçek severity'yi korur; `active` sağlık kapısından sonra novelty skorunu gerçek severity'ye uygular |
-| `EMBRA_SCORING_HEALTH_WINDOW` | `60s` | active öncesi temiz telemetri warming penceresi (Go duration) |
-| `EMBRA_SCORING_MAX_FP_MISMATCH_RATE` | `0` | active/fallback kapısındaki izin verilen fp mismatch oranı (`0..1`; varsayılan herhangi bir mismatch'te fallback) |
 | `EMBRA_HOME` | otomatik | kök dizin (configs/, frontend/out burada aranır) |
 | `EMBRA_TOKEN` | oturumluk üretilir | müdahale ve alarm temizleme uçları için |
 | `EMBRA_AUTO_SUSPEND` | kapalı | `1` ise yüksek-güven sinyalde (korelasyon zincirleri + `mass_delete`) süreci otomatik `SIGSTOP` ile dondurur. Geri dönülebilir — panelden **Sürdür (SIGCONT)**. Varsayılan **kapalı** ("izler ve önerir" felsefesinin opt-in istisnası) |
@@ -81,9 +77,10 @@ sudo crontab -e   # → @reboot EMBRA_HOME=<repo> <repo>/bin/embra
 | `EMBRA_ABUSECH_KEY` | — | abuse.ch Auth-Key (feed indirmesi kimlik isterse) |
 | `EMBRA_THREATLIST` | — | ek zararlı IP listesi dosyası (satır başına IP) |
 
-Eski process-adı→syscall-kümesi baseline modeli emekli edilmiştir. Davranış
-yeniliği `EMBRA_NOVELTY_STORE` içindeki executable fingerprint tabanlı store'da
-tutulur; statik process profilleri ve LOLBin kuralları `configs/rules.yaml` içindedir.
+Eski process-adı→syscall-kümesi baseline modeli ile novelty/shadow-active deneyi
+emekli edilmiştir. Runtime davranış öğrenmesi yoktur. Executable fingerprint
+olay kimliği ve bütünlük teşhisi için korunur; statik process profilleri ve
+LOLBin kuralları `configs/rules.yaml` içindedir.
 
 ## HTTP API
 
@@ -96,40 +93,24 @@ GET /api/health · /api/tree · /api/connections · /api/alerts ·
 ```
 
 `GET /api/health`; event bus teslimat kaybı, kernel ring-buffer drop'u,
-userspace read/decode hatası ve zorunlu probe attach durumunu gösterir. Bu
-telemetri kayıplarından biri varsa durum `degraded` olur. `fingerprint` nesnesi
+userspace read/decode hatası ve zorunlu probe attach durumunu gösterir. Üst
+seviyedeki dört sayaç ham/kümülatif toplamı korur. `telemetry` nesnesi bunları
+`startup` (health yüzeyi hazır olduğunda zaten mevcut), `steady` (sonrasında
+görülen toplam artış) ve `delta` (son health gözleminden sonraki artış) olarak
+ayırır. Yeni kayıp veya sayaç reset'i `last_loss_at`'ten başlayan 60 saniyelik
+rolling pencerede durumu `degraded` yapar; temiz pencere sonunda durum `ok`a
+döner ama tarihsel toplamlar kaybolmaz. Zorunlu probe eksikliği pencere olmadan
+her zaman `degraded`dır. `fingerprint` nesnesi
 A1 kimlik çözümünün `total`, `verified`, `mismatch`, `unverifiable`, `unknown`
-ve generation-cache `evictions` sayaçlarını taşır; bunlar shadow/aktivasyon
-kalibrasyonu içindir ve tek başına mevcut health durumunu değiştirmez. Shebang
+ve generation-cache `evictions` sayaçlarını taşır; bunlar sensör kimlik
+bütünlüğünü ölçer ve tek başına mevcut health durumunu değiştirmez. Shebang
 script ile gerçek yorumlayıcı inode'u arasındaki beklenen fark `mismatch` değil
 `unverifiable` sayılır. Aynı şekilde systemd gibi `/proc/self/fd/N` veya
 `/dev/fd/N` üzerinden exec yapan bileşenlerde kapanmış/yeniden kullanılmış fd
 farkı da saldırı kanıtı sayılmaz; hedef PID fd'si eşleşmiyorsa `unverifiable`
-olur. `novelty_store` alanı `ok`, `disabled`, `error` veya
-`corrupt` değerini; `novelty` nesnesi kuyruk, flush, LRU ve kayıt sayaçlarını
-taşır. `error/corrupt` genel health durumunu `degraded` yapar.
-`scoring` nesnesi `requested`, `effective`, `state` (`shadow`, `warming`,
-`active`, `fallback`), kalan warming süresi ve fallback nedenini taşır.
-Fallback genel health'i `degraded` yapar ve oturum boyunca kilitlidir.
-
-Puanlanan event'ler `legacy_severity`, `base_severity`, `novelty`,
-`novelty_delta`, `shadow_severity`, `score_mode` ve `score_state` taşır.
-Shadow'da canonical `severity` korunur; active'de `shadow_severity` canonical
-değer olur. Arayüz üst çubuğu effective modu, warming'i veya fallback nedenini
-gösterir. Ayrı novelty yönetim sayfası ve kullanıcı güven kararı API'si yoktur.
-
-Aktif modu bilinçli olarak başlatmak için (`sudo` ortamı temizlediğinden `env`
-aynı komutta verilmelidir):
-
-```bash
-sudo env EMBRA_SCORING=active ./bin/embra
-```
-
-Başlangıçta effective mod `shadow/warming` görünür. Varsayılan 60 saniyede
-probe'lar, kalıcı novelty store, bus/read/decode/ring sayaçları ve fp mismatch
-kapısı temiz kalırsa `active` olur. Sonradan bütünlük kaybı görülürse aynı
-oturumda `fallback` ile shadow'a döner; sorun giderilip restart edilmeden tekrar
-active olmaz.
+olur. `probes.manifest` tüm zorunlu ve opsiyonel tracepoint'lerin attach
+durumunu listeler. Event severity'si dinamik öğrenmeden değil, statik
+class×qualifier×outcome politikasından gelir.
 
 Aksiyon uçları (token korumalı — tespit davranışını değiştirir):
 
@@ -149,16 +130,6 @@ go vet ./...                                     # Go statik analiz
 (cd frontend && npm run build)                   # statik üretim çıktısı
 ```
 
-Shadow etkisini bir gözlem penceresinde raporlamak için:
-
-```bash
-./scripts/novelty-report.sh 300
-```
-
-Çıktı event sınıfı başına legacy→shadow önem geçişlerini/kademe farklarını,
-effective scoring modunu, fingerprint mismatch oranını ve novelty store
-sağlığını birlikte verir. Uzun gözlemde her 30 saniyede kalan süre yazılır.
-
 Gerçek syscall dönüşünü ham collector event'iyle karşılaştıran güvenli doğrulama:
 
 ```bash
@@ -166,6 +137,19 @@ Gerçek syscall dönüşünü ham collector event'iyle karşılaştıran güvenl
 ```
 
 Kapsam ve kanıt seviyeleri: [`VALIDATION.md`](VALIDATION.md).
+
+Normal iş yükünde telemetri kaybı + FP/host-gün soak raporu:
+
+```bash
+./scripts/fp-observe.sh 3600 > artifacts/validation/soak-1h.json
+```
+
+Kontrollü exec burst'ünde bağımsız PID→timeline recall ve drop doğrulaması:
+
+```bash
+./scripts/validate-load.sh -count 1000 -concurrency 32 \
+  -output artifacts/validation/load-1000.json
+```
 
 ## Mimari (özet)
 

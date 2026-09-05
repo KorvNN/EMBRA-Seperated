@@ -15,8 +15,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"sync"
-	"time"
 
 	"embra/internal/event"
 	"embra/internal/threat"
@@ -26,21 +24,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const dedupWindow = 2 * time.Minute
-
 // Monitor, DNS paket dinleyicisidir.
 type Monitor struct {
 	db      *threat.DB
 	publish func(*event.Event) // nil olabilir
 
-	fd   int
-	mu   sync.Mutex
-	seen map[string]time.Time // domain → son event zamanı (dedup)
+	fd int
 }
 
 // New bir Monitor kurar; Start çağrılana dek soket açılmaz.
 func New(db *threat.DB, publish func(*event.Event)) *Monitor {
-	return &Monitor{db: db, publish: publish, fd: -1, seen: map[string]time.Time{}}
+	return &Monitor{db: db, publish: publish, fd: -1}
 }
 
 // Start, AF_PACKET soketini açıp okuma döngüsünü başlatır.
@@ -144,7 +138,7 @@ func (m *Monitor) inspect(payload []byte) {
 		})
 	}
 
-	if m.publish == nil || !m.markSeen(badName) {
+	if m.publish == nil {
 		return
 	}
 	e := event.New(event.SourceEmbra, event.TypeDNSQuery)
@@ -165,23 +159,6 @@ func (m *Monitor) inspect(payload []byte) {
 		e.Fields["resolved_ips"] = strings.Join(ips, ", ")
 	}
 	m.publish(e)
-}
-
-// markSeen, domain için dedup penceresini işletir; event basılacaksa true.
-func (m *Monitor) markSeen(domain string) bool {
-	now := time.Now()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if t, ok := m.seen[domain]; ok && now.Sub(t) < dedupWindow {
-		return false
-	}
-	for d, t := range m.seen {
-		if now.Sub(t) >= dedupWindow {
-			delete(m.seen, d)
-		}
-	}
-	m.seen[domain] = now
-	return true
 }
 
 func severity(status string) string {

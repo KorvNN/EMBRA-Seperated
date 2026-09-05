@@ -19,10 +19,8 @@ import (
 	"embra/internal/ebpf"
 	"embra/internal/hardening"
 	"embra/internal/netmon"
-	"embra/internal/novelty"
 	"embra/internal/respond"
 	"embra/internal/rules"
-	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/sysinfo"
 	"embra/internal/threat"
@@ -47,23 +45,18 @@ type fingerprintSummary struct {
 	Evictions    uint64 `json:"evictions"`
 }
 
-type noveltyHealthSource interface {
-	Health() novelty.Health
-}
-
-type scoringStatusSource interface {
-	Status() scoring.ModeStatus
-}
-
 type probeSummary struct {
 	Attached int                `json:"attached"`
 	Total    int                `json:"total"`
 	Failed   []ebpf.ProbeStatus `json:"failed"`
+	Manifest []ebpf.ProbeStatus `json:"manifest"`
 }
 
-// healthStatus, telemetri bütünlüğü sinyallerinden sağlık kararını saf biçimde üretir.
-func healthStatus(probes []ebpf.ProbeStatus, dropped, readErrs, decodeErrs, ringbufDrops uint64) string {
-	if dropped > 0 || readErrs > 0 || decodeErrs > 0 || ringbufDrops > 0 {
+// healthStatus, zorunlu probe durumu ve yakın dönem telemetri kaybından sağlık
+// kararını saf biçimde üretir. Kümülatif sayaçlar tek başına kalıcı degraded
+// üretmez; telemetryTracker artışları rolling pencereyle değerlendirir.
+func healthStatus(probes []ebpf.ProbeStatus, telemetryDegraded bool) string {
+	if telemetryDegraded {
 		return "degraded"
 	}
 	for _, probe := range probes {
@@ -75,7 +68,11 @@ func healthStatus(probes []ebpf.ProbeStatus, dropped, readErrs, decodeErrs, ring
 }
 
 func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
-	summary := probeSummary{Total: len(probes), Failed: []ebpf.ProbeStatus{}}
+	summary := probeSummary{
+		Total:    len(probes),
+		Failed:   []ebpf.ProbeStatus{},
+		Manifest: append([]ebpf.ProbeStatus(nil), probes...),
+	}
 	for _, probe := range probes {
 		if probe.Attached {
 			summary.Attached++
@@ -88,7 +85,7 @@ func summarizeProbes(probes []ebpf.ProbeStatus) probeSummary {
 
 // HealthHandler, probe attach sonuçları ile userspace teslimat/okuma/çözümleme
 // kayıplarını görünür kılar.
-func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, noveltyStore noveltyHealthSource, scoringMode scoringStatusSource, monitors ...statsSource) http.HandlerFunc {
+func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() uint64, monitors ...statsSource) http.HandlerFunc {
 	type response struct {
 		Status            string             `json:"status"`
 		DroppedDeliveries uint64             `json:"dropped_deliveries"`
@@ -97,32 +94,29 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 		DecodeErrors      uint64             `json:"decode_errors"`
 		RingbufDrops      uint64             `json:"ringbuf_drops"`
 		Fingerprint       fingerprintSummary `json:"fingerprint"`
-		NoveltyStore      string             `json:"novelty_store"`
-		Novelty           novelty.Health     `json:"novelty"`
-		Scoring           scoring.ModeStatus `json:"scoring"`
+		Telemetry         telemetryReport    `json:"telemetry"`
 	}
-	return func(w http.ResponseWriter, _ *http.Request) {
-		dropped := b.Dropped()
-		var kernelDrops uint64
+	readCounters := func() telemetryCounters {
+		counters := telemetryCounters{}
+		if b != nil {
+			counters.DroppedDeliveries = b.Dropped()
+		}
 		if ringbufDrops != nil {
-			kernelDrops = ringbufDrops()
-		}
-		var readErrs, decodeErrs uint64
-		var fingerprint fingerprintSummary
-		noveltyHealth := novelty.Health{Status: "disabled"}
-		scoringStatus := scoring.ModeStatus{
-			Requested: scoring.ModeShadow, Effective: scoring.ModeShadow, State: scoring.StateShadow,
-		}
-		if noveltyStore != nil {
-			noveltyHealth = noveltyStore.Health()
-		}
-		if scoringMode != nil {
-			scoringStatus = scoringMode.Status()
+			counters.RingbufDrops = ringbufDrops()
 		}
 		for _, monitor := range monitors {
 			reads, decodes := monitor.Stats()
-			readErrs += reads
-			decodeErrs += decodes
+			counters.ReadErrors += reads
+			counters.DecodeErrors += decodes
+		}
+		return counters
+	}
+	telemetryTracker := newTelemetryTracker(readCounters(), telemetryHealthWindow, nil)
+	return func(w http.ResponseWriter, _ *http.Request) {
+		counters := readCounters()
+		telemetry := telemetryTracker.Observe(counters)
+		var fingerprint fingerprintSummary
+		for _, monitor := range monitors {
 			if source, ok := monitor.(fingerprintStatsSource); ok {
 				total, verified, mismatch, unverifiable, unknown, evictions := source.FingerprintStats()
 				fingerprint.Total += total
@@ -134,19 +128,12 @@ func HealthHandler(b *bus.Bus, probes []ebpf.ProbeStatus, ringbufDrops func() ui
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		status := healthStatus(probes, dropped, readErrs, decodeErrs, kernelDrops)
-		if noveltyHealth.Status == "error" || noveltyHealth.Status == "corrupt" {
-			status = "degraded"
-		}
-		if scoringStatus.State == scoring.StateFallback {
-			status = "degraded"
-		}
+		status := healthStatus(probes, telemetry.Status == "degraded")
 		json.NewEncoder(w).Encode(response{
 			Status:            status,
-			DroppedDeliveries: dropped, Probes: summarizeProbes(probes),
-			ReadErrors: readErrs, DecodeErrors: decodeErrs, RingbufDrops: kernelDrops,
-			Fingerprint: fingerprint, NoveltyStore: noveltyHealth.Status, Novelty: noveltyHealth,
-			Scoring: scoringStatus,
+			DroppedDeliveries: counters.DroppedDeliveries, Probes: summarizeProbes(probes),
+			ReadErrors: counters.ReadErrors, DecodeErrors: counters.DecodeErrors, RingbufDrops: counters.RingbufDrops,
+			Fingerprint: fingerprint, Telemetry: telemetry,
 		})
 	}
 }

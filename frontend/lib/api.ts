@@ -29,26 +29,28 @@ export type Alert = {
   fields?: Record<string, string> // kaynağa özgü detay (chain, rule_id…)
 }
 
-export type NoveltyState = "normal" | "novel" | "learning" | "unknown" | "disabled" | "error"
+export type TelemetryCounters = {
+  dropped_deliveries: number
+  read_errors: number
+  decode_errors: number
+  ringbuf_drops: number
+}
 
-export type ScoringMode = "shadow" | "active"
-export type ScoringState = "shadow" | "warming" | "active" | "fallback"
-
-export type ScoringModeStatus = {
-  requested: ScoringMode
-  effective: ScoringMode
-  state: ScoringState
-  reason?: string
-  since: string
-  health_window_seconds: number
-  warmup_remaining_seconds?: number
-  max_fp_mismatch_rate: number
-  fallback_latched: boolean
+export type TelemetryHealth = {
+  status: "ok" | "degraded"
+  startup: TelemetryCounters
+  steady: TelemetryCounters
+  delta: TelemetryCounters
+  window_seconds: number
+  window_started_at: string
+  observed_at: string
+  last_loss_at?: string
+  counter_resets: number
 }
 
 export type HealthReport = {
   status: "ok" | "degraded"
-  scoring: ScoringModeStatus
+  telemetry: TelemetryHealth
 }
 
 export type ThreatStatus = "clean" | "suspicious" | "malicious"
@@ -368,9 +370,10 @@ export const getTimelineAlerts = async (): Promise<Alert[]> => {
     seen.set(key, { count: 1, alert: build() })
   }
 
-  // 1. Kural/korelasyon alarmları. Aynı kural+PID tekrarları tek satıra iner.
+  // 1. Kural/korelasyon alarmları. Backend kayıtları korunur; yalnız bu
+  // görünümde aynı kural/korelasyon+PID tekrarları tek satıra iner.
   for (const ev of alertEvents) {
-    add(`alert:${ev.fields?.rule_id ?? ev.message}:${ev.pid ?? 0}`, () => ({
+    add(`alert:${ev.fields?.rule_id ?? ev.fields?.correlation ?? ev.message}:${ev.pid ?? 0}`, () => ({
       pid: ev.pid ?? 0,
       process: ev.comm ?? ev.binary ?? "?",
       user: ev.user ?? "?",

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"embra/internal/score"
+	"embra/internal/severity"
 )
 
 func TestSecurityEventDecode(t *testing.T) {
@@ -103,7 +103,7 @@ func TestNewSecurityClassesOutcomePolicy(t *testing.T) {
 				}
 				want := class.base
 				if outcome.value == outcomeDenied {
-					want = string(score.Step(score.Severity(class.base), -1))
+					want = string(severity.Step(severity.Severity(class.base), -1))
 				} else if outcome.value == outcomeFailed {
 					want = "low"
 				}

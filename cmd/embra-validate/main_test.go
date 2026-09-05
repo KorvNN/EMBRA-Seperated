@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"syscall"
 	"testing"
@@ -32,7 +33,7 @@ func TestOutcomeForError(t *testing.T) {
 func TestEventMatchesGroundTruth(t *testing.T) {
 	truth := groundTruth{PID: 42, EventType: "namespace", Qualifier: "newuser", Operation: "unshare", Outcome: "denied", Errno: 1}
 	ev := &embraEvent{PID: 42, Type: "namespace", Fields: map[string]string{
-		"score_qualifier": "newuser", "op": "unshare", "outcome": "denied", "errno": "1",
+		"severity_qualifier": "newuser", "op": "unshare", "outcome": "denied", "errno": "1",
 		"fp": "1:2:3@4", "fp_verification": "verified",
 	}}
 	if ok, reason := eventMatches(truth, ev); !ok {
@@ -52,5 +53,34 @@ func TestValidateAPIBase(t *testing.T) {
 		if err := validateAPIBase(value); err == nil {
 			t.Fatalf("geçersiz API kabul edildi: %q", value)
 		}
+	}
+}
+
+func TestUnavailableReasonUsesProbeManifest(t *testing.T) {
+	scenario := scenarioDefinition{
+		Name:           "bpf_prog_load_invalid",
+		RequiredProbes: []string{"sys_enter_bpf", "sys_exit_bpf"},
+	}
+	health := json.RawMessage(`{"probes":{"manifest":[
+		{"name":"sys_enter_bpf","attached":true},
+		{"name":"sys_exit_bpf","attached":true}
+	]}}`)
+	if reason := unavailableReason(health, scenario); reason != "" {
+		t.Fatalf("bağlı probe'lar atlandı: %s", reason)
+	}
+
+	health = json.RawMessage(`{"probes":{"manifest":[
+		{"name":"sys_enter_bpf","attached":true},
+		{"name":"sys_exit_bpf","attached":false,"err":"tracepoint yok"}
+	]}}`)
+	if reason := unavailableReason(health, scenario); reason != "probe bağlı değil: sys_exit_bpf (tracepoint yok)" {
+		t.Fatalf("eksik probe nedeni yanlış: %q", reason)
+	}
+}
+
+func TestUnavailableReasonDoesNotSkipUnconditionalScenario(t *testing.T) {
+	scenario := scenarioDefinition{Name: "file_open_shadow"}
+	if reason := unavailableReason(json.RawMessage(`{}`), scenario); reason != "" {
+		t.Fatalf("koşulsuz senaryo atlandı: %s", reason)
 	}
 }

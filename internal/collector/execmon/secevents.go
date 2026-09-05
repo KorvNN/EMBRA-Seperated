@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"embra/internal/event"
-	"embra/internal/score"
+	"embra/internal/severity"
 )
 
 // ptrace istek kodları — kernel'daki tp_ptrace filtresiyle aynı küme.
@@ -39,7 +39,7 @@ func ptraceEvent(pe *securityEvent) *event.Event {
 	target := strconv.FormatUint(uint64(pe.Aux2), 10)
 	ev.Message = "ptrace " + req + " → pid " + target
 	ev.Fields = map[string]string{"request": req, "target_pid": target, "technique": "T1055.008"}
-	applyPolicy(ev, score.ClassPtrace, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassPtrace, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -71,7 +71,7 @@ func setidEvent(pe *securityEvent) *event.Event {
 	if pe.UID != 0 && pe.Aux == 0 {
 		ev.Fields["technique"] = "T1548.001" // root olmayan → root: yetki yükseltme
 	}
-	applyPolicy(ev, score.ClassSetID, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassSetID, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -95,7 +95,7 @@ func moduleEvent(pe *securityEvent, name string) *event.Event {
 		ev.Fields = map[string]string{"variant": "init_module"}
 	}
 	ev.Fields["technique"] = "T1547.006" // kernel modülü — kalıcılık/rootkit
-	applyPolicy(ev, score.ClassKmod, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassKmod, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -106,7 +106,7 @@ func bpfEvent(pe *securityEvent) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeBPF)
 	ev.Message = "eBPF program yükleme (BPF_PROG_LOAD)"
 	ev.Fields = map[string]string{"cmd": "BPF_PROG_LOAD", "technique": "T1014"}
-	applyPolicy(ev, score.ClassBPF, "prog_load", score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassBPF, "prog_load", severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -136,7 +136,7 @@ func setgidEvent(pe *securityEvent) *event.Event {
 	if pe.UID != 0 && pe.Aux == 0 {
 		ev.Fields["technique"] = "T1548.001"
 	}
-	applyPolicy(ev, score.ClassSetGID, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassSetGID, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -162,21 +162,20 @@ func outcomeForReturn(ret int64) uint8 {
 	return outcomeFailed
 }
 
-func applyPolicy(ev *event.Event, class, qualifier string, ctx score.Context, outcome uint8, errno int32) {
-	policy, ok := score.ClassifyBase(class, qualifier, ctx, outcomeName(outcome))
+func applyPolicy(ev *event.Event, class, qualifier string, ctx severity.Context, outcome uint8, errno int32) {
+	level, ok := severity.Classify(class, qualifier, ctx, outcomeName(outcome))
 	if !ok {
-		ev.Severity = string(score.Info)
+		ev.Severity = string(severity.Info)
 		return
 	}
 	if ev.Fields == nil {
 		ev.Fields = map[string]string{}
 	}
-	ev.Fields["score_qualifier"] = qualifier
-	if class == score.ClassFileOpen {
-		ev.Fields["score_file_severity"] = string(ctx.FileSeverity)
+	ev.Fields["severity_qualifier"] = qualifier
+	if class == severity.ClassFileOpen {
+		ev.Fields["severity_file_level"] = string(ctx.FileSeverity)
 	}
-	severity, _ := score.Apply(policy, score.NoveltyDisabled)
-	ev.Severity = string(severity)
+	ev.Severity = string(level)
 	switch outcome {
 	case outcomeDenied:
 		ev.Message += " — reddedildi (errno " + strconv.FormatInt(int64(errno), 10) + ")"
@@ -203,7 +202,7 @@ func mountEvent(pe *securityEvent, target string) *event.Event {
 	}
 	ev.Message = op + ": " + target
 	ev.Fields = map[string]string{"op": op, "target": target, "technique": "T1611"}
-	applyPolicy(ev, score.ClassMount, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassMount, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -249,7 +248,7 @@ func nsEvent(pe *securityEvent) *event.Event {
 	names := nsNames(pe.Aux)
 	ev.Message = op + " (" + names + ")"
 	ev.Fields = map[string]string{"op": op, "namespaces": names, "technique": "T1611"}
-	applyPolicy(ev, score.ClassNamespace, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassNamespace, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -267,7 +266,7 @@ func rawsockEvent(pe *securityEvent) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeRawSock)
 	ev.Message = message
 	ev.Fields = map[string]string{"kind": kind, "technique": "T1040"}
-	applyPolicy(ev, score.ClassRawSock, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassRawSock, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -285,7 +284,7 @@ func unlinkEvent(pe *securityEvent, path string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeUnlink)
 	ev.Message = "izlenen yolda " + messageOp + ": " + path
 	ev.Fields = map[string]string{"op": op, "path": path, "technique": "T1070"}
-	applyPolicy(ev, score.ClassUnlink, qualifier, score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassUnlink, qualifier, severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -311,7 +310,7 @@ func memfdEvent(pe *securityEvent, name string) *event.Event {
 	ev := event.New(event.SourceEmbra, event.TypeMemfd)
 	ev.Message = "memfd_create: " + name
 	ev.Fields = map[string]string{"name": name, "technique": "T1620"}
-	applyPolicy(ev, score.ClassMemfd, "-", score.Context{}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassMemfd, "-", severity.Context{}, pe.Outcome, pe.Err)
 	return ev
 }
 
@@ -333,7 +332,7 @@ func openEvent(pe *securityEvent, path string) *event.Event {
 	if tech := fileTechnique(path, writeIntent(pe.Aux)); tech != "" {
 		ev.Fields["technique"] = tech
 	}
-	applyPolicy(ev, score.ClassFileOpen, qualifier,
-		score.Context{FileSeverity: score.Severity(sev)}, pe.Outcome, pe.Err)
+	applyPolicy(ev, severity.ClassFileOpen, qualifier,
+		severity.Context{FileSeverity: severity.Severity(sev)}, pe.Outcome, pe.Err)
 	return ev
 }

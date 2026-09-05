@@ -129,3 +129,52 @@ func TestShippedP10kFilterEndToEnd(t *testing.T) {
 		t.Fatal("gerçek şüpheli fifo hâlâ yakalanmalıydı — filtre fazla geniş olabilir")
 	}
 }
+
+func TestShippedLegitimateTmpShellFilterEndToEnd(t *testing.T) {
+	rules, filters, err := LoadDir("../../configs/sigma")
+	if err != nil {
+		t.Fatalf("ruleset yüklenemedi: %v", err)
+	}
+	eng := NewEngine(rules, filters)
+	const targetRule = "30bcce26-51c5-49f2-99c8-7b59e3af36c7"
+	hasTarget := func(ev *event.Event) bool {
+		for _, finding := range eng.Eval(ev) {
+			if finding.RuleID == targetRule {
+				return true
+			}
+		}
+		return false
+	}
+
+	codexCommand := `/usr/bin/zsh -c __CODEX_SNAPSHOT_OVERRIDE_SET_0="${CODEX_PERMISSION_PROFILE+x}"; ` +
+		`__CODEX_SNAPSHOT_PROXY_OVERRIDE_SET_0="${ALL_PROXY+x}"; GOCACHE=/tmp/embra-go-cache go test ./...`
+	for _, parent := range []string{"/usr/bin/bwrap", "/opt/codex/bin/codex"} {
+		codex := &event.Event{
+			Type: event.TypeProcessExec, Binary: "/usr/bin/zsh", Message: codexCommand,
+			Fields: map[string]string{"parent_binary": parent},
+		}
+		if hasTarget(codex) {
+			t.Fatalf("Codex sandbox wrapper FP'si filtrelenmedi (parent=%s)", parent)
+		}
+	}
+
+	pacman := &event.Event{
+		Type: event.TypeProcessExec, Binary: "/usr/bin/bash",
+		Message: "/usr/bin/bash -c . /tmp/alpm_0wjX8u/.INSTALL; post_install 4.7.2-1",
+		Fields:  map[string]string{"parent_binary": "/usr/bin/pacman"},
+	}
+	if hasTarget(pacman) {
+		t.Fatal("pacman .INSTALL FP'si filtrelenmedi")
+	}
+
+	attacks := []*event.Event{
+		{Type: event.TypeProcessExec, Binary: "/usr/bin/zsh", Message: "/usr/bin/zsh -c /tmp/payload.sh", Fields: map[string]string{"parent_binary": "/usr/bin/bwrap"}},
+		{Type: event.TypeProcessExec, Binary: "/usr/bin/bash", Message: "/usr/bin/bash -c /tmp/alpm_evil/payload.sh", Fields: map[string]string{"parent_binary": "/usr/bin/pacman"}},
+		{Type: event.TypeProcessExec, Binary: "/usr/bin/bash", Message: "/usr/bin/bash -c . /tmp/alpm_evil/.INSTALL; id", Fields: map[string]string{"parent_binary": "/usr/bin/python3"}},
+	}
+	for i, attack := range attacks {
+		if !hasTarget(attack) {
+			t.Fatalf("dar filtre gerçek /tmp shell eşleşmesini kaçırdı (case=%d): %+v", i, attack)
+		}
+	}
+}

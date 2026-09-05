@@ -39,15 +39,15 @@ func TestFilelessMemfdExec(t *testing.T) {
 	if a.Severity != "critical" || a.Fields["correlation"] != "fileless_exec" {
 		t.Fatalf("beklenmeyen alarm: %+v", a)
 	}
-	// Aynı PID'in tekrarı dedup'a takılmalı.
+	// İkinci gerçek exec de ayrı alarmdır; presentation katmanı isterse gruplar.
 	c.Handle(ev(event.TypeProcessExec, 100, 1, "/memfd:x (deleted)", nil))
-	if len(*out) != 1 {
-		t.Fatalf("dedup çalışmadı: %d alarm", len(*out))
+	if len(*out) != 2 {
+		t.Fatalf("tekrarlanan gerçek fileless exec alarmı kayboldu: %d", len(*out))
 	}
 }
 
 func TestFilelessWithoutMemfdRecordStillFires(t *testing.T) {
-	// memfd event'i throttle'a takılmış olabilir — yol tek başına yeterli.
+	// Gözlemci memfd_create sonrasında başlamış olsa bile yol tek başına yeterli.
 	c, out, _ := newTest(0)
 	c.Handle(ev(event.TypeProcessExec, 200, 1, "/memfd:payload (deleted)", nil))
 	if len(*out) != 1 {
@@ -263,21 +263,16 @@ func TestRootkitEvasionChain(t *testing.T) {
 	if a.Severity != "critical" || a.Fields["correlation"] != "rootkit_evasion" || a.Fields["technique"] != "T1014" {
 		t.Fatalf("beklenmeyen alarm: %+v", a.Fields)
 	}
-}
-
-func TestCorrelationAlarmCarriesAllContributorVetoKeys(t *testing.T) {
-	c, out, _ := newTest(0)
-	c.Handle(ev(event.TypeBPF, 401, 1, "", map[string]string{
-		"cmd": "BPF_PROG_LOAD", "candidate_key": "candidate-bpf",
-	}))
-	c.Handle(ev(event.TypeUnlink, 401, 1, "", map[string]string{
-		"path": "/var/log/auth.log", "candidate_key": "candidate-unlink",
-	}))
+	// Aynı gizli-yetenek adımı ikinci log silmeyle tekrar kullanılmaz.
+	c.Handle(ev(event.TypeUnlink, 400, 1, "", map[string]string{"path": "/var/log/syslog"}))
 	if len(*out) != 1 {
-		t.Fatalf("korelasyon alarmı yok: %+v", *out)
+		t.Fatalf("tüketilmiş rootkit adımı yeniden alarm üretti: %d", len(*out))
 	}
-	if got := (*out)[0].Fields["veto_keys"]; got != "candidate-bpf,candidate-unlink" {
-		t.Fatalf("katkı event'lerinin veto anahtarları kayıp: %q", got)
+	// Yeni bir gizli-yetenek + yeni silme ayrı gerçek zincirdir.
+	c.Handle(ev(event.TypeBPF, 400, 1, "", map[string]string{"cmd": "BPF_PROG_LOAD"}))
+	c.Handle(ev(event.TypeUnlink, 400, 1, "", map[string]string{"path": "/var/log/audit/audit.log"}))
+	if len(*out) != 2 {
+		t.Fatalf("ikinci taze rootkit zinciri yayınlanmadı: %d", len(*out))
 	}
 }
 
@@ -472,14 +467,14 @@ func TestDataDestructionPruneKeepsFreshUnlink(t *testing.T) {
 	}
 }
 
-func TestDataDestructionDedupWithinWindow(t *testing.T) {
+func TestDataDestructionRequiresFreshCausalPair(t *testing.T) {
 	c, out, _ := newTest(0)
 	c.Handle(ev(event.TypeMassDelete, 830, 1, "", nil))
 	c.Handle(ev(event.TypeUnlink, 830, 1, "", map[string]string{"path": "/var/log/a"}))
 	c.Handle(ev(event.TypeMassDelete, 830, 1, "", nil))
 	c.Handle(ev(event.TypeUnlink, 830, 1, "", map[string]string{"path": "/var/log/b"}))
-	if len(*out) != 1 {
-		t.Fatalf("aynı PID için pencere içinde yalnız bir alarm bekleniyordu: %d", len(*out))
+	if len(*out) != 2 {
+		t.Fatalf("iki taze nedensel çift iki alarm üretmeliydi: %d", len(*out))
 	}
 }
 
@@ -511,6 +506,20 @@ func TestCredExfilChain(t *testing.T) {
 	a := (*out)[0]
 	if a.Fields["correlation"] != "cred_exfil" || a.Fields["technique"] != "T1552" {
 		t.Fatalf("beklenmeyen alarm: %+v", a.Fields)
+	}
+	// Aynı okuma kanıtı birden çok bağlantıda tekrar kullanılmaz.
+	c.Handle(ev(event.TypeNetConnect, 500, 1, "",
+		map[string]string{"dst_ip": "203.0.113.10", "dst_port": "443"}))
+	if len(*out) != 1 {
+		t.Fatalf("tüketilmiş credential-read yeniden alarm üretti: %d", len(*out))
+	}
+	// Yeni okuma + yeni bağlantı ayrı gerçek exfil zinciridir.
+	c.Handle(ev(event.TypeFileOpen, 500, 1, "",
+		map[string]string{"path": "/etc/shadow", "technique": "T1003.008"}))
+	c.Handle(ev(event.TypeNetConnect, 500, 1, "",
+		map[string]string{"dst_ip": "203.0.113.11", "dst_port": "443"}))
+	if len(*out) != 2 {
+		t.Fatalf("ikinci taze cred_exfil zinciri yayınlanmadı: %d", len(*out))
 	}
 }
 

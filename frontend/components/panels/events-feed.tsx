@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils"
 import { getEvents, type EmbraEvent } from "@/lib/api"
 import { eventColor, eventMessage, fmtTime, metaFor } from "@/lib/events"
 import { useI18n, type TKey } from "@/lib/i18n"
-import { NoveltyBadge } from "@/components/panels/novelty-badge"
 
 // Satır metninin rengi: severity öne çıksın, info nötr kalsın.
 function messageColor(ev: EmbraEvent): string | undefined {
@@ -167,10 +166,6 @@ export function EventsFeed({ onInspect }: { onInspect: (pid: number) => void }) 
                     >
                       {meta.label}
                     </span>
-                    <NoveltyBadge
-                      state={ev.fields?.novelty}
-                      shadowSeverity={ev.fields?.shadow_severity}
-                    />
                     {ev.comm && (
                       <span
                         className="shrink-0 font-mono"

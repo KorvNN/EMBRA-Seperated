@@ -19,7 +19,6 @@ import {
 } from "@/lib/api"
 import { alertMessage, eventColor, eventMessage, fmtTimestamp, metaFor } from "@/lib/events"
 import { useI18n, sevKey } from "@/lib/i18n"
-import { NoveltyBadge } from "@/components/panels/novelty-badge"
 
 function Meta({ label, value }: { label: string; value: string }) {
   return (
@@ -199,10 +198,6 @@ export function ProcessDetailModal({
                             {t(sevKey(normalizeSeverity(ev.severity)))}
                           </span>
                         )}
-                        <NoveltyBadge
-                          state={ev.fields?.novelty}
-                          shadowSeverity={ev.fields?.shadow_severity}
-                        />
                         <span className="min-w-0 break-all font-mono text-foreground/90">
                           {eventMessage(ev, t)}
                         </span>

@@ -2,7 +2,6 @@ package dnsmon
 
 import (
 	"testing"
-	"time"
 
 	"embra/internal/event"
 	"embra/internal/threat"
@@ -74,7 +73,7 @@ func TestMaliciousDomainQuery(t *testing.T) {
 	}
 }
 
-func TestSubdomainMatchesAndDedup(t *testing.T) {
+func TestSubdomainPublishesEveryMaliciousObservation(t *testing.T) {
 	db := threat.New()
 	db.ReplaceSource(threat.SourceFeed, map[string]threat.Entry{
 		"evil.example.com": {Status: threat.StatusSuspicious},
@@ -83,10 +82,10 @@ func TestSubdomainMatchesAndDedup(t *testing.T) {
 
 	pkt := ipv4Packet(buildResponse(t, "cdn.evil.example.com.", [4]byte{198, 51, 100, 8}))
 	m.handlePacket(pkt)
-	m.handlePacket(pkt) // dedup penceresi içinde tekrar
+	m.handlePacket(pkt)
 
-	if len(*got) != 1 {
-		t.Fatalf("dedup çalışmalıydı: %d event", len(*got))
+	if len(*got) != 2 {
+		t.Fatalf("iki DNS gözlemi de canonical event olmalıydı: %d", len(*got))
 	}
 	if (*got)[0].Severity != "medium" {
 		t.Fatalf("suspicious → medium beklenirdi: %s", (*got)[0].Severity)
@@ -197,24 +196,6 @@ func TestDNSResolutionDoesNotOverwriteFeedContext(t *testing.T) {
 	m.inspect(buildResponse(t, "evil.example.com.", [4]byte{198, 51, 100, 44}))
 	if note := db.Note("198.51.100.44"); note != "Feodo: özgün aile" {
 		t.Fatalf("DNS notu feed bağlamının üstüne yazdı: %q", note)
-	}
-}
-
-func TestMarkSeenExpiresAndPrunesOldDomains(t *testing.T) {
-	m := New(threat.New(), nil)
-	m.seen["old.example"] = time.Now().Add(-dedupWindow - time.Second)
-	if !m.markSeen("old.example") {
-		t.Fatal("süresi dolan domain yeniden yayınlanabilmeli")
-	}
-	if m.markSeen("old.example") {
-		t.Fatal("pencere içindeki tekrar bastırılmalı")
-	}
-	m.seen["stale.example"] = time.Now().Add(-dedupWindow - time.Second)
-	if !m.markSeen("fresh.example") {
-		t.Fatal("yeni domain yayınlanabilmeli")
-	}
-	if _, ok := m.seen["stale.example"]; ok {
-		t.Fatal("süresi dolmuş dedup kaydı budanmalı")
 	}
 }
 

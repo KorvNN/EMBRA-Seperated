@@ -57,10 +57,11 @@ func Fields(ev *event.Event) map[string]string {
 
 	// Kaynağa özgü alanlar → Sigma karşılıkları + ham korunur.
 	for k, v := range ev.Fields {
-		// Kimlik/novelty/scoring yalnız EMBRA karar ve teşhis metadata'sıdır.
+		// Fingerprint ve statik severity karar girdileri yalnız EMBRA teşhis
+		// metadata'sıdır.
 		// Sigma içeriği bunlara bağlanmamalı; kurallar canonical event alanlarıyla
 		// aynı sonucu üretmeye devam etmelidir.
-		if scoringMetadata(k) {
+		if decisionMetadata(k) {
 			continue
 		}
 		switch k {
@@ -83,9 +84,7 @@ func Fields(ev *event.Event) map[string]string {
 	return f
 }
 
-func scoringMetadata(key string) bool {
+func decisionMetadata(key string) bool {
 	return key == "fp" || strings.HasPrefix(key, "fp_") ||
-		strings.HasPrefix(key, "score_") ||
-		strings.HasPrefix(key, "novelty") || strings.HasSuffix(key, "_severity") ||
-		key == "candidate_key" || key == "veto_keys"
+		key == "severity_qualifier" || key == "severity_file_level"
 }

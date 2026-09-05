@@ -16,9 +16,7 @@ import (
 	"embra/internal/bus"
 	"embra/internal/ebpf"
 	"embra/internal/event"
-	"embra/internal/novelty"
 	"embra/internal/respond"
-	"embra/internal/scoring"
 	"embra/internal/store"
 	"embra/internal/threat"
 )
@@ -67,7 +65,8 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) actionResponse {
 func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b := bus.New()
 	probes := []ebpf.ProbeStatus{{Group: "sched", Name: "exec", Required: true, Attached: true}}
-	rec := serve(HealthHandler(b, probes, nil, nil, nil), http.MethodGet, "/api/health", "")
+	handler := HealthHandler(b, probes, nil)
+	rec := serve(handler, http.MethodGet, "/api/health", "")
 	var initial map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
@@ -75,7 +74,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	if rec.Code != http.StatusOK || initial["status"] != "ok" || initial["dropped_deliveries"] != float64(0) {
 		t.Fatalf("başlangıç health cevabı hatalı: status=%d body=%q", rec.Code, rec.Body.String())
 	}
-	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops", "fingerprint", "novelty_store", "novelty", "scoring"} {
+	for _, field := range []string{"probes", "read_errors", "decode_errors", "ringbuf_drops", "fingerprint", "telemetry"} {
 		if _, ok := initial[field]; !ok {
 			t.Fatalf("yeni alan eksik: %s (%s)", field, rec.Body.String())
 		}
@@ -85,7 +84,7 @@ func TestHealthHandlerReportsBusDrops(t *testing.T) {
 	b.Subscribe(1)
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
 	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
-	rec = serve(HealthHandler(b, probes, nil, nil, nil), http.MethodGet, "/api/health", "")
+	rec = serve(handler, http.MethodGet, "/api/health", "")
 	var dropped map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &dropped); err != nil {
 		t.Fatal(err)
@@ -111,22 +110,19 @@ func (s fakeFingerprintStats) FingerprintStats() (uint64, uint64, uint64, uint64
 func TestHealthStatusTelemetrySignals(t *testing.T) {
 	healthy := []ebpf.ProbeStatus{{Required: true, Attached: true}}
 	tests := []struct {
-		name                            string
-		probes                          []ebpf.ProbeStatus
-		dropped, reads, decode, ringbuf uint64
-		want                            string
+		name              string
+		probes            []ebpf.ProbeStatus
+		telemetryDegraded bool
+		want              string
 	}{
-		{"sağlıklı", healthy, 0, 0, 0, 0, "ok"},
-		{"zorunlu eksik", []ebpf.ProbeStatus{{Required: true}}, 0, 0, 0, 0, "degraded"},
-		{"drop", healthy, 1, 0, 0, 0, "degraded"},
-		{"okuma", healthy, 0, 1, 0, 0, "degraded"},
-		{"decode", healthy, 0, 0, 1, 0, "degraded"},
-		{"ring buffer drop", healthy, 0, 0, 0, 1, "degraded"},
-		{"opsiyonel eksik", append(healthy, ebpf.ProbeStatus{Name: "optional"}), 0, 0, 0, 0, "ok"},
+		{"sağlıklı", healthy, false, "ok"},
+		{"zorunlu eksik", []ebpf.ProbeStatus{{Required: true}}, false, "degraded"},
+		{"yakın dönem telemetri kaybı", healthy, true, "degraded"},
+		{"opsiyonel eksik", append(healthy, ebpf.ProbeStatus{Name: "optional"}), false, "ok"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := healthStatus(tt.probes, tt.dropped, tt.reads, tt.decode, tt.ringbuf); got != tt.want {
+			if got := healthStatus(tt.probes, tt.telemetryDegraded); got != tt.want {
 				t.Fatalf("status=%q want=%q", got, tt.want)
 			}
 		})
@@ -143,7 +139,7 @@ func TestHealthHandlerReportsFingerprintStats(t *testing.T) {
 		unknown:      5,
 		evictions:    6,
 	}
-	rec := serve(HealthHandler(bus.New(), nil, nil, nil, nil, stats), http.MethodGet, "/api/health", "")
+	rec := serve(HealthHandler(bus.New(), nil, nil, stats), http.MethodGet, "/api/health", "")
 	var got struct {
 		Fingerprint fingerprintSummary `json:"fingerprint"`
 	}
@@ -155,68 +151,16 @@ func TestHealthHandlerReportsFingerprintStats(t *testing.T) {
 	}
 }
 
-func TestHealthHandlerReportsNoveltyFailure(t *testing.T) {
-	noveltyStore := novelty.New(novelty.Config{})
-	noveltyStore.SetError(errors.New("disk"))
-	rec := serve(HealthHandler(bus.New(), nil, nil, noveltyStore, nil), http.MethodGet, "/api/health", "")
-	var got struct {
-		Status       string         `json:"status"`
-		NoveltyStore string         `json:"novelty_store"`
-		Novelty      novelty.Health `json:"novelty"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != "degraded" || got.NoveltyStore != "error" || got.Novelty.Error == "" {
-		t.Fatalf("novelty hatası health'e yansımadı: %+v", got)
-	}
-}
-
-func TestHealthHandlerReportsScoringMode(t *testing.T) {
-	now := time.Unix(1_800_000_000, 0)
-	mode := scoring.NewModeController(scoring.ModeConfig{
-		Requested: scoring.ModeActive, HealthWindow: time.Second, Now: func() time.Time { return now },
-	})
-	healthy := scoring.HealthSnapshot{
-		RequiredProbesHealthy: true, NoveltyStatus: "ok", NoveltyPersisted: true,
-	}
-	mode.Observe(healthy)
-	now = now.Add(time.Second)
-	mode.Observe(healthy)
-	rec := serve(HealthHandler(bus.New(), nil, nil, nil, mode), http.MethodGet, "/api/health", "")
-	var got struct {
-		Scoring scoring.ModeStatus `json:"scoring"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Scoring.Requested != scoring.ModeActive || got.Scoring.Effective != scoring.ModeActive || got.Scoring.State != scoring.StateActive {
-		t.Fatalf("scoring mode health'e yansımadı: %+v", got.Scoring)
-	}
-}
-
-func TestHealthHandlerScoringFallbackIsDegraded(t *testing.T) {
-	mode := scoring.NewModeController(scoring.ModeConfig{Requested: scoring.ModeActive})
-	mode.Observe(scoring.HealthSnapshot{})
-	rec := serve(HealthHandler(bus.New(), nil, nil, nil, mode), http.MethodGet, "/api/health", "")
-	var got struct {
-		Status  string             `json:"status"`
-		Scoring scoring.ModeStatus `json:"scoring"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != "degraded" || got.Scoring.State != scoring.StateFallback {
-		t.Fatalf("scoring fallback health degraded değil: %+v", got)
-	}
-}
-
 func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 	probes := []ebpf.ProbeStatus{
 		{Name: "required", Required: true, Attached: true},
 		{Name: "optional", Attached: false, Err: "yok"},
 	}
-	rec := serve(HealthHandler(bus.New(), probes, func() uint64 { return 4 }, nil, nil, fakeStats{reads: 2, decodes: 3}), http.MethodGet, "/api/health", "")
+	stats := &mutableStats{}
+	var ringbufDrops uint64
+	handler := HealthHandler(bus.New(), probes, func() uint64 { return ringbufDrops }, stats)
+	stats.reads, stats.decodes, ringbufDrops = 2, 3, 4
+	rec := serve(handler, http.MethodGet, "/api/health", "")
 	var got struct {
 		Status       string       `json:"status"`
 		Probes       probeSummary `json:"probes"`
@@ -232,6 +176,41 @@ func TestHealthHandlerListsOptionalFailureAndMonitorErrors(t *testing.T) {
 	}
 	if got.Probes.Attached != 1 || got.Probes.Total != 2 || len(got.Probes.Failed) != 1 || got.Probes.Failed[0].Name != "optional" {
 		t.Fatalf("opsiyonel eksiklik listelenmedi: %#v", got.Probes)
+	}
+	if len(got.Probes.Manifest) != 2 || got.Probes.Manifest[0].Name != "required" || got.Probes.Manifest[1].Attached {
+		t.Fatalf("tam probe manifesti listelenmedi: %#v", got.Probes.Manifest)
+	}
+}
+
+type mutableStats struct{ reads, decodes uint64 }
+
+func (s *mutableStats) Stats() (uint64, uint64) { return s.reads, s.decodes }
+
+func TestHealthHandlerSeparatesStartupFromSteadyLoss(t *testing.T) {
+	b := bus.New()
+	b.Subscribe(1)
+	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec))
+	b.Publish(event.New(event.SourceEmbra, event.TypeProcessExec)) // startup bus drop
+	stats := &mutableStats{reads: 2, decodes: 3}
+	ringbufDrops := uint64(4)
+	probes := []ebpf.ProbeStatus{{Required: true, Attached: true}}
+
+	handler := HealthHandler(b, probes, func() uint64 { return ringbufDrops }, stats)
+	rec := serve(handler, http.MethodGet, "/api/health", "")
+	var got struct {
+		Status            string          `json:"status"`
+		DroppedDeliveries uint64          `json:"dropped_deliveries"`
+		Telemetry         telemetryReport `json:"telemetry"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "ok" || got.DroppedDeliveries != 1 || got.Telemetry.Status != "ok" {
+		t.Fatalf("startup kaybı toplamda görünmeli ama steady health'i zehirlememeli: %+v", got)
+	}
+	wantStartup := telemetryCounters{DroppedDeliveries: 1, ReadErrors: 2, DecodeErrors: 3, RingbufDrops: 4}
+	if got.Telemetry.Startup != wantStartup || got.Telemetry.Delta != (telemetryCounters{}) || got.Telemetry.Steady != (telemetryCounters{}) {
+		t.Fatalf("startup/steady ayrımı yanlış: %+v", got.Telemetry)
 	}
 }
 

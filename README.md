@@ -46,9 +46,8 @@ gözlemci olarak tasarlandı:
   gerçekleşen (başarılı) eylemler zincire girer.
 - **Telemetri dürüstlüğü.** Probe attach durumu, ring-buffer kayıpları ve
   decode hataları `/api/health`'te görünür — sensör kaybettiğini saklamaz.
-- **Sırada:** ikili kimliği (parmak izi) başına yenilik puanlaması —
-  "bu süreç bunu ilk kez mi yapıyor" (tasarım: [`PLAN.md`](PLAN.md) +
-  [`PLAN-ADIM4.md`](PLAN-ADIM4.md)).
+- **Sırada:** mevcut sensör ve tespit hattının farklı Linux ortamlarında uzun
+  koşumlarla ölçülmesi; yeni özellikten önce güvenilirlik kanıtı.
 
 Opsiyonel oto-tepki (`EMBRA_AUTO_SUSPEND`) varsayılan olarak **kapalıdır** ve
 yalnız çok-adımlı korelasyon teyidiyle tetiklenir; tehdit sorguları tamamen

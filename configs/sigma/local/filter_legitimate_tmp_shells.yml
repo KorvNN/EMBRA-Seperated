@@ -1,0 +1,25 @@
+title: Legitimate Temporary Shell Wrappers
+id: 82a3b6cc-06d7-4e71-9495-c0ab1c06c257
+description: >-
+  Local false-positive exceptions for Codex sandbox environment snapshots and
+  pacman package .INSTALL hooks. Both invoke a shell with trusted, narrowly
+  identifiable wrappers whose command lines contain /tmp paths.
+logsource: { category: process_creation }
+filter:
+  rules:
+    - 30bcce26-51c5-49f2-99c8-7b59e3af36c7 # Execution Of Script Located In Potentially Suspicious Directory
+  selection_codex:
+    Image|endswith: '/zsh'
+    ParentImage|endswith:
+      - '/bwrap'
+      - '/codex'
+    CommandLine|contains|all:
+      - '__CODEX_SNAPSHOT_OVERRIDE_SET_0='
+      - '__CODEX_SNAPSHOT_PROXY_OVERRIDE_SET_0='
+  selection_pacman:
+    Image|endswith: '/bash'
+    ParentImage|endswith: '/pacman'
+    CommandLine|contains|all:
+      - ' -c . /tmp/alpm_'
+      - '/.INSTALL;'
+  condition: not selection_codex and not selection_pacman

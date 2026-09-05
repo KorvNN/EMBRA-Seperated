@@ -1,31 +1,20 @@
-# PLAN — Güvenilir sensör → birleşik davranış motoru
+# PLAN — Güvenilir sensör ve deterministik tespit hattı
 
 ## Core Focus (tek cümle)
 Önce sensörün **gerçekten ne gördüğünü ve ne kaybettiğini kanıtlamak** (telemetri
-bütünlüğü + eylem başarısı), sonra gördüğü olayları **öz risk × yenilik × bağlam**
-ile puanlamak; ham-syscall baseline'ı alarm kaynağından emekli etmek. Sigma/
-korelasyon yanında kalır.
+bütünlüğü + eylem başarısı); ham-syscall baseline'ı ve kanıtlanmamış davranış
+öğrenmesini alarm/severity kaynağından uzak tutmak. Severity deterministik
+class×qualifier×outcome tablosundan, tespit Sigma/korelasyondan gelir.
 
 ## Sıra neden böyle (bağımsız denetim)
 Codex'in taze read-only denetimi: en büyük risk tek bir eksik tespit değil,
 **sessiz eksik telemetri** — probe attach olamayabilir, ring buffer dolabilir,
 decode başarısız olabilir; `/api/health=healthy` görünürken sensör olay
-kaybediyor olabilir. Ayrıca sensörler **entry-only**: başarısız ptrace/setuid/
-mount başarılı gibi severity alıyor. Bu yüzden "daha akıllı puanlama" **önce
-gelmez** — güvenilmez girdiyi sofistike işlemek olur. Önce girdiyi güvenilir kıl.
-
-## Model (puanlama — Adım 4'te uygulanır, referans)
-Kademeler: `info(0)<low(1)<medium(2)<high(3)<critical(4)`. Context kuralları
-tiplenir: `override / hard_floor / cap`. Novelty durumları: `normal/novel/learning/
-unknown/disabled/error`.
-```
-r = base_risk(class); r = apply_context_overrides(r, ctx)
-floor = hard_floor(class,ctx); cap = max(class_cap(class), floor)
-d = (novel:+1, normal:-1, else:0)          # unknown/learning/disabled/error ⇒ 0
-r = clamp(r + d, floor, cap); severity = r
-```
-Yenilik tek başına risk üretmez (±1 kademe); düşük-risk "yeni" diye medium'u geçmez;
-kritik sınıf yenilikle floor altına inmez; bilinmeyen profil severity düşürmez.
+kaybediyor olabilir. Ayrıca sensörler **entry-only** idi: başarısız ptrace/setuid/
+mount başarılı gibi severity alıyordu. Bu yüzden önce girdi güvenilirliği ve
+return-code semantiği kuruldu. Novelty/shadow-active deneyi sonradan uygulansa da
+ürün faydası açık olmadığı ve ek durum/operasyon yükü getirdiği için 2026-08-08'de
+tamamen emekli edildi; tarihsel tasarım `PLAN-ADIM4.md` içindedir.
 
 ---
 
@@ -76,36 +65,22 @@ Odak: `scripts/`, `docs/`.
 - **Done/Proof:** her ortam için FP/TP raporu; DETECTIONS'daki iddialar bu ölçümle
   güncellenir (aşağı Roadmap disiplini).
 
-## Adım 4 — Kimlik + novelty scoring (shadow → aktif)
-Odak: `execmon`, `internal/novelty` + `internal/score` (yeni paketler),
-Adım 0 sağlık kapısı.
-- **Kimlik = parmak izi:** kalıcı `device+inode+ctime_ns` + mount-ns (ayrı alan);
-  exec-time digest/build-id **opsiyonel, Adım 5+/LSM işi** (aktivasyon güveni
-  gerektirirse yeniden değerlendirilir); `PID+start_time` yalnız yaşam-döngüsü.
-  İçerik değişiminde yeni profil. Detay: PLAN-ADIM4.md.
-- **Puanlama:** yukarıdaki karar tablosu; tek novelty kaynağı `internal/novelty`, enjekte
-  arayüzden (execmon→novelty doğrudan bağımlılık yok; store hatası→fail-safe
-  base_risk).
-- **Poisoning:** hesaplanan base-sonucu high/critical olan davranış otomatik
-  öğrenilmez ve kullanıcı onayıyla düşürülemez (sticky, sınıf adına değil sonuca bağlı); yalnız
-  başarılı eylem (Adım 1 return-code); alarm tetikleyen event gecikmeli-commit
-  + veto ile öğrenme dışı.
-- **Whitelist (normatif):** score = file_open/ptrace/setid/kmod/memfd/bpf/setgid/
-  mount/namespace/rawsock/unlink (+Adım 5); preserve = mass_delete/net_connect/
-  dns_query/alert/process_exec/exit; tek akış + yerinde puanlama, `base_severity`
-  her zaman yazılır; korelasyon/respond **çıktı-eşdeğerliği** regresyonla
-  garanti edilir (severity okumadıkları kod-doğrulandı ve testle kilitlenir);
-  Sigma yüzeyi scoring alanlarını görmez (taxonomy dışlaması).
-- **Shadow-önce:** scoring önce shadow modda ölçülür (Adım 3 ortamında), FP/TP
-  confusion matrix ile doğrulanınca aktif edilir. Zorunlu telemetri (Adım 0)
-  sağlıklı değilse aktif EDİLMEZ.
-- **Done/Proof:** (sınıf×novelty×context) tam kombinasyon tablo-testi; uçtan uca
-  fixture→identity→novelty→score→publish; ölçülen ham-soket/mount FP düşer, gerçek-
-  yeni riskli high; bağımsız tehdit-senaryo manifesti; her zincir input bit-eşdeğerlik.
+## Adım 4 — Fingerprint kimliği + statik severity
+Odak: `execmon`, `internal/severity`.
+- **Kimlik = parmak izi:** `device+inode+ctime_ns@mount-ns`; `PID+start_time`
+  generation doğrulaması, PID-reuse ve TOCTOU kontrolü. Bu değer davranış
+  öğrenmek için değil, aynı executable nesnesini olaylar arasında tanımak ve
+  sensör bütünlüğünü ölçmek için kullanılır.
+- **Severity:** tek statik class×qualifier×outcome tablosu. Başarılı çağrı temel
+  seviyeyi, denied bir kademe düşüğünü, failed `low` seviyesini alır.
+- **Emekli yüzey:** novelty store, shadow/active mode, candidate/veto, dinamik
+  severity, health/config/UI/rapor alanları runtime'da yoktur.
+- **Proof:** fingerprint yarış/TOCTOU testleri; tüm politika satırları × üç
+  outcome tablo testi; gerçek event builder mapping testi.
 
-## Adım 5 — Yeni probe kapsamı (iteratif, scoring'in önkoşulu DEĞİL)
+## Adım 5 — Yeni probe kapsamı (iteratif)
 Odak: `bpf/*.c`, `execmon`. Her satır **cover/partial/defer/accept** kararıyla,
-teker teker eklenir; hiçbiri Adım 4 aktivasyonunu bloke etmez.
+teker teker eklenir; hiçbiri mevcut fingerprint/severity hattını bloke etmez.
 - process injection yolları (process_vm_writev/readv, pidfd_getfd, /proc/pid/mem)
 - IPv6 connect; UDP/listen/bind + socket lifecycle (backdoor dinleyici)
 - keyring (keyctl/add_key), kexec, perf_event_open, capset/setgroups, execveat
@@ -119,12 +94,13 @@ manifestine kaydedilir.
 ---
 
 ## Kesişen ilkeler
-- **Fail-closed:** eksik telemetri sağlıklı görünmez; zorunlu probe yoksa scoring aktif olmaz.
+- **Fail-closed:** eksik telemetri sağlıklı görünmez; zorunlu probe yoksa health
+  `degraded` olur.
 - **Dürüst fallback:** ham syscall sayacı, kaybolan injection probe'unun EŞDEĞERİ
   DEĞİL — bu durum panelde açıkça "kapsam düştü" diye gösterilir, "görünürlük
   korundu" DENMEZ.
 - **Ayrı teslimatlar:** telemetri bütünlüğü / başarı semantiği / baseline emekliliği /
-  canlı doğrulama / identity-novelty shadow / scoring / yeni kapsam — her biri bağımsız
+  canlı doğrulama / fingerprint kimliği / statik severity / yeni kapsam — her biri bağımsız
   shippable ve doğrulanabilir; tek dev aktivasyon kapısı YOK.
 - **izler ve önerir:** sistem değişmez; oto-tepki varsayılan kapalı; lookup lokal.
 - Tek yazar commit; her adım ayrı, kullanıcı-kapılı; kod inline gösterilir.
@@ -134,6 +110,7 @@ manifestine kaydedilir.
 
 ## Kapsam DIŞI (önkoşul-bağlı takip)
 - **BPF_LSM derin hook** (chmod/bind/io_uring-op TOCTOU-güvenli görünürlük).
-- **Ağ/dosya nesne yeniliği** ("ilk kez dış IP / ilk kez /etc'ye yaz") — Adım 4 modeli besler.
+- **Ağ/dosya nesne yeniliği** ("ilk kez dış IP / ilk kez /etc'ye yaz") — ürün
+  gereksinimi ve ölçülmüş fayda olmadan yeniden açılmaz.
 - **Tamper resistance + dışa olay gönderimi:** standalone ajan için temel operasyonel
   risk (park değil — görünür tutulur).

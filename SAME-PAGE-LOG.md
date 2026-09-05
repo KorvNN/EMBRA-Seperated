@@ -1,5 +1,10 @@
 # Same Page Meeting — Baseline demotion (S2)
 
+> **Tarihçe notu — 2026-08-08:** Aşağıdaki novelty/shadow-active kararları
+> uygulanmış, daha sonra ürün faydası ve sadelik değerlendirmesiyle tamamen
+> emekli edilmiştir. Runtime'da yalnız fingerprint kimliği ve statik severity
+> politikası kalır; bu dosya geçmiş tartışmayı korur.
+
 ## Round 1
 ### Integrator findings (Codex, verbatim)
 - [FIX] PID'siz anahtar, önceki benign düşük alarmın aynı process+reason ile başlayan yeni PID'deki gerçek saldırıyı beş dakika gizlemesine izin verir -> Medium'a yükselmiş baseline alarmlarında PID'yi koruyun ve cooldown'u yalnız korelesiz low tekrarlarına uygulayın.

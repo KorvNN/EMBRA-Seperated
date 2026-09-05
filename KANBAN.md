@@ -1,7 +1,7 @@
 # EMBRA — İş Panosu
 
 > Kısa durum panosu. Faz detayları ve gerekçeler: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-> Son güncelleme: 2026-08-03.
+> Son güncelleme: 2026-08-08.
 
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Karar: 8 günde geniş bir dikey
 > dilim kuruldu (collector matrisi, Sigma motoru, korelasyon, threat-intel +
@@ -54,12 +54,12 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
 - [x] Eski syscall-baseline emekli edildi: gürültülü alarm emisyonundan sonra
       öğrenme/store/API/UI yüzeyi de kaldırıldı; statik profil/LOLBin/Sigma/
       korelasyon çalışmaya devam eder (2026-08-03)
-- [ ] **Güvenilir sensör → birleşik davranış motoru** (tam tasarım: [`PLAN.md`](PLAN.md)).
+- [~] **Güvenilir sensör → deterministik tespit hattı** (tam plan: [`PLAN.md`](PLAN.md)).
       Bağımsız denetim (Codex, 2026-07-12): en büyük risk tek eksik tespit değil,
       **sessiz eksik telemetri** — `/api/health=healthy` iken probe attach olamamış
       / ring-buffer dolmuş / decode kaybetmiş olabilir; ayrıca sensörler **entry-only**
       (başarısız ptrace/setuid/mount başarılı gibi severity alıyor). Sıra: önce
-      güvenilir girdi, sonra akıllı puanlama.
+      güvenilir girdi, sonra deterministik severity ve tespit doğrulaması.
   - [x] **Adım 0 — Telemetri bütünlüğü:** probe manifesti + attach durumu, kernel
         ring-buffer drop + userspace decode hata sayaçları; `/api/health` kernel
         kaybını da yansıtır → biri varsa degraded (`25b12b0`, `4b76215`). Canlı
@@ -72,107 +72,44 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
   - [x] **Adım 2 — Baseline emekliliği:** ham-syscall baseline alarmı
         ölçümde 521→101 medium / 0 gerçek tehdit verdiği için önce emisyonu,
         ardından artık tüketilmeyen öğrenme, `baseline.json`, API ve Davranış
-        Profilleri UI yüzeyi kaldırıldı. Tek davranış öğrenme kaynağı
-        `internal/novelty`; statik profil/LOLBin korunuyor (2026-08-03)
+        Profilleri UI yüzeyi kaldırıldı. Runtime davranış öğrenmesi yoktur;
+        statik profil/LOLBin/Sigma/korelasyon korunuyor (2026-08-03)
   - [~] **Adım 3 — Yetkili canlı doğrulama:** V1 ground-truth harness eklendi
-        (`cmd/embra-validate`, `scripts/validate-coverage.sh`): dokuz güvenli
+        (`cmd/embra-validate`, `scripts/validate-coverage.sh`): on bir güvenli
         senaryoda gerçek syscall return/errno → ham event PID/type/qualifier/
         outcome/fp karşılaştırması. Saf matcher testli ve probe ground-truth
-        üretimi yerelde doğrulandı; çalışan EMBRA ile canlı rapor bekliyor.
-        Sonraki: kmod/bpf güvenli fixture, detector TP/FP matrisi, 2-3 kernel/
-        distro/container + yük/soak ve alarm/host-gün ölçümü. Ayrıntı:
-        [`docs/VALIDATION.md`](docs/VALIDATION.md) (2026-08-03)
-  - [~] **Adım 4 — Kimlik + novelty scoring (shadow→aktif):** detaylı uygulama
-        sözleşmesi [`PLAN-ADIM4.md`](PLAN-ADIM4.md) — Same Page Meeting'den geçti
-        (4 round, 36 bulgu çözüldü, 2026-07-14; log: SAME-PAGE-LOG.md Meeting 2).
-        Rock sırası: A0✅→A1→A2→B1→B2→C→D1→D2 (E=aktivasyon, Adım 3 ölçümü sonrası):
-    - [x] **Rock A0 — outcome kapsamı + success-gating** (`22f4952`): kalan
-          güvenlik sınıfları (mount/ns/rawsock/memfd/unlink×4/open ailesi)
-          exit-korelasyonlu outcome+errno; ABI'ye filename (48→304B, ring 2MB);
-          yeni kapsam open/openat2; mass_delete yalnız başarılı sayar; correlate
-          başarısız event'i zincire almaz. Canlı doğrulama restart bekliyor
-    - [x] **Rock A1 — identity primitive:** `/proc/<pid>/exe` statx ile
-          `dev:ino:ctime_ns@mount-ns` fingerprint; starttime doğrulamalı 8192
-          generation LRU, PID-reuse ve geç-hesaplama, exec-path dev+inode TOCTOU
-          kontrolü; shebang script→yorumlayıcı inode farkı meşru `unverifiable`
-          olarak ayrılır. Total/verified/mismatch/unverifiable/unknown/eviction
-          sayaçlarıyla oran ölçülebilir. Silinmiş binary, kernel-thread unknown,
-          negatif-cache yokluğu ve yarış yolları birim+race testli;
-          `/api/health.fingerprint` görünür. Tek-host canlı ölçüm: 254 exec,
-          252 verified + 2 meşru shebang unverifiable, 0 mismatch/unknown;
-          çok-kernel ölçümü Adım 3'te (2026-08-03)
-          Uzun gözlemde görülen mismatch örneklerinin çoğunun systemd'nin
-          `/proc/self/fd/N` üzerinden exec yolu olduğu ayrıştırıldı: hedef PID
-          fd'si üzerinden doğrulama ve kapanmış/yeniden-kullanılmış magic-fd için
-          `unverifiable` sınıflaması eklendi; gerçek fd-exec entegrasyon testi
-          eşleşen ve farklı inode yollarını kapsıyor. Yeni sayaç ölçümü restart
-          sonrası alınacak (2026-08-03)
-    - [x] **Rock A2 — ortak pre-publish:** proc ve security ring reader tek
-          `prepare()` sırasından geçer: self-suppression → conversion → generation/fp
-          → enjekte dar `Scorer` callback'i. Security-before-exec geç-hesaplama,
-          iki-reader self-event bastırma, filtreli-event kısa devresi ve eşzamanlı
-          reader yolları race testli. Kod doğrulandı; canlı restart bekliyor
-          (2026-08-03)
-    - [x] **Rock B1 — bellek-içi novelty durum makinesi:** bağımsız `fpMeta` ve
-          `(fp,class,qualifier)` behavior kayıtları; normatif
-          disabled→error→unknown→sticky→learning→learned→novel önceliği;
-          yalnız başarılı outcome için farklı generation + farklı saat kovasında
-          N=2 öğrenme; 35s pending-candidate ve senkron veto; sticky davranışlar
-          kalıcı novel kalır. `process_exec` fp yaşını ayrı başlatır. İlk-gün
-          sticky saldırısı, tek-gözlem, korelasyon veto,
-          deadline yarışı, pause/error ve eşzamanlılık testleri geçti; race ve tam
-          `make check` temiz (2026-08-03)
-    - [x] **Rock B2 — kalıcılık + health:** version'lı `novelty.json`; `0600`,
-          `mkdirall`, tmp+fsync+rename+dizin-fsync atomik yazım; tek bounded/coalescing
-          flush worker ve disk/kuyruk hatasında fail-safe `error`; bozuk dosyada
-          `.corrupt-<ts>` karantinası; 4096-fp LRU ve
-          `/api/health.novelty_store` bağlandı. Restart, izin, LRU,
-          corrupt/reset, flush/queue hata testleri + 20 tekrarlı race koşumu ve
-          tam `make check` geçti; canlı restart bekliyor (2026-08-03)
-    - [x] **Rock C — saf score motoru:** `internal/score` tek normatif
-          class×qualifier×context tablosu; outcome önce, novelty ±1 sonra,
-          floor/cap clamp; failed sabit low, denied sınıf floor'u ve sonuç-bazlı
-          sticky. 26 politika satırı × 3 outcome × 6 novelty tam kombinasyon
-          testli (%92,3); execmon'daki dağınık severity kararları kaldırılıp 24
-          gerçek builder mapping × 3 outcome ile bit-eşdeğer doğrulandı
-          (2026-08-03)
-    - [x] **Rock D1 — shadow kablolama:** main gerçek scorer'ı execmon'un ortak
-          pre-publish hattına enjekte ediyor; `base_severity`, `novelty`,
-          `novelty_delta`, `shadow_severity`, uygun event'te `candidate_key`
-          yazılıyor, canonical severity korunuyor. Sigma kaynak candidate'ı,
-          correlator tüm katkı candidate'larını `veto_keys` ile taşıyor; alert
-          publisher bus'tan önce senkron veto ediyor. Scoring metadata Sigma
-          taxonomy'sinden dışarıda; preserve event'ler değişmiyor; correlate ve
-          respond severity-permütasyon testli. Tam `go test -race ./...`,
-          `make check` ve binary build geçti; canlı restart bekliyor (2026-08-03)
-    - [x] **Rock D2 — rapor + UI:** `scripts/novelty-report.sh` canonical→shadow
-          severity etkisini event sınıfı/kademe/geçiş bazında, fp mismatch oranı
-          ve novelty store sağlığıyla raporluyor. Ayrı yönetim paneli daha sonra
-          ürün kapsamından çıkarıldı; event akış/detay novelty rozetleri kaldı.
-          Frontend lint + production
-          build geçti. Canlı 5dk shadow: 592 fp'de 0 mismatch, store hatasız;
-          159 puanlı event'in 155'i aynı, 4 meşru bwrap `namespace/newuser`
-          high→critical bulundu. Script artık uzun gözlemde 30s aralıkla kalan
-          süreyi gösteriyor (2026-08-03)
-    - [x] **Rock E — aktivasyon:** `EMBRA_SCORING=shadow|active` (varsayılan
-          shadow); active istek 60s temiz health warming sonrası canonical
-          severity'yi uygular. Zorunlu probe, kalıcı/sağlıklı novelty store,
-          bus/read/decode/ring kaybı ve fp mismatch oranı kapıları eklendi;
-          bozulmada oturumluk-latched shadow fallback. `legacy_severity`,
-          `score_mode/state`, `/api/health.scoring`, terminal geçiş logu ve
-        topbar ve event rozetlerinde durum görünür. Tam `make check`, repo race,
-          frontend production ve binary build geçti. Canlı 60s warming→active
-          doğrulandı (`748 total / 741 verified / 0 mismatch`, store ok);
-          güvenli `unshare --user` proof'u legacy high → canonical/shadow
-          critical uygulamasını gösterdi. Sekiz fallback nedeni + latch birim
-          ve race testli; varsayılanı active yapma kararı Adım 3 çok-host
-        kalibrasyona bağlı kalıyor (2026-08-03)
-    - [x] **Novelty yönetim yüzeyi kaldırıldı:** fingerprint ve dahili shadow
-          scoring korunurken davranış listesi, onay/geri-alma/reset API'leri ve
-          ayrı dashboard sayfası kaldırıldı (2026-08-04)
+        üretimi yerelde doğrulandı. Kmod ve BPF için hiçbir geçerli kernel
+        nesnesi yüklemeyen negatif fixture eklendi; health tam probe manifesti
+        sunar ve desteklenmeyen opsiyonel probe senaryosu başarı sayılmadan
+        gerekçeli `skipped` raporlanır. Detector katmanında shipped Sigma ve
+        yedi korelasyon zincirini kapsayan 11 TP + 11 hedefli FP korumalı,
+        makinece JSON raporlanan offline kontrat matrisi eklendi; 22/22 geçti
+        (`scripts/validate-detections.sh`). Bu normalize-event regresyonudur,
+        canlı collector kanıtı değildir (2026-08-08). Çalışan EMBRA ile canlı
+        rapor bekliyor. `fp-observe.sh` health başı/sonu sayaç farkı, event/s,
+        truncation, fingerprint farkı ve actionable alarm/host-gün üreten soak
+        doğrulayıcısına yükseltildi; telemetri kaybı/reset veya 5000 sınırı
+        koşumu başarısız sayıyor. Mock smoke raporu temiz geçti. Ayrıca bounded
+        `true` exec burst'ünde bağımsız child PID ground truth'unu timeline ve
+        verified fingerprint ile karşılaştıran, aynı health kayıp kapılarını
+        kullanan `validate-load.sh` eklendi; birim testli. Sonraki: gerçek ajan
+        üzerinde ve 2-3 kernel/distro/container profilinde load + uzun soak.
+        Ayrıntı:
+        [`docs/VALIDATION.md`](docs/VALIDATION.md)
+  - [x] **Adım 4 — Kimlik korundu, novelty/scoring emekli edildi:** A1
+        executable fingerprint (`dev:ino:ctime_ns@mount-ns`), PID-generation LRU,
+        TOCTOU doğrulaması ve `/api/health.fingerprint` sayaçları korunur. Proc ve
+        security reader ortak `prepare()` hattında self-suppression → conversion
+        → fingerprint sırasını kullanır. Severity yalnız statik
+        class×qualifier×outcome tablosundan gelir; denied bir kademe düşer,
+        failed low olur. `internal/novelty`, `internal/scoring`, kalıcı store,
+        shadow/active modu, scorer callback'i, candidate/veto, health/UI alanları
+        ve rapor script'i ürün faydası kanıtlanmadığı için tamamen kaldırıldı.
+        Önceki tasarım ve ölçümler yalnız tarihçe olarak `PLAN-ADIM4.md` ve
+        `SAME-PAGE-LOG.md` içinde emekli notuyla tutulur (2026-08-08)
   - [ ] **Adım 5 — Yeni probe kapsamı (iteratif):** injection yolları (process_vm_writev,
-        /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf — scoring'in önkoşulu değil
-- [ ] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
+        /proc/pid/mem), IPv6, bind/listen, keyring/kexec/perf
+- [~] **Canlı FP kataloğu → FP-tuning rock'ı** (2026-07-12, 19 dk temiz masaüstü koşumu;
       112 alarm). Ayrı rock olarak sırası gelince düzeltilecek FP sınıfları:
   - [x] **rootkit_evasion** (1 critical, FP): host-geneli eşleşme (global stealthAt/What)
         → `map[uint32]stealthRec`, aynı-PID şartı + farklı-PID negatif + pencere-expiry
@@ -180,7 +117,7 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         ve auto-response'u onaylı-korelasyonla sınırlama ayrı iş)
   - [x] **rawsock** (FP): `SOCK_RAW`→low, `AF_PACKET`→medium (`d6aeadf`). Canlı:
         claude(Bun)/firefox/DNS-resolver SOCK_RAW açıp HIGH alıyordu → süreç "Risk
-        Skoru YÜKSEK" gösteriyordu. Gerçek çözüm Adım 4 novelty
+        Skoru YÜKSEK" gösteriyordu; statik ayrım gürültüyü düşürdü
   - [x] **sigma mkfifo ↔ p10k** (4 medium, FP): Sigma v2 **global filter** alt kümesi
         eklendi (`filter:` dokümanı hedef rule_id'lere AND'lenir; upstream'e dokunmadan
         yerel istisna). `configs/sigma/local/filter_p10k_mkfifo.yml` p10k'nın
@@ -206,18 +143,29 @@ Her tespit yeteneğini bilerek tetikle → yakalandığını **ve** FP üretmedi
         unlink, aynı PID, 30s, iki yönlü) → critical, oto-tepkiye uygun. Kernel
         güvenlik event'leri süreç kimliği taşır (best-effort /proc: Binary +
         süreç comm'u; thread adı `thread` alanında) (`ce8f9e5`). Severity HIGH
-        kalıyor — asıl çözüm Adım 4 novelty
+        kalıyor; alarm için güçlü `data_destruction` zinciri gerekir
   - [x] **event mesajları i18n (UX):** "backend veri, frontend dil" — alan
         değerleri nötr (op=unlink/rename, access=read/write..., signal alanı);
         frontend `eventMessage()` 16 tip + 7 korelasyon + oto-tepki + outcome
         için TR/EN profesyonel şablon; rozet label/desc'leri sözlükte;
         kernel-kaynaklı alarmlar da (mass_delete vb.) çevriliyor (`dc2df99`).
-        Kozmetik kalıntı: alert detayında `repeat_count` ham satır görünebilir
-  - [ ] sigma "Execution Of Script In Suspicious Directory" (5 medium): kendi `/tmp`
-        simülasyon/script'lerimiz mi, doğrula
+        UI'da zaten `×N` gösterilen `repeat_count` detay alanından elendi
+        (2026-08-08)
+  - [x] **Sigma suspicious-directory FP:** SQLite tarihçesindeki 14 alarmın
+        10'u Codex `bwrap/codex → zsh -c` environment snapshot wrapper'ı, 4'ü
+        pacman `/tmp/alpm_*/.INSTALL` hook'u; eşleşmeyen 0. Rule
+        `30bcce26-51c5-49f2-99c8-7b59e3af36c7` için iki bağlam da image + parent
+        + çoklu command marker şartlı yerel global filtreye alındı. Sıradan
+        `bwrap → zsh -c /tmp/payload.sh`, pacman-benzeri kötü yol ve yanlış parent
+        pozitif kontrolleri yakalanmaya devam; shipped 133 kural/2 filtre uçtan
+        uca derlenip test edildi (2026-08-08)
   - [x] baseline (101 medium) — Adım 2 emekliliğiyle kapandı (`10d8fa7`)
-  - [ ] health startup/steady drop ayrımı: kümülatif drop sonsuza dek degraded bırakıyor;
-        "son ölçümden delta" veya startup vs steady ayrımı raporla
+  - [x] **Health startup/steady drop ayrımı:** ham sayaç toplamları korunurken
+        `/api/health.telemetry` içinde `startup`, `steady`, son gözlem `delta`'sı,
+        `last_loss_at` ve counter-reset sayısı ayrıldı. Yeni kayıp 60s rolling
+        pencerede degraded; temiz pencere sonunda recovery var, tarihsel kayıp
+        gizlenmiyor. Startup, steady artış, recovery ve reset/rebase regresyon
+        testli (2026-08-08)
 - [x] Tarihsel canlı FP taraması: normal masaüstü iş yükünde eski baseline ve
       Sigma alarm oranı ölçüldü. `scripts/fp-observe.sh` süreli kaynak/kural raporu;
       ilk 5 dk koşum 121 alarm (85 Sigma, 36 baseline) üretti ancak canlı
@@ -247,7 +195,8 @@ sağlamlaştırma fazında kapatıldı.
 - [x] `internal/netmon` — connect→event, tekrar sayımı, snapshot izolasyonu,
       severity + threat note/ATT&CK eşleme ve race testi; %70 kapsam (2026-07-11)
 - [x] `internal/api` — threat lookup/durum, event filtreleri, store hata yolu,
-      alarm temizleme, token middleware, responder ve novelty yönetim testleri
+      alarm temizleme, token middleware, responder, probe manifesti ve telemetri
+      health testleri
       (eski baseline handler'ları 2026-08-03'te kaldırıldı)
 - [x] `internal/hardening` — SUID/SGID, SSH direktifleri, `ss` port çıktısı,
       özet ve cache parser testleri; komut/parse ayrımı + race testi; %63 kapsam
@@ -256,9 +205,9 @@ sağlamlaştırma fazında kapatıldı.
 ### S4 · Dayanıklılık / kenar durumlar
 - [x] `internal/threat/feed.go` — 429 katlanan backoff + retry bütçesi,
       kısmi sayfa/tur koruması ve cache regresyonları; %84 kapsam (2026-07-11)
-- [x] dnsmon — bozuk/kesik IPv4-DNS, cevapsız sorgu, CNAME, AAAA, dedup expiry,
-      publishersız DB işleme ve feed bağlamını koruma testleri; %68 kapsam
-      (2026-07-11)
+- [x] dnsmon — bozuk/kesik IPv4-DNS, cevapsız sorgu, CNAME, AAAA,
+      publishersız DB işleme ve feed bağlamını koruma testleri; eski 2dk domain
+      dedup'u kaldırıldı, her IOC gözlemi canonical event olur (2026-08-08)
 - [x] store/retention — birleşik filtre, since/until, varsayılan limit, yaş/satır
       budama, kapalı DB ve anomali temizleme sınır testleri; %88 kapsam
       (2026-07-11)
@@ -314,19 +263,24 @@ sağlamlaştırma fazında kapatıldı.
   anomalileri token korumalı olarak temizleme
 - **Eski Davranış profilleri (baseline)** — gürültülü syscall-set modeli emekli;
   runtime öğrenmesi, `baseline.json`, yönetim API'leri ve sayfası kaldırıldı
-  (2026-08-03). Yerini executable kimlikli novelty store aldı.
+  (2026-08-03). Runtime davranış öğrenmesi yoktur; executable fingerprint yalnız
+  olay kimliği ve bütünlük teşhisi için korunur.
 - **Ham event bütünlüğü** — detector öncesindeki 60 saniyelik tekrar bastırıcı
   emekli edildi (2026-08-04). Collector'lar doğrudan canonical bus'a yazar;
   aynı parent/binary'nin farklı komutları dahil collector'ın ürettiği her ham
   olay Sigma ve korelasyona ulaşır. Tekilleştirme yalnız kayıt kaybetmeyen UI
-  gruplamasında yapılabilir; invariant bus regression testiyle korunur. DNS,
-  memfd ve korelasyondaki amaca özel dedup/throttle noktaları ayrıca denetlenecek.
+  gruplamasında yapılabilir; invariant bus regression testiyle korunur. Özel
+  denetimde DNS 2dk dedup'u, memfd PID/3s throttle'ı ve korelasyon alarm
+  cooldown'u da kaldırıldı (2026-08-08): her DNS/memfd gözlemi ve tamamlanan
+  her yeni korelasyon zinciri saklanır. Aynı nedensel çiftin tekrar sayılmaması
+  gereken zincir state'i alarm sonrası tüketilir; responder'ın tekrar SIGSTOP
+  engeli yalnız aksiyon katmanında kaldı. UI backend kaydını silmeden `×N` gruplar.
 - **Ağ & Tehdit UI** — süreç bazlı gruplama + ilk/son görülme saati;
   canlı doğrulandı (98/98 bağlantı zaman damgalı)
-- **Korelasyon katmanı** (`internal/correlate`) — 6 zincir: fileless (memfd→exec,
+- **Korelasyon katmanı** (`internal/correlate`) — 7 zincir: fileless (memfd→exec,
   T1620), ters kabuk (T1059.004, "bash → nc → sh"), privesc→shell (T1068),
-  rootkit+iz-temizleme (T1014), credential exfil (T1552), downloader→geçici
-  payload exec (T1105); her zincir ATT&CK etiketli + pozitif/FP testli;
+  rootkit+iz-temizleme (T1014), data destruction (T1485), credential exfil
+  (T1552), downloader→geçici payload exec (T1105); her zincir ATT&CK etiketli + pozitif/FP testli;
   systemd-executor / `sh -c "exec …"` / sudo-su FP korumaları; 2000-event replay 0 FP
 - **Threat-intel feed** (`internal/threat`) — 7 kaynak, **523K IOC (~66K IP +
   ~457K domain)**: abuse.ch ThreatFox/Feodo, USOM (IP+domain, sayfalı,

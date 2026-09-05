@@ -458,21 +458,17 @@ func TestSelfSuppressionTransitive(t *testing.T) {
 	}
 }
 
-func TestMemfdThrottle(t *testing.T) {
-	mk := func(pid uint32) *procEvent {
-		pe := sample(kindMemfd, "firefox", "mozilla-ipc")
+func TestMemfdObservationsAreNeverThrottled(t *testing.T) {
+	mk := func(pid uint32, name string) *procEvent {
+		pe := sample(kindMemfd, "firefox", name)
 		pe.PID, pe.PPID = pid, 4000
 		return pe
 	}
-	if ev := toEvent(mk(91001), "kroven"); ev == nil {
+	if ev := toEvent(mk(91001, "mozilla-ipc"), "kroven"); ev == nil {
 		t.Fatal("ilk memfd üretilmeliydi")
 	}
-	if ev := toEvent(mk(91001), "kroven"); ev != nil {
-		t.Errorf("pencere içinde aynı süreçten ikinci memfd bastırılmalıydı: %+v", ev)
-	}
-	// Farklı süreç kendi penceresine sahiptir, etkilenmez.
-	if ev := toEvent(mk(91002), "kroven"); ev == nil {
-		t.Error("farklı süreç memfd'si bastırılmamalıydı")
+	if ev := toEvent(mk(91001, "payload-stage-2"), "kroven"); ev == nil || ev.Fields["name"] != "payload-stage-2" {
+		t.Fatalf("aynı PID'nin farklı memfd gözlemi kayboldu: %+v", ev)
 	}
 }
 

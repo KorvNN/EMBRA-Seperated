@@ -7,36 +7,11 @@ import (
 	"embra/internal/event"
 )
 
-type scoredCall struct {
-	eventFP string
-	gen     Generation
-}
-
-type recordingScorer struct {
-	mu    sync.Mutex
-	calls []scoredCall
-}
-
-func (s *recordingScorer) Prepare(ev *event.Event, gen Generation) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = append(s.calls, scoredCall{eventFP: ev.Fields["fp"], gen: gen})
-}
-
-func (s *recordingScorer) snapshot() []scoredCall {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]scoredCall, len(s.calls))
-	copy(out, s.calls)
-	return out
-}
-
 func TestPrepareSecurityBeforeExecUsesLateIdentity(t *testing.T) {
 	fake := newFakeIdentityResolver()
 	fake.starts[70001] = 1000
 	fake.gens[70001] = fakeGeneration(70001, 1000, "fp-race")
-	scorer := &recordingScorer{}
-	m := &Monitor{identities: newGenerationCache(fake, 8), scorer: scorer}
+	m := &Monitor{identities: newGenerationCache(fake, 8)}
 
 	security := m.prepare(prepareInput{PID: 70001, PPID: 77, Kind: kindMount}, func() *event.Event {
 		return &event.Event{PID: 70001, PPID: 77, Type: event.TypeMount, Fields: map[string]string{}}
@@ -44,9 +19,8 @@ func TestPrepareSecurityBeforeExecUsesLateIdentity(t *testing.T) {
 	if security == nil || security.Fields["fp"] != "fp-race" {
 		t.Fatalf("security-before-exec geç kimlik alamadı: %+v", security)
 	}
-	calls := scorer.snapshot()
-	if len(calls) != 1 || calls[0].gen.Verification != VerificationLate || calls[0].eventFP != "fp-race" {
-		t.Fatalf("scorer identity sonrası çağrılmadı: %+v", calls)
+	if gen := m.identities.Lookup(70001); gen.Verification != VerificationLate || gen.Fingerprint != "fp-race" {
+		t.Fatalf("geç kimlik cache'e yazılmadı: %+v", gen)
 	}
 
 	execEv := m.prepare(prepareInput{PID: 70001, PPID: 77, Kind: kindExec, ExecPath: "/bin/tool"}, func() *event.Event {
@@ -62,7 +36,7 @@ func TestPrepareSecurityBeforeExecUsesLateIdentity(t *testing.T) {
 }
 
 func TestPrepareSuppressesBothRingPathsBeforeBuild(t *testing.T) {
-	m := &Monitor{identities: newGenerationCache(newFakeIdentityResolver(), 8), scorer: &recordingScorer{}}
+	m := &Monitor{identities: newGenerationCache(newFakeIdentityResolver(), 8)}
 	t.Cleanup(func() {
 		selfMu.Lock()
 		delete(selfTree, selfPID)
@@ -75,31 +49,29 @@ func TestPrepareSuppressesBothRingPathsBeforeBuild(t *testing.T) {
 	}
 
 	// Aynı prepare fonksiyonu proc ve security reader tarafından çağrılır;
-	// ikisinde de EMBRA self-PID conversion/identity/scorer'dan önce elenir.
+	// ikisinde de EMBRA self-PID conversion/identity'den önce elenir.
 	if ev := m.prepare(prepareInput{PID: selfPID, PPID: 1, Kind: kindExec}, build); ev != nil {
 		t.Fatalf("proc-ring self event yayınlandı: %+v", ev)
 	}
 	if ev := m.prepare(prepareInput{PID: selfPID, PPID: 1, Kind: kindOpen}, build); ev != nil {
 		t.Fatalf("security-ring self event yayınlandı: %+v", ev)
 	}
-	if built != 0 || len(m.scorer.(*recordingScorer).snapshot()) != 0 || m.IdentityStats().Total != 0 {
+	if built != 0 || m.IdentityStats().Total != 0 {
 		t.Fatalf("suppression sonrası aşama çalıştı: built=%d stats=%+v", built, m.IdentityStats())
 	}
 }
 
-func TestPrepareNilEventSkipsIdentityAndScorer(t *testing.T) {
+func TestPrepareNilEventSkipsIdentity(t *testing.T) {
 	fake := newFakeIdentityResolver()
 	fake.starts[70002] = 2000
 	fake.gens[70002] = fakeGeneration(70002, 2000, "fp-filtered")
-	scorer := &recordingScorer{}
-	m := &Monitor{identities: newGenerationCache(fake, 8), scorer: scorer}
+	m := &Monitor{identities: newGenerationCache(fake, 8)}
 
 	if ev := m.prepare(prepareInput{PID: 70002, PPID: 77, Kind: kindOpen}, func() *event.Event { return nil }); ev != nil {
 		t.Fatalf("nil converter sonucu yayınlandı: %+v", ev)
 	}
-	if fake.resolveCalls[70002] != 0 || len(scorer.snapshot()) != 0 {
-		t.Fatalf("filtreli event identity/scorer'a ulaştı: resolves=%d calls=%+v",
-			fake.resolveCalls[70002], scorer.snapshot())
+	if fake.resolveCalls[70002] != 0 {
+		t.Fatalf("filtreli event identity'ye ulaştı: resolves=%d", fake.resolveCalls[70002])
 	}
 }
 
@@ -107,35 +79,37 @@ func TestPrepareConcurrentProcAndSecurityReaders(t *testing.T) {
 	fake := newFakeIdentityResolver()
 	fake.starts[70003] = 3000
 	fake.gens[70003] = fakeGeneration(70003, 3000, "fp-shared")
-	scorer := &recordingScorer{}
-	m := &Monitor{identities: newGenerationCache(fake, 8), scorer: scorer}
+	m := &Monitor{identities: newGenerationCache(fake, 8)}
 	m.identities.ObserveExec(70003, "/bin/shared")
 
 	var wg sync.WaitGroup
+	results := make(chan *event.Event, 200)
 	for i := range 100 {
 		wg.Add(2)
 		go func(n int) {
 			defer wg.Done()
-			m.prepare(prepareInput{PID: 70003, PPID: 77, Kind: kindMassDel}, func() *event.Event {
+			results <- m.prepare(prepareInput{PID: 70003, PPID: 77, Kind: kindMassDel}, func() *event.Event {
 				return &event.Event{PID: 70003, Type: event.TypeMassDelete, Fields: map[string]string{}}
 			})
 		}(i)
 		go func(n int) {
 			defer wg.Done()
-			m.prepare(prepareInput{PID: 70003, PPID: 77, Kind: kindMount}, func() *event.Event {
+			results <- m.prepare(prepareInput{PID: 70003, PPID: 77, Kind: kindMount}, func() *event.Event {
 				return &event.Event{PID: 70003, Type: event.TypeMount, Fields: map[string]string{}}
 			})
 		}(i)
 	}
 	wg.Wait()
+	close(results)
 
-	calls := scorer.snapshot()
-	if len(calls) != 200 {
-		t.Fatalf("scorer çağrı sayısı=%d, beklenen 200", len(calls))
-	}
-	for _, call := range calls {
-		if call.eventFP != "fp-shared" || call.gen.Fingerprint != "fp-shared" {
-			t.Fatalf("iki reader farklı generation gördü: %+v", call)
+	count := 0
+	for ev := range results {
+		count++
+		if ev == nil || ev.Fields["fp"] != "fp-shared" {
+			t.Fatalf("iki reader farklı fingerprint gördü: %+v", ev)
 		}
+	}
+	if count != 200 {
+		t.Fatalf("hazırlanan event sayısı=%d, beklenen 200", count)
 	}
 }

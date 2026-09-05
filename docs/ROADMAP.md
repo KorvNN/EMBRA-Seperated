@@ -1,6 +1,6 @@
 # EMBRA Yol Haritası
 
-> Son güncelleme: 2026-07-11
+> Son güncelleme: 2026-08-08
 >
 > **❄️ Yeni yüzey donduruldu (2026-07-10).** Faz 0–3 + korelasyon + threat-intel
 > (domain IOC dahil) + DNS görünürlüğü kuruldu. Bundan sonra yeni faz **açılmadan**
@@ -119,9 +119,10 @@ duman testiyle doğrulandı). **SigmaHQ Linux ruleset gömülü (2026-07-08):**
 133 kural (`configs/sigma/linux*/`, DRL + attribution); motor bunun için joker
 (`*`/`?`), null semantiği ve bilinmeyen-modifier reddiyle güçlendirildi;
 field-mapping canlı 2000-event replay ile doğrulandı; ParentImage eşlemesi tamam.
-**Korelasyon katmanı devrede:** `internal/correlate` altı zincir
+**Korelasyon katmanı devrede:** `internal/correlate` yedi zincir
 çalıştırır: memfd→exec dosyasız yürütme, ters kabuk, yetki yükseltme→shell,
-rootkit yeteneği→iz temizleme, credential okuma→dış bağlantı ve
+rootkit yeteneği→iz temizleme, toplu silme→izlenen yol silme,
+credential okuma→dış bağlantı ve
 curl/wget bağlantısı→aynı parent altında geçici payload exec. Exec soyağacı
 alarmda ("bash → nc → sh") biçiminde gösterilir; systemd-executor,
 `sh -c "exec ..."`, meşru sudo/su ve normal curl sibling desenleri FP
@@ -141,65 +142,67 @@ Bileşenler:
 - **Kendi korelasyonumuz** (Sigma'nın tek-event modelinin ötesi): exec soyağacı
   + zaman penceresi + ağ event zinciri; memfd→exec fileless ve downloader
   bağlantısı→geçici payload exec sıralı zincirleri
-- Eski `comm → syscall kümesi` baseline modeli emekli edildi; kimlikli davranış
-  yeniliği ayrı `internal/novelty` store'unda tutulur
+- Eski `comm → syscall kümesi` baseline modeli ve sonraki novelty/shadow-active
+  deneyi emekli edildi; executable fingerprint yalnız olay kimliği ve bütünlük
+  teşhisi için korunur
 
 ### Sağlamlaştırma Fazı — "iyi demo" → "güvenilir araç"  🎯 *(mevcut odak — 2026-07-10)*
 Yeni yüzey açmadan önce mevcut yetenekleri sağlamlaştırma fazı. Gerekçe: 8 günde
 genişliğine gidildi (özellik açma hızı, derinliğine kapatma hızını geçti); tespit
 kalitesi başlangıçta **iddia edilmiş ama ölçülmemişti**; algılama katmanının
-collector/netmon/api/hardening test açığı bu fazda kapatıldı. Kalan ölçüm, çalışan
-ajan üzerindeki normal-yük yanlış-pozitif gözlemi ve bu gözlemin ortaya çıkardığı
-baseline alarm-modeli düzeltmesidir. Saldırı simülasyonunun dört Sigma senaryosu
-canlı collector → Sigma → SQLite API hattında doğrulandı.
+collector/netmon/api/hardening test açığı ve gürültülü baseline alarm modeli bu
+fazda kapatıldı. Kalan iş, güncel ajanı farklı kernel/distro/container
+profillerinde load + uzun soak ile ölçmektir. Saldırı simülasyonunun dört Sigma
+senaryosu canlı collector → Sigma → SQLite API hattında doğrulandı.
 
 - **Tespit kalitesi (ölçüm)**: her yeteneği bilerek tetikleyip yakalandığını **ve**
   FP üretmediğini kaydeden tekrarlanabilir simülasyon seti — korelasyon (ters kabuk,
   memfd→exec), Faz 1.6 event'leri, Sigma TTP'leri; teknik→alarm regresyon tablosu.
   *(dnsmon bu yöntemle canlı doğrulandı: `dig` → dns_query + IP flag.)*
-- **Güvenilir sensör → birleşik davranış motoru** (tam tasarım: [`../PLAN.md`](../PLAN.md);
+- **Güvenilir sensör → deterministik tespit hattı** (tam plan: [`../PLAN.md`](../PLAN.md);
   Same Page Meeting 7 tur + bağımsız denetim, 2026-07-12). Ölçüm baseline'ın
   savunulamaz olduğunu gösterdi (**521 medium / 0 gerçek tehdit**: Firefox iç
   süreçleri, plasmashell, pipewire, zsh). Bağımsız denetim daha derin bir kök
   sorun buldu: en büyük risk tek eksik tespit değil, **sessiz eksik telemetri** —
   `/api/health=healthy` iken probe attach olamamış / ring-buffer dolmuş / decode
   kaybetmiş olabilir; sensörler ayrıca **entry-only** (başarısız eylem başarılı gibi
-  severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra akıllı puanlama**:
+  severity alıyor). Bu yüzden sıra **önce güvenilir girdi, sonra deterministik
+  severity ve tespit doğrulaması**:
   1. ✅ **Telemetri bütünlüğü** — probe manifesti/attach durumu, kernel ring-buffer
      drop + decode sayaçları; `/api/health` kernel kaybını yansıtır (canlı doğrulandı).
      Detector öncesi ortak içerik-bazlı tekrar bastırma kaldırıldı; collector'ların
      ürettiği ham olaylar doğrudan canonical bus'a gider, görsel gruplama UI'da kalır.
-  2. ✅ **Eylem başarısı** — puanlanan güvenlik sınıflarında entry→exit/return-code
+     DNS ve memfd collector throttle'ları ile korelasyon alarm cooldown'u da
+     kaldırıldı; tekrar eden gerçek gözlemler SQLite'ta korunur, responder dedup'u
+     yalnız aynı PID'ye yinelenen aksiyonu engeller.
+     Açılış sayaçları ile steady artış ayrıdır: ham toplamlar korunur, yeni kayıp
+     60s rolling pencerede degraded üretir ve temiz pencere sonunda health düzelir.
+  2. ✅ **Eylem başarısı** — severity verilen güvenlik sınıflarında entry→exit/return-code
      + outcome (success/denied/failed); korelasyon yalnız başarılı girdiyi alır.
   3. ✅ **Baseline emekliliği** — ham-syscall alarmı ve artık tüketilmeyen
-     öğrenme/store/API/UI yüzeyi kaldırıldı (521→0); tek öğrenme kaynağı
-     executable fingerprint'li novelty store.
-  4. 🔨 **Yetkili canlı doğrulama** — dokuz güvenli sınıfta syscall
+     öğrenme/store/API/UI yüzeyi kaldırıldı (521→0); runtime davranış öğrenmesi yok.
+  4. 🔨 **Yetkili canlı doğrulama** — on bir güvenli sınıfta syscall
      return/errno'yu bağımsız ground truth alıp ham EMBRA event'iyle karşılaştıran
-     V1 harness hazır ([`VALIDATION.md`](VALIDATION.md)); çalışan ajan raporu,
-     detector TP/FP matrisi ve 2-3 kernel/distro/container + yük/soak bekliyor.
-  5. 🔨 **Kimlik + novelty scoring** — A1 parmak-izi kimlik primitive'i
+     V1 harness hazır ([`VALIDATION.md`](VALIDATION.md)). Kmod/BPF için geçersiz
+     ve yükleme yapamayan negatif syscall fixture'ları eklendi; opsiyonel probe
+     desteği tam health manifestinden okunup gerekçeli `skipped` raporlanır.
+     Shipped Sigma + yedi korelasyon zinciri için normalize-event tabanlı 11 TP
+     + 11 hedefli FP kontrat matrisi 22/22 geçiyor; bu detector regresyonudur,
+     canlı collector kanıtı değildir. Soak raporu artık health sayaç farkı,
+     event/s, truncation, fingerprint farkı ve alarm/host-gün üretip kayıplı
+     pencereyi başarısız sayıyor. Bağımsız child PID listesini timeline recall,
+     verified fingerprint ve health sayaçlarıyla karşılaştıran bounded exec-load
+     validator da hazır. Çalışan ajan raporu ve 2-3 kernel/distro/container uzun
+     koşumları bekliyor.
+  5. ✅ **Fingerprint kimliği + statik severity** — A1 parmak-izi primitive'i
      (`device+inode+ctime_ns+mount-ns`, PID generation LRU ve TOCTOU sayaçları)
-     kodlandı/race testli ve tek hostta 254 exec'te 0 mismatch/unknown ile canlı
-     ölçüldü. A2 ortak pre-publish hattı da kodlandı/race testli: iki ring reader
-     self-suppression→identity→scorer sırasını paylaşır. B1 bellek-içi novelty durum
-     makinesi de tamamlandı: process_exec'ten başlayan fp yaşı, success-only
-     farklı-generation+saat-kovası N=2 öğrenme, kalıcı sticky ve gecikmeli veto
-     poisoning koruması race testli. B2 de version/0600/atomik yazım,
-     corrupt-karantina, 4096-fp LRU, bounded flush worker ve
-     health entegrasyonuyla tamamlandı. Rock C normatif score tablosu ve Rock D1
-     shadow kablolaması da tamamlandı: mevcut severity korunurken base/novelty/
-     delta/shadow breakdown yazılıyor; Sigma+korelasyon alarmı gecikmeli öğrenme
-     adaylarını senkron veto ediyor. D2 rapor + UI da tamamlandı: sınıf/kademe
-     bazlı shadow etki raporu ve event novelty rozetleri hazır. Ayrı novelty
-     yönetim sayfası/API'si ürün kapsamından çıkarıldı. Rock E opt-in aktivasyon yolu da kodlandı:
-     `EMBRA_SCORING=active`, temiz warming penceresi, probe/store/telemetri/fp
-     kapıları ve oturumluk shadow fallback. Canlı warming→active ile gerçek
-     legacy high→canonical critical uygulaması doğrulandı; fallback nedenleri
-     ve latch race testli. Varsayılanı active yapma kararı Adım 3 çok-host
-     ölçümüne bağlı kalıyor; sırada daha geniş kalibrasyon var.
-  6. ⬜ **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif,
-     scoring'in önkoşulu değil. Statik/Sigma/korelasyon/oto-tepki etkilenmez.
+     race testli ve tek hostta 254 exec'te 0 mismatch/unknown ile canlı ölçüldü.
+     İki ring reader self-suppression→conversion→fingerprint sırasını paylaşır.
+     Novelty store ile shadow/active scoring deneyi ürün faydası kanıtlanmadığı
+     için kod/API/UI/config/rapor yüzeyiyle tamamen emekli edildi. Severity yalnız
+     statik class×qualifier×outcome tablosundan gelir.
+  6. ⬜ **Yeni probe kapsamı** — injection yolları/IPv6/bind-listen/keyring iteratif.
+     Statik/Sigma/korelasyon/oto-tepki etkilenmez.
   *(Canlı FP kataloğunda rootkit_evasion, rawsock, mkfifo/p10k, mount, self-flag,
   UI tonu ve alarm→komut zenginleştirme kapandı; açıklar için bkz. KANBAN.)*
 - **Test kapsamı**: çekirdeğe değen katman (`collector/stats`, `netmon`, `api`,

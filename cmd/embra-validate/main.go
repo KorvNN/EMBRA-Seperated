@@ -46,6 +46,7 @@ type embraEvent struct {
 type validationResult struct {
 	GroundTruth groundTruth `json:"ground_truth"`
 	Passed      bool        `json:"passed"`
+	Skipped     bool        `json:"skipped,omitempty"`
 	Reason      string      `json:"reason,omitempty"`
 	Event       *embraEvent `json:"event,omitempty"`
 }
@@ -60,19 +61,39 @@ type report struct {
 	Total     int                `json:"total"`
 	Passed    int                `json:"passed"`
 	Failed    int                `json:"failed"`
+	Skipped   int                `json:"skipped"`
 	Results   []validationResult `json:"results"`
 }
 
-var scenarioNames = []string{
-	"file_open_shadow",
-	"ptrace_attach",
-	"setuid_current",
-	"setgid_current",
-	"namespace_newuser",
-	"rawsock_icmp",
-	"memfd_create",
-	"mount_tmpfs",
-	"unlink_watched_path",
+type probeStatus struct {
+	Name     string `json:"name"`
+	Attached bool   `json:"attached"`
+	Err      string `json:"err,omitempty"`
+}
+
+type healthSnapshot struct {
+	Probes struct {
+		Manifest []probeStatus `json:"manifest"`
+	} `json:"probes"`
+}
+
+type scenarioDefinition struct {
+	Name           string
+	RequiredProbes []string
+}
+
+var scenarios = []scenarioDefinition{
+	{Name: "file_open_shadow"},
+	{Name: "ptrace_attach"},
+	{Name: "setuid_current"},
+	{Name: "setgid_current"},
+	{Name: "namespace_newuser"},
+	{Name: "rawsock_icmp"},
+	{Name: "memfd_create"},
+	{Name: "mount_tmpfs"},
+	{Name: "unlink_watched_path"},
+	{Name: "kmod_init_invalid", RequiredProbes: []string{"sys_enter_init_module", "sys_exit_init_module"}},
+	{Name: "bpf_prog_load_invalid", RequiredProbes: []string{"sys_enter_bpf", "sys_exit_bpf"}},
 }
 
 func main() {
@@ -105,16 +126,27 @@ func main() {
 	}
 	r.Health = health
 
-	for _, name := range scenarioNames {
-		result := executeScenario(client, r.API, *timeout, name)
+	for _, scenario := range scenarios {
+		if reason := unavailableReason(health, scenario); reason != "" {
+			result := validationResult{
+				GroundTruth: groundTruth{Scenario: scenario.Name},
+				Skipped:     true,
+				Reason:      reason,
+			}
+			r.Results = append(r.Results, result)
+			r.Skipped++
+			fmt.Printf("- %-22s %s\n", scenario.Name, result.Reason)
+			continue
+		}
+		result := executeScenario(client, r.API, *timeout, scenario.Name)
 		r.Results = append(r.Results, result)
 		if result.Passed {
 			r.Passed++
-			fmt.Printf("✓ %-22s %s/%s outcome=%s\n", name, result.GroundTruth.EventType,
+			fmt.Printf("✓ %-22s %s/%s outcome=%s\n", scenario.Name, result.GroundTruth.EventType,
 				result.GroundTruth.Qualifier, result.GroundTruth.Outcome)
 		} else {
 			r.Failed++
-			fmt.Printf("✗ %-22s %s\n", name, result.Reason)
+			fmt.Printf("✗ %-22s %s\n", scenario.Name, result.Reason)
 		}
 	}
 	r.Total = len(r.Results)
@@ -157,6 +189,40 @@ func fetchHealth(client *http.Client, apiBase string) (json.RawMessage, error) {
 		return nil, errors.New("geçersiz JSON")
 	}
 	return json.RawMessage(body), nil
+}
+
+// unavailableReason yalnız probe desteği çekirdeğe göre opsiyonel olan
+// senaryoları atlar. Manifest yoksa testi başarılı varsaymaz; kanıtın neden
+// üretilemediğini rapora açıkça yazar.
+func unavailableReason(raw json.RawMessage, scenario scenarioDefinition) string {
+	if len(scenario.RequiredProbes) == 0 {
+		return ""
+	}
+	var health healthSnapshot
+	if err := json.Unmarshal(raw, &health); err != nil {
+		return "probe manifesti çözülemedi: " + err.Error()
+	}
+	if len(health.Probes.Manifest) == 0 {
+		return "health probe manifesti sunmuyor"
+	}
+	byName := make(map[string]probeStatus, len(health.Probes.Manifest))
+	for _, probe := range health.Probes.Manifest {
+		byName[probe.Name] = probe
+	}
+	for _, name := range scenario.RequiredProbes {
+		probe, ok := byName[name]
+		if !ok {
+			return "probe manifestinde yok: " + name
+		}
+		if !probe.Attached {
+			reason := "probe bağlı değil: " + name
+			if probe.Err != "" {
+				reason += " (" + probe.Err + ")"
+			}
+			return reason
+		}
+	}
+	return ""
 }
 
 func executeScenario(client *http.Client, apiBase string, timeout time.Duration, name string) validationResult {
@@ -230,7 +296,7 @@ func eventMatches(truth groundTruth, ev *embraEvent) (bool, string) {
 	if ev.Type != truth.EventType || int(ev.PID) != truth.PID {
 		return false, fmt.Sprintf("event kimliği farklı: type=%s pid=%d", ev.Type, ev.PID)
 	}
-	if got := ev.Fields["score_qualifier"]; got != truth.Qualifier {
+	if got := ev.Fields["severity_qualifier"]; got != truth.Qualifier {
 		return false, fmt.Sprintf("qualifier=%q, beklenen %q", got, truth.Qualifier)
 	}
 	if got := ev.Fields["outcome"]; got != truth.Outcome {
@@ -330,6 +396,21 @@ func runProbe(name string, out io.Writer) error {
 		truth.EventType, truth.Qualifier, truth.Operation = "unlink", "unlink", "unlink"
 		path := "/var/log/embra-validation-" + strconv.Itoa(os.Getpid()) + "-missing"
 		err = unix.Unlink(path)
+	case "kmod_init_invalid":
+		truth.EventType, truth.Qualifier = "kmod", "load"
+		// Sıfır baytlık görüntü geçerli bir kernel modülü olamaz. Çağrı yalnız
+		// collector'ın init_module enter/exit sözleşmesini ölçer.
+		err = unix.InitModule([]byte{}, "")
+	case "bpf_prog_load_invalid":
+		truth.EventType, truth.Qualifier = "bpf", "prog_load"
+		// NULL attr + sıfır boyut geçerli bir BPF programı yükleyemez. Olağan
+		// sonuç EPERM/EFAULT/EINVAL'dir; beklenmedik başarıda fd hemen kapanır.
+		fd, _, errno := unix.Syscall(unix.SYS_BPF, uintptr(unix.BPF_PROG_LOAD), 0, 0)
+		if errno != 0 {
+			err = errno
+		} else {
+			err = unix.Close(int(fd))
+		}
 	default:
 		return fmt.Errorf("bilinmeyen senaryo %q", name)
 	}

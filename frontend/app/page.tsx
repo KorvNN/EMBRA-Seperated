@@ -23,7 +23,6 @@ import {
   getAlerts,
   getConnections,
   getHardening,
-  getHealth,
   clearAlerts,
   getTimelineAlerts,
   getTree,
@@ -35,7 +34,6 @@ import {
   type Connection,
   type HardeningReport,
   type ProcessNode,
-  type ScoringModeStatus,
 } from "@/lib/api"
 
 const sevRank = { low: 0, medium: 1, high: 2, critical: 3 } as const
@@ -88,7 +86,6 @@ function Console() {
   const [hardening, setHardening] = useState<HardeningReport | null>(null)
   const [scanning, setScanning] = useState(false)
   const [backendOk, setBackendOk] = useState(true)
-  const [scoring, setScoring] = useState<ScoringModeStatus | null>(null)
   const [selectedPid, setSelectedPid] = useState<number | null>(null)
   const search = ""
   const [token, setToken] = useState("")
@@ -108,12 +105,11 @@ function Console() {
     try {
       // Timeline alarmları ile rules engine'in anlık statik profil/LOLBin
       // listesi tek görünümde birleştirilir.
-      const [t, a, c, sig, health] = await Promise.all([
+      const [t, a, c, sig] = await Promise.all([
         getTree(),
         getAlerts(),
         getConnections(),
         getTimelineAlerts().catch(() => []),
-        getHealth(),
       ])
       setTree(t)
       // Timeline sürümü zaman damgası taşıdığı için önceliklidir; ×N eki
@@ -123,7 +119,6 @@ function Console() {
       const live = a.filter((x) => !seen.has(`${x.pid}:${x.reason}`))
       setRawAlerts([...hist, ...live])
       setConnections(c)
-      setScoring(health.scoring)
       setBackendOk(true)
     } catch {
       setBackendOk(false)
@@ -258,7 +253,6 @@ function Console() {
         <Topbar
           title={t(`nav.${nav}`)}
           backendOk={backendOk}
-          scoring={scoring}
           token={token}
           onToken={saveToken}
         />
